@@ -1088,9 +1088,11 @@ def linear(x, w, scale, memory_config=None, activation=None, out_dtype=None, **o
     interleave_glu's [gate | up] weight with scale None, the output act(gate) * up N / 2 wide, made in the matmul's
     output stage; or w is (gate, up), two weights [1, 1, K, N] apart, the output N wide). out_dtype ttnn.float32: the
     output in float32 (out32). out= and col0= write into a wider preallocated output at a column offset; it is returned
-    as it is. A block list for w ([(w_or_(gate, up), col0_tiles), ...]): matmul's one call over column blocks,
+    as it is. "silu" does not take out=.
+    A block list for w ([(w_or_(gate, up), col0_tiles), ...]): matmul's one call over column blocks,
     scale None; plain weights with activation None, (gate, up) pairs with "swiglu" or "geglu". opts go to
     matmul."""
+    assert activation != "silu" or opts.get("out") is None, "dense_reader.linear: silu does not take out="
     shape = list(x.shape)
     if out_dtype is not None and out_dtype != ttnn.bfloat16:
         assert out_dtype == ttnn.float32, f"dense_reader.linear: out_dtype {out_dtype}"

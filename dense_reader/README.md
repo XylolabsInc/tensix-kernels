@@ -33,6 +33,7 @@ Options in `**opts`: `cores_per_bank`, `split`, `rows`, `xs`, `kb`, `kw`, `sbw`,
   and block lists need DRAM width-sharded weights with whole gate/up pairs per bank.
 - K and N multiples of 32. The planner refuses a shape that does not fit a core's L1 and says why.
 - The fused stages that need unit scales (GLU, residual, `out32`, block lists) take `scale=None`.
+- `linear` with `activation="silu"` does not take `out=`.
 - tt-metal's compute API of v0.81 or later (`common/kernels/dense_ops.h`). Tested on ttsim (tt-metal / ttnn 0.81.1).
 
 ## Test
