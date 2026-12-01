@@ -60,6 +60,16 @@ inline int64_t to_q32(uint32_t b) {
     return (b & 0x80000000u) ? -v : v;
 }
 
+inline int64_t saturating_add(int64_t a, int64_t b) {
+    if (b > 0 && a > INT64_MAX - b) {
+        return INT64_MAX;
+    }
+    if (b < 0 && a < INT64_MIN - b) {
+        return INT64_MIN;
+    }
+    return a + b;
+}
+
 // exp(d) for d <= 0 given in Q32.32, as Q2.30 (0 for d < -64): 2^(d log2 e), the fraction by a
 // degree-9 polynomial (truncation under 1e-8 relative)
 inline uint64_t exp_q30(int64_t d) {
@@ -118,7 +128,7 @@ inline uint64_t sigmoid_q30(int64_t x) {
 
 // the table's bounds of sigmoid(x), x in Q32.32: (lower, upper) in Q2.30
 inline void sigmoid_bounds(int64_t x, uint32_t& lo, uint32_t& hi) {
-    const int64_t i = (x + (static_cast<int64_t>(16) << 32)) >> 28;  // floor((x + 16) * 16)
+    const int64_t i = (x >> 28) + 256;  // floor((x + 16) * 16)
     if (i < 0) {
         lo = 0;
         hi = SIG_Q30[0];
@@ -300,7 +310,8 @@ void kernel_main() {
                 // exp(l - lmax) over the k
                 const int64_t lmax = to_q32(vals[r * E + ti[0]]);
                 for (uint32_t j = 0; j < K; ++j) {
-                    sc[j] = exp_q30(to_q32(vals[r * E + ti[j]]) - lmax);
+                    const uint64_t d = static_cast<uint64_t>(lmax) - static_cast<uint64_t>(to_q32(vals[r * E + ti[j]]));
+                    sc[j] = d > (static_cast<uint64_t>(64) << 32) ? 0 : exp_q30(-static_cast<int64_t>(d));
                 }
             } else {
                 // the picks' sigmoids
@@ -314,10 +325,11 @@ void kernel_main() {
             for (uint32_t e = 0; e < E; ++e) {
                 const uint64_t s = sigmoid_q30(to_q32(vals[r * E + e]));
                 hq[e] = static_cast<uint32_t>(s);
-                xq[e] = (static_cast<int64_t>(s) << 2) + bq[e];
+                xq[e] = saturating_add(static_cast<int64_t>(s) << 2, bq[e]);
             }
-            // each group's score: the sum of its two largest keys
+            // Store the signed 65-bit sum of each group's two largest keys as its upper 64 bits and low bit.
             int64_t gsc[NG];
+            bool gsc_odd[NG];
             for (uint32_t g = 0; g < NG; ++g) {
                 int64_t a = INT64_MIN, b = INT64_MIN;
                 for (uint32_t e = g * GS; e < (g + 1) * GS; ++e) {
@@ -329,7 +341,8 @@ void kernel_main() {
                         b = v;
                     }
                 }
-                gsc[g] = a + b;
+                gsc[g] = (a >> 1) + (b >> 1) + (a & b & 1);
+                gsc_odd[g] = ((a ^ b) & 1) != 0;
             }
             // the TG best groups (the lower group among equal scores)
             bool keep[NG];
@@ -339,7 +352,9 @@ void kernel_main() {
             for (uint32_t t = 0; t < TG; ++t) {
                 uint32_t best = NG;
                 for (uint32_t g = 0; g < NG; ++g) {
-                    if (!keep[g] && (best == NG || gsc[g] > gsc[best])) {
+                    if (!keep[g] &&
+                        (best == NG || gsc[g] > gsc[best] ||
+                         (gsc[g] == gsc[best] && gsc_odd[g] > gsc_odd[best]))) {
                         best = g;
                     }
                 }
@@ -384,7 +399,7 @@ void kernel_main() {
                 uint32_t lo, hi;
                 sigmoid_bounds(x, lo, hi);
                 hq[e] = hi;
-                const int64_t v = (static_cast<int64_t>(lo) << 2) + bq[e];
+                const int64_t v = saturating_add(static_cast<int64_t>(lo) << 2, bq[e]);
                 if (v <= lk[K - 1]) {
                     continue;
                 }
@@ -403,11 +418,11 @@ void kernel_main() {
                 sc[j] = 0;
             }
             for (uint32_t e = 0; e < E; ++e) {
-                if ((static_cast<int64_t>(hq[e]) << 2) + bq[e] < lk[K - 1]) {
+                if (saturating_add(static_cast<int64_t>(hq[e]) << 2, bq[e]) < lk[K - 1]) {
                     continue;
                 }
                 const uint64_t s = sigmoid_q30(xq[e]);
-                const int64_t v = (static_cast<int64_t>(s) << 2) + bq[e];
+                const int64_t v = saturating_add(static_cast<int64_t>(s) << 2, bq[e]);
                 if (v <= tk[K - 1]) {
                     continue;  // equal keys: the lower id stays
                 }
