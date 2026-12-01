@@ -142,6 +142,7 @@ class DeviceHead:
         r = self.results.get(rows)
         if r is None:
             r = self.results[rows] = linear.topk_result(self.device, len(self.blocks) * self.slots, rows, self.k)
+        ttnn.fill(r, 0, output_tensor=r)
         if self.y is None or self.y.shape[-2] != x.shape[-2]:
             # the matmuls' y: never written (write_y False), one placeholder for every block
             if self.y is not None:
