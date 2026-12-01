@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+### Fixed
+- `lm_head_topk` clears the record slots a call with a smaller plan no longer writes, so an earlier call's logits cannot win.
+- `moe_route.cpp` saturates the routing bounds and the softmax difference instead of overflowing, and compares group
+  sums without saturating distinct sums into ties.
+- The plan and program caches of `dense_reader` are keyed by device, and each cached device's wrapper is kept alive so
+  its id is not reused.
+- `dense_reader.linear` refuses `activation="silu"` together with a supplied `out` buffer (AssertionError); it wrote the
+  raw matmul into `out` and returned another tensor.
+
 ## 0.1.3
 ### Fixed
 - `head_pick.pick` and `pick_records` take at most 32 rows, the rows of the output page, and refuse an `out` that is
