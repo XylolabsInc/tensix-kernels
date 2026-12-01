@@ -82,7 +82,15 @@ def sharded_memcfg(device, k, n, banks=None, max_banks=None):
     return ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, spec)
 
 
+_CACHED_DEVICES = {}
 _PLACE = {}
+
+
+def cache_device_id(device):
+    """The device's Python identity, with the wrapper retained for caches keyed by it."""
+    key = id(device)
+    _CACHED_DEVICES.setdefault(key, device)
+    return key
 
 
 def place(device, banks, sharded):
@@ -91,7 +99,7 @@ def place(device, banks, sharded):
     g = device.compute_with_storage_grid_size()
     if not sharded or PLACE != "optimal":
         return [ttnn.CoreCoord(i % g.x, i // g.x) for i in range(len(banks))]
-    key = (id(device), tuple(banks))
+    key = (cache_device_id(device), tuple(banks))
     if key not in _PLACE:
         try:
             best = device.get_optimal_dram_bank_to_logical_worker_assignment(ttnn.NOC.NOC_1)

@@ -392,7 +392,7 @@ def full_budget(device):
     plan less L1_MARGIN."""
     if L1_BUDGET is not None:
         return L1_BUDGET
-    key = id(device)
+    key = dev.cache_device_id(device)
     if key not in _FULL:
         free = dev.l1_free(device)
         assert free is not None, "dense_reader: the allocator does not report free L1; set linear.L1_BUDGET"
@@ -406,7 +406,7 @@ def l1_free(device):
     free = dev.l1_free(device)
     full = full_budget(device)
     free = full if free is None else free - L1_MARGIN
-    return min(full, _CAP.get(id(device), full), free)
+    return min(full, _CAP.get(dev.cache_device_id(device), full), free)
 
 
 def _configs(w, mt_all, forced):
@@ -465,7 +465,7 @@ def choose(device, x, w, full_sync=False, **forced):
     # get the old plan. A block list (forced blocks=) is keyed by its blocks' shapes, layouts and dtype only.
     blocks = forced.get("blocks")
     key = (
-        id(device),
+        dev.cache_device_id(device),
         ("blocks", tuple(_shape_key(b) for b in blocks)) if blocks else (id(w), w.buffer_address(), *_shape_key(w)),
         tuple(x.padded_shape),
         full_sync,
@@ -750,7 +750,7 @@ def matmul(
             if m is None or attempt == 2:
                 raise
             over = int(m.group(2)) - int(m.group(1))
-            _CAP[id(device)] = l1_free(device) - over - 64 * 1024
+            _CAP[dev.cache_device_id(device)] = l1_free(device) - over - 64 * 1024
     return y
 
 
@@ -807,7 +807,7 @@ def _key(p, x, w, scale, y, mt0, fidelity, full_sync, split, col0=0, w2=None, ac
     output columns, no address (a hit rewrites the weights' addresses in the runtime arguments)."""
     plan_items = tuple((k, v) for k, v in p.items() if k != "work")
     common = (
-        id(x.device()),
+        dev.cache_device_id(x.device()),
         tuple(x.padded_shape),
         str(x.memory_config()),
         str(y.memory_config()),
