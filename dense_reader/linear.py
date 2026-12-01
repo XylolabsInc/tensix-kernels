@@ -465,6 +465,7 @@ def choose(device, x, w, full_sync=False, **forced):
     # get the old plan. A block list (forced blocks=) is keyed by its blocks' shapes, layouts and dtype only.
     blocks = forced.get("blocks")
     key = (
+        id(device),
         ("blocks", tuple(_shape_key(b) for b in blocks)) if blocks else (id(w), w.buffer_address(), *_shape_key(w)),
         tuple(x.padded_shape),
         full_sync,
@@ -806,6 +807,7 @@ def _key(p, x, w, scale, y, mt0, fidelity, full_sync, split, col0=0, w2=None, ac
     output columns, no address (a hit rewrites the weights' addresses in the runtime arguments)."""
     plan_items = tuple((k, v) for k, v in p.items() if k != "work")
     common = (
+        id(x.device()),
         tuple(x.padded_shape),
         str(x.memory_config()),
         str(y.memory_config()),
