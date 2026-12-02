@@ -1,8 +1,7 @@
 # Running the checks
 
 These steps were run from scratch, in this order, on a Linux x86_64 host with nothing of
-Tenstorrent's installed beforehand. They run the checks on ttsim; card runs are not part of this
-release.
+Tenstorrent's installed beforehand. They run the checks on ttsim; no check has run on a card.
 
 ## Versions
 

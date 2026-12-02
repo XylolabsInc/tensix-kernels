@@ -54,7 +54,7 @@ tar -xJf sfpi_7.89.0_x86_64_debian.txz -C "$(python -c 'import os, ttnn; print(o
 
 [RUNNING.md](RUNNING.md) gives this setup step by step (`scripts/setup_ttsim.sh`) and runs the five package suites and
 five examples (`scripts/run_checks.sh`). The steps were run from scratch with ttsim v1.16.0, Python 3.12.3, ttnn 0.81.1
-and torch 2.15.0 from PyPI. Card runs are not part of this release. The kernels also use a few tt-metal internals
+and torch 2.15.0 from PyPI. No check has run on a card. The kernels also use a few tt-metal internals
 beyond the documented kernel API, which work on tt-metal v0.81.x and are listed in [AGENTS.md](AGENTS.md).
 
 ## Use
