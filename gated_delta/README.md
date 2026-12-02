@@ -58,8 +58,8 @@ against upstream's stock ops, and the commit against its sources. `tests/_verdic
 
 ```
 pip install ttnn==0.81.1 torch
-# ttsim, the Blackhole simulator; soc_descriptor.yaml must sit beside the .so for tt-metal before v0.83
-curl -LO https://github.com/tenstorrent/ttsim/releases/download/v1.15.1/libttsim_bh.so
+# ttsim, Tenstorrent's simulator; soc_descriptor.yaml must sit beside the .so for tt-metal before v0.83
+curl -LO https://github.com/tenstorrent/ttsim/releases/download/v1.16.0/libttsim_bh.so
 curl -L -o soc_descriptor.yaml https://raw.githubusercontent.com/tenstorrent/tt-metal/v0.81.1/tt_metal/soc_descriptors/blackhole_140_arch.yaml
 export TT_METAL_SIMULATOR=$PWD/libttsim_bh.so TT_METAL_SLOW_DISPATCH_MODE=1
 # the SFPI compiler, which the ttnn wheel leaves out

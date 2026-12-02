@@ -37,12 +37,12 @@ tensix-kernels is developed from Tenstorrent's open software stack only ([DEVELO
 - Python 3.10 or 3.12 with `torch`, and `pip install ttnn==0.81.1` (ttnn 0.81.1 ships wheels for Linux x86_64 with
   glibc 2.34 or later). The compute kernels use the compute API of tt-metal v0.81 (`compute_kernel_hw_startup`,
   `matmul_block_init`), which older releases name differently.
-- A Tenstorrent card, or [ttsim](https://github.com/tenstorrent/ttsim), Tenstorrent's simulator (v1.15.1).
+- A Tenstorrent card, or [ttsim](https://github.com/tenstorrent/ttsim), Tenstorrent's simulator (v1.16.0).
 - SFPI 7.89.0, the version tt-metal v0.81.1 uses. The wheel does not include it and `python -m ttnn.download_sfpi`
   does not work in 0.81.1, so unpack it into ttnn's `runtime` directory by hand:
 
 ```
-curl -LO https://github.com/tenstorrent/ttsim/releases/download/v1.15.1/libttsim_bh.so
+curl -LO https://github.com/tenstorrent/ttsim/releases/download/v1.16.0/libttsim_bh.so
 curl -L -o soc_descriptor.yaml https://raw.githubusercontent.com/tenstorrent/tt-metal/v0.81.1/tt_metal/soc_descriptors/blackhole_140_arch.yaml
 export TT_METAL_SIMULATOR=$PWD/libttsim_bh.so TT_METAL_SLOW_DISPATCH_MODE=1
 curl -LO https://github.com/tenstorrent/sfpi/releases/download/7.89.0/sfpi_7.89.0_x86_64_debian.txz
@@ -80,7 +80,7 @@ python -s lm_head_topk/tests/test_lm_head.py
 python -s moe/tests/test_moe.py
 python -s int4/tests/test_int4.py
 python -s ternary_matmul/tests/test_ternary.py
-pytest -s .                       # the five package suites and the origin tests
+pytest -s .                       # the five package suites, the origin tests and the host guard tests
 scripts/run_checks.sh             # five package suites, then five examples (RUNNING.md)
 gated_delta/run_tests.sh          # gated_delta's checks and its four examples (gated_delta/README.md)
 ```

@@ -190,6 +190,7 @@ file's row has no count there ("n/a").
 | `gated_delta/kernels/gdn_reader.cpp` | tenstorrent/tt-metal | v0.81.1 | Apache-2.0 |
 | `gated_delta/kernels/gdn_writer.cpp` | tenstorrent/tt-metal | v0.81.1 | Apache-2.0 |
 | `gated_delta/kernels/gdn_ops.h` | tenstorrent/tt-metal | v0.81.1 | Apache-2.0 |
+| `gated_delta/kernels/gdn_verify_writer.cpp` | tenstorrent/tt-metal | v0.81.1 | Apache-2.0 |
 
 tt-metal's `chunk_gated_delta_rule` op is itself derived from flash-linear-attention's `naive_chunk_gated_delta_rule`
 (https://github.com/fla-org/flash-linear-attention, MIT); [NOTICE](NOTICE) reproduces that license. No model code or

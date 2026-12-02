@@ -33,19 +33,18 @@ Without a card, on ttsim, as [RUNNING.md](RUNNING.md) gives step by step:
 ```
 scripts/setup_ttsim.sh DIR        # a Python 3.12 venv with ttnn 0.81.1 and torch, ttsim, the soc descriptor, SFPI 7.89.0
 . DIR/env.sh
-scripts/run_checks.sh             # 5 tests and 5 examples, ending "run_checks.sh: all passed"
+scripts/run_checks.sh             # 5 package suites and 5 examples, ending "run_checks.sh: all passed"
 gated_delta/run_tests.sh          # gated_delta's 10 checks and 4 examples, ending "run_tests: 14 passed, 0 failed, 0 skipped"
 ```
 
-- One package: `python -s <package>/tests/test_<name>.py` (dense_reader 9, lm_head_topk 6, moe 7, int4 4,
-  ternary_matmul 6), or `pytest -s -p no:cacheprovider <tree>` for all five, the two origin tests and the 19 host guard tests (53 total in a git checkout); one `gated_delta` check:
+- One package: `python -s <package>/tests/test_<name>.py` (dense_reader 11, lm_head_topk 6, moe 7, int4 4,
+  ternary_matmul 8), or `pytest -s -p no:cacheprovider <tree>` for all five, the two origin tests and the 19 host guard tests (57 total in a git checkout); one `gated_delta` check:
   `python gated_delta/tests/check_<name>.py`.
 - Run from outside the tree: tt-metal writes `generated/` in the working directory. Unset `PYTHONPATH` and
   `LD_LIBRARY_PATH` if they point at another torch.
-- On the simulator each check takes from under a minute to several minutes. A change to a kernel or to its Python
-  launcher runs that package's checks and example on ttsim before it is committed. Before a release, run everything,
-  and `gated_delta/run_tests.sh` with `TT_METAL_MODELS` set (a tt-metal checkout whose `models/` imports), so that `check_pconv` and `check_pgates` run instead of being
-  skipped.
+- A change to a kernel or to its Python launcher runs that package's checks and example on ttsim before it is
+  committed. Before a release, run everything, and `gated_delta/run_tests.sh` with `TT_METAL_MODELS` set (a tt-metal
+  checkout whose `models/` imports), so that `check_pconv` and `check_pgates` run instead of being skipped.
 
 ## Rules for every package
 
@@ -54,7 +53,11 @@ gated_delta/run_tests.sh          # gated_delta's 10 checks and 4 examples, endi
 - **Stock tt-metal only.** No patched tt-metal, and no API or tensor format that exists only outside upstream. The
   internals used beyond the documented kernel API are listed under "tt-metal internals" below, validated on tt-metal
   v0.81.x; re-check them on any version bump, and a new one needs its line there.
-- **Origins and headers.** Nothing is copied from tt-metal or any other code base. Every source file starts with
+- **Origins and headers.** Nothing is copied from tt-metal or any other code base, except the five `gated_delta/`
+  kernel files adapted from tt-metal v0.81.1's `chunk_gated_delta_rule` op (`gdn_compute.cpp`, `gdn_ops.h`,
+  `gdn_reader.cpp`, `gdn_writer.cpp` and `gdn_verify_writer.cpp`): each keeps Tenstorrent's SPDX copyright line above
+  ours and names its tt-metal source, `NOTICE` and `ORIGINS.md` list them, and `gated_delta/ORIGINS.md` lists the
+  changes. Every source file starts with
   SPDX `Apache-2.0` and Xylolabs' copyright. A file whose structure follows a tt-metal file keeps that file's
   Tenstorrent SPDX lines verbatim above ours, says what was modified and from which tt-metal v0.81.1 path, and is
   named in `NOTICE` and in the `ORIGINS.md` that covers it. `NOTICE` keeps tt-metal's attribution block.

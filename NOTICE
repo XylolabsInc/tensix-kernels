@@ -70,9 +70,9 @@ limitations under the License.
 
 ================================================================================
 
-tt-metal's chunk_gated_delta_rule op, which gated_delta/kernels/gdn_compute.cpp, gdn_ops.h, gdn_reader.cpp and
-gdn_writer.cpp are adapted from, is itself derived from flash-linear-attention's naive_chunk_gated_delta_rule
-(https://github.com/fla-org/flash-linear-attention). Its license, reproduced verbatim
+tt-metal's chunk_gated_delta_rule op, which gated_delta/kernels/gdn_compute.cpp, gdn_ops.h, gdn_reader.cpp,
+gdn_writer.cpp and gdn_verify_writer.cpp are adapted from, is itself derived from flash-linear-attention's
+naive_chunk_gated_delta_rule (https://github.com/fla-org/flash-linear-attention). Its license, reproduced verbatim
 (https://github.com/fla-org/flash-linear-attention/blob/main/LICENSE):
 
 MIT License
