@@ -17,7 +17,8 @@
 Device kernels for LLM decode on Tenstorrent Tensix devices, launched from Python through `ttnn.generic_op` on stock
 tt-metal and ttnn. tt-metal's JIT compiles them at the first call; nothing in tt-metal is rebuilt or patched.
 
-[DEVELOPMENT.md](DEVELOPMENT.md) says how this repository is developed, from Tenstorrent's open software stack only; [ORIGINS.md](ORIGINS.md) says where every file comes from and how that was checked.
+tensix-kernels is developed from Tenstorrent's open software stack only ([DEVELOPMENT.md](DEVELOPMENT.md)).
+[ORIGINS.md](ORIGINS.md) lists where every file comes from and how that was checked.
 
 | Package | What |
 |---|---|
@@ -28,8 +29,8 @@ tt-metal and ttnn. tt-metal's JIT compiles them at the first call; nothing in tt
 | [`ternary_matmul/`](ternary_matmul/README.md) | A ternary-weight matmul (BFP2_b tiles) with group scales and an optional fused block Hadamard rotation, for one token and for many rows |
 | [`gated_delta/`](gated_delta/README.md) | The linear-attention layers of hybrid models: the gated delta rule (Gated DeltaNet), Kimi Delta Attention and the Mamba-2 state update, as a chunked prefill, a recurrent step of 1 to 32 rows a call with state slots for speculative verify, the causal conv with its rolling state, and a whole Mamba-2 mixer |
 | `common/` | Shared pieces: the kernel source loader, device helpers, compute helpers (`kernels/dense_ops.h`, `kernels/split.h`) and the test runner |
-| `examples/` | One small runnable example per package: build inputs, call the public API, compare with torch |
-| `scripts/` | `setup_ttsim.sh` (the install for running on ttsim) and `run_checks.sh` (every test and example); see [RUNNING.md](RUNNING.md) |
+| `examples/` | One runnable example per package outside `gated_delta/` (which has its own): build inputs, call the public API, compare with torch |
+| `scripts/` | `setup_ttsim.sh` (the install for running on ttsim) and `run_checks.sh` (the five package suites and five examples); see [RUNNING.md](RUNNING.md) |
 
 ## Requirements
 
@@ -50,8 +51,8 @@ tar -xJf sfpi_7.89.0_x86_64_debian.txz -C "$(python -c 'import os, ttnn; print(o
 
 `soc_descriptor.yaml` must sit beside the simulator library for tt-metal older than v0.83.
 
-[RUNNING.md](RUNNING.md) gives this setup step by step (`scripts/setup_ttsim.sh`) and runs every check
-(`scripts/run_checks.sh`), tested from scratch with ttsim v1.16.0, Python 3.12.3, ttnn 0.81.1 and torch 2.15.0 from
+[RUNNING.md](RUNNING.md) gives this setup step by step (`scripts/setup_ttsim.sh`) and runs the five package suites and
+five examples (`scripts/run_checks.sh`), tested from scratch with ttsim v1.16.0, Python 3.12.3, ttnn 0.81.1 and torch 2.15.0 from
 PyPI. Nothing was tested on hardware. The kernels also use a few tt-metal internals beyond the documented kernel API,
 validated on tt-metal v0.81.x and listed in [AGENTS.md](AGENTS.md).
 
@@ -84,10 +85,8 @@ scripts/run_checks.sh             # five package suites, then five examples (RUN
 gated_delta/run_tests.sh          # gated_delta's checks and its four examples (gated_delta/README.md)
 ```
 
-They were run on ttsim with tt-metal / ttnn 0.81.1.
-
 ## License
 
 Apache License, Version 2.0 ([LICENSE](LICENSE)). Parts follow the structure of tt-metal files, credited in
-[NOTICE](NOTICE); [ORIGINS.md](ORIGINS.md) lists where every file comes from and how that was checked, and
+[NOTICE](NOTICE); [ORIGINS.md](ORIGINS.md) lists each file's origin, and
 [gated_delta/ORIGINS.md](gated_delta/ORIGINS.md) details the origins of its kernels and modules.

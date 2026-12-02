@@ -1,7 +1,5 @@
 # Origins
 
-Where every file of this repository comes from, and how that was checked.
-
 ## Classes
 
 - **ours**: written for this repository.
@@ -50,7 +48,7 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `examples/lm_head_topk_example.py` | ours |  | 15 | 3 | a runnable example |
 | `examples/moe_example.py` | ours |  | 28 | 3 | a runnable example |
 | `examples/ternary_matmul_example.py` | ours |  | 18 | 3 | a runnable example |
-| `gated_delta/ORIGINS.md` | ours |  | — | — | documentation added to the inventory after the original comparison |
+| `gated_delta/ORIGINS.md` | ours |  | n/a | n/a | documentation added to the inventory after the original comparison |
 | `gated_delta/README.md` | ours |  | 74 | 0 | documentation |
 | `gated_delta/examples/conv.py` | ours |  | 50 | 5 | a runnable example |
 | `gated_delta/examples/gated_deltanet.py` | ours |  | 47 | 4 | a runnable example |
@@ -136,7 +134,7 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `moe/kernels/moe_sigmoid_q30.h` | ours |  | 69 | 1 | a fixed-point sigmoid table; `moe8.sigmoid_table()` regenerates it exactly (the test checks it) |
 | `moe/moe8.py` | ours |  | 669 | 18 |  |
 | `moe/tests/test_moe.py` | ours |  | 189 | 7 |  |
-| `scripts/run_checks.sh` | ours |  | 18 | 1 | every test and example (RUNNING.md) |
+| `scripts/run_checks.sh` | ours |  | 18 | 1 | the five package suites and five examples (RUNNING.md) |
 | `scripts/setup_ttsim.sh` | ours |  | 34 | 1 | the install for running on ttsim (RUNNING.md) |
 | `ternary_matmul/README.md` | ours |  | 27 | 0 | documentation |
 | `ternary_matmul/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
