@@ -1,5 +1,8 @@
 # SPDX-FileCopyrightText: © 2026 Tenstorrent USA, Inc.
 # SPDX-FileCopyrightText: © 2026 Xylolabs
+# Modified by Xylolabs, 2026: the program layout (which cores take which heads, the circular buffers and the
+# kernel arguments of each kernel) reimplemented in Python. Adapted from tenstorrent/tt-metal v0.81.1,
+# ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/chunk_gdn_mono_program_factory.cpp.
 # SPDX-License-Identifier: Apache-2.0
 
 """Run chunked Gated DeltaNet prefill in one device kernel through ttnn.generic_op.

@@ -54,12 +54,13 @@ gated_delta/run_tests.sh          # gated_delta's 10 checks and 4 examples, endi
   internals used beyond the documented kernel API are listed under "tt-metal internals" below and work on
   tt-metal v0.81.x; re-check them on any version bump, and a new one needs its line there.
 - **Origins and headers.** Every source file starts with SPDX `Apache-2.0` and Xylolabs' copyright. Nothing is copied
-  from tt-metal or any other code base, except the five `gated_delta/` kernel files adapted from tt-metal v0.81.1's
-  `chunk_gated_delta_rule` op (`gdn_compute.cpp`, `gdn_ops.h`, `gdn_reader.cpp`, `gdn_writer.cpp` and
-  `gdn_verify_writer.cpp`). They keep Tenstorrent's SPDX copyright line above ours and name their tt-metal source, and
-  `gated_delta/ORIGINS.md` lists their changes. A file whose structure follows a tt-metal file keeps that file's
-  Tenstorrent SPDX lines verbatim above ours, says what was modified and from which tt-metal v0.81.1 path, and, like
-  the five, is named in `NOTICE` and in the `ORIGINS.md` that covers it. `NOTICE` keeps tt-metal's attribution block.
+  from tt-metal or any other code base, except the seven `gated_delta/` kernel files adapted from tt-metal v0.81.1's
+  `chunk_gated_delta_rule` op (`gdn_compute.cpp`, `gdn_ops.h`, `gdn_reader.cpp`, `gdn_writer.cpp`,
+  `gdn_verify_compute.cpp`, `gdn_verify_reader.cpp` and `gdn_verify_writer.cpp`). They keep Tenstorrent's SPDX copyright
+  line above ours and name their tt-metal source, and `gated_delta/ORIGINS.md` lists their changes. A file whose
+  structure follows a tt-metal file keeps that file's Tenstorrent SPDX lines verbatim above ours, says what was modified
+  and from which tt-metal v0.81.1 path, and, like the seven, is named in `NOTICE` and in the `ORIGINS.md` that covers
+  it. `NOTICE` keeps tt-metal's attribution block.
 - **Nothing device-specific is fixed.** DRAM bank count, worker grid and L1 come from the device. The other defaults
   (loader counts, cores per bank) are plain settings; the docs do not say how they were chosen.
 - **Correctness only.** No timing claims, and no device or board names, speeds, bandwidth, clocks, power or

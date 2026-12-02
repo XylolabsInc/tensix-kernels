@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: © 2026 Tenstorrent USA, Inc.
 // SPDX-FileCopyrightText: © 2026 Xylolabs
 // SPDX-License-Identifier: Apache-2.0
 //
@@ -10,7 +11,8 @@
 // (tenstorrent/tt-metal v0.81.1, models/experimental/gated_attention_gated_deltanet/tt/
 // ttnn_delta_rule_ops.py, Apache-2.0) with the state copies between them, and the forward's head
 // reshapes, repeat_interleave, gate math and gated RMSNorm around them. The tile helpers are the
-// prefill kernel's (gdn_ops.h).
+// prefill kernel's (gdn_ops.h and gdn_compute.cpp, adapted from tenstorrent/tt-metal v0.81.1's
+// chunk_gated_delta_rule, Apache-2.0).
 //
 // Per head and row (K = V = 128 as Kt = Vt = 4 tiles whose row 0 holds the token):
 //   q = q / |q| * scale, k = k / |k|

@@ -37,6 +37,8 @@ the Tenstorrent copyright notice of each such tt-metal file exactly as it appear
 
 - gated_delta/kernels/gdn_compute.cpp, gated_delta/kernels/gdn_ops.h (its tile helpers),
   gated_delta/kernels/gdn_reader.cpp, gated_delta/kernels/gdn_writer.cpp,
+  gated_delta/kernels/gdn_verify_compute.cpp (its tile helpers, through gdn_ops.h and gdn_compute.cpp),
+  gated_delta/kernels/gdn_verify_reader.cpp (its tile helpers, through gdn_reader.cpp),
   gated_delta/kernels/gdn_verify_writer.cpp: adapted from the "mono" program of
   tt-metal's chunk_gated_delta_rule op,
   ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/kernels/compute/chunk_gated_delta_rule.cpp,
@@ -71,8 +73,9 @@ limitations under the License.
 ================================================================================
 
 tt-metal's chunk_gated_delta_rule op, which gated_delta/kernels/gdn_compute.cpp, gdn_ops.h, gdn_reader.cpp,
-gdn_writer.cpp and gdn_verify_writer.cpp are adapted from, is itself derived from flash-linear-attention's
-naive_chunk_gated_delta_rule (https://github.com/fla-org/flash-linear-attention). Its license, reproduced verbatim
+gdn_writer.cpp, gdn_verify_compute.cpp, gdn_verify_reader.cpp and gdn_verify_writer.cpp are adapted from, is itself
+derived from flash-linear-attention's naive_chunk_gated_delta_rule
+(https://github.com/fla-org/flash-linear-attention). Its license, reproduced verbatim
 (https://github.com/fla-org/flash-linear-attention/blob/main/LICENSE):
 
 MIT License

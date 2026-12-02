@@ -9,7 +9,7 @@
 - **adapted**: taken from a public repository under its declared license (the source, license and changes are in the
   "Source" and "Notes" columns and in the last section); it keeps that source's copyright line beside ours.
 
-9 files follow a tt-metal file and are named in [NOTICE](NOTICE); 5 kernel files of `gated_delta/` are
+9 files follow a tt-metal file and are named in [NOTICE](NOTICE); 7 kernel files of `gated_delta/` are
 adapted from tt-metal's `chunk_gated_delta_rule` op, and [gated_delta/ORIGINS.md](gated_delta/ORIGINS.md) lists the
 changes to them. Code that needed anything beyond stock tt-metal v0.81.1 was left out.
 
@@ -75,8 +75,8 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `gated_delta/kernels/gdn_pgates_reader.cpp` | ours |  | 33 | 3 | bit for bit with upstream's `_causal_conv1d_fir` and the gate ops of its prefill, by using the same SFPU operations in the same order |
 | `gated_delta/kernels/gdn_pgates_writer.cpp` | ours |  | 21 | 5 | bit for bit with upstream's `_causal_conv1d_fir` and the gate ops of its prefill, by using the same SFPU operations in the same order |
 | `gated_delta/kernels/gdn_reader.cpp` | adapted | tt-metal v0.81.1, `ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/kernels/dataflow/reader_chunk_gated_delta_rule.cpp` and `chunk_gdn_gate_read.hpp`, Apache-2.0 | 187 | 27 | flat token-major or head-major inputs with a column offset; several heads per core |
-| `gated_delta/kernels/gdn_verify_compute.cpp` | ours |  | 555 | 14 | the verify kernels; the compute kernel uses `gdn_ops.h` |
-| `gated_delta/kernels/gdn_verify_reader.cpp` | ours |  | 399 | 19 | the verify kernels |
+| `gated_delta/kernels/gdn_verify_compute.cpp` | adapted | the tile helpers of `gdn_ops.h` and `gdn_compute.cpp` (above); tt-metal v0.81.1, Apache-2.0 | 555 | 14 | R decode steps of the gated delta rule in order on one state, as a speculative verify runs them |
+| `gated_delta/kernels/gdn_verify_reader.cpp` | adapted | the tile helpers of `gdn_reader.cpp` (above); tt-metal v0.81.1, Apache-2.0 | 399 | 19 | R rows of the decode step a call, the gates packed per group, and q, k and output-gate rows gathered for the grouped normalization |
 | `gated_delta/kernels/gdn_verify_writer.cpp` | adapted | tt-metal v0.81.1, `ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/kernels/dataflow/writer_chunk_gated_delta_rule.cpp`, Apache-2.0 | 158 | 13 | multi-row recurrent states and slots, output row gathering, gated normalization and folded convolution |
 | `gated_delta/kernels/gdn_writer.cpp` | adapted | tt-metal v0.81.1, `ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/kernels/dataflow/writer_chunk_gated_delta_rule.cpp`, Apache-2.0 | 40 | 11 | flat or head-major output; several heads per core |
 | `gated_delta/mamba2.py` | ours |  | 86 | 6 | Run a Nemotron-H Mamba-2 mixer in TT-NN |
@@ -172,8 +172,9 @@ file's row has no count there ("n/a").
    [IST-DASLab/gptq](https://github.com/IST-DASLab/gptq) (commit `2d65066`, 41),
    [AutoGPTQ](https://github.com/AutoGPTQ/AutoGPTQ) (commit `9f7d370`, 172) and
    [llama.cpp](https://github.com/ggml-org/llama.cpp) (commit `d3c3e24`, 4,152). Of 10,757 lines
-   compared, 728 are found in tt-metal's tree and 1 only in one of the other four trees. The lines found
-   are license headers, import lines, calls of public APIs and common idioms.
+   compared, 728 are found in tt-metal's tree and 1 only in one of the other four trees. In the files of class
+   "adapted", the lines found include lines of the tt-metal files they are adapted from (their rows give the counts);
+   elsewhere they are license headers, import lines, calls of public APIs and common idioms.
 2. **Tokens.** Each of the 116 `.py`, `.cpp`, `.h` and `.sh` files was compared with every Python, C, C++, CUDA and
    shell file of the same trees as a set of distinct 10-token sequences (comments dropped, and docstrings for Python):
    at most 36.84 % of a file's distinct sequences occur in any one upstream file (the highest is `conftest.py`, closest
@@ -190,6 +191,8 @@ file's row has no count there ("n/a").
 | `gated_delta/kernels/gdn_reader.cpp` | tenstorrent/tt-metal | v0.81.1 | Apache-2.0 |
 | `gated_delta/kernels/gdn_writer.cpp` | tenstorrent/tt-metal | v0.81.1 | Apache-2.0 |
 | `gated_delta/kernels/gdn_ops.h` | tenstorrent/tt-metal | v0.81.1 | Apache-2.0 |
+| `gated_delta/kernels/gdn_verify_compute.cpp` | tenstorrent/tt-metal | v0.81.1 | Apache-2.0 |
+| `gated_delta/kernels/gdn_verify_reader.cpp` | tenstorrent/tt-metal | v0.81.1 | Apache-2.0 |
 | `gated_delta/kernels/gdn_verify_writer.cpp` | tenstorrent/tt-metal | v0.81.1 | Apache-2.0 |
 
 tt-metal's `chunk_gated_delta_rule` op is itself derived from flash-linear-attention's `naive_chunk_gated_delta_rule`
