@@ -32,7 +32,7 @@ step).
 - The device pick rescores at most 32 candidates a row (`top <= 32`), one core a row (`rows` at most 32 and the worker count).
 - The pick equals a host rescore's whenever both sum the same products to the same float32; the device's sum order
   differs from torch's, so a near tie in the last bits of the float32 sums can part them.
-- Tested on ttsim (tt-metal / ttnn 0.81.1).
+- The checks run on ttsim with tt-metal / ttnn 0.81.1.
 
 ## Test
 

@@ -40,7 +40,7 @@ Module attributes, which the ops' keyword arguments override (defaults in the fi
   up to 32 rows, with ids and weights as TILE tensors. The ids of a row must be distinct, and rows past R must be
   finite.
 - `route`: R <= 32, E a multiple of 32, logits float32 TILE; the weights are rounded to bf16 at the end.
-- Tested on ttsim (tt-metal / ttnn 0.81.1).
+- The checks run on ttsim with tt-metal / ttnn 0.81.1.
 
 ## Test
 

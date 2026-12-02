@@ -1,7 +1,8 @@
 # Running the checks
 
 These steps were run from scratch, in this order, on a Linux x86_64 host with nothing of
-Tenstorrent's installed beforehand. Nothing here was tested on hardware.
+Tenstorrent's installed beforehand. They run the checks on ttsim; card runs are not part of this
+release.
 
 ## Versions
 
@@ -12,7 +13,7 @@ Tenstorrent's installed beforehand. Nothing here was tested on hardware.
 | `torch` | 2.15.0, the PyPI wheel |
 | Simulator | ttsim v1.16.0 (`libttsim_bh.so` from tenstorrent/ttsim's GitHub release) |
 | Soc descriptor | tt-metal v0.81.1's `tt_metal/soc_descriptors/blackhole_140_arch.yaml`, beside the simulator library |
-| SFPI | 7.89.0 (`sfpi_7.89.0_x86_64_debian.txz` from tenstorrent/sfpi's GitHub release), its sha256 checked against the one the ttnn wheel names |
+| SFPI | 7.89.0 (`sfpi_7.89.0_x86_64_debian.txz` from tenstorrent/sfpi's GitHub release), its sha256 matching the one the ttnn wheel names |
 | Build | none: the kernels are compiled by tt-metal's JIT at their first call |
 
 ## 1. Install

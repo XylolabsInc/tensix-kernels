@@ -17,10 +17,10 @@ changes to them. Code that needed anything beyond stock tt-metal v0.81.1 was lef
 
 One row per tracked file, except `LICENSE` (the text of the Apache License, Version 2.0), `NOTICE`, this file and
 `DEVELOPMENT.md`; `tests/test_origins.py` checks that each appears exactly once. "Source" names the file a row follows
-or is adapted from. "Lines checked" counts the lines of 30 or more characters (whitespace-normalized), every line
+or is adapted from. "Lines compared" counts the lines of 30 or more characters (whitespace-normalized), every line
 counted, duplicates included; "Lines in tt-metal" counts those also found in the tt-metal tree described below.
 
-| File | Class | Source | Lines checked | Lines in tt-metal | Notes |
+| File | Class | Source | Lines compared | Lines in tt-metal | Notes |
 |---|---|---|---|---|---|
 | `.gitignore` | ours |  | 0 | 0 | ignore patterns |
 | `AGENTS.md` | ours |  | 95 | 0 | instructions for coding agents |
@@ -153,14 +153,14 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `tests/test_host_guards.py` | ours |  | 126 | n/a | argument and cache guards run on the host with a stand-in ttnn |
 | `tests/test_origins.py` | ours |  | 21 | 4 | every tracked file is listed in ORIGINS.md exactly once |
 
-## How it was checked
+## Method
 
 All counts are from a run on 2026-11-24 over the files of this tree (on `d600eca` with this change), against the version
 this repository pins, tt-metal v0.81.1. The files the 0.1.2 fixes and release touched (`CHANGELOG.md`,
 `dense_reader/kernels/dense_writer.cpp`, `dense_reader/linear.py`, `dense_reader/tests/test_dense_reader.py`,
 `ternary_matmul/kernels/t2_writer.cpp`, `ternary_matmul/t2.py`, `ternary_matmul/tests/test_ternary.py`) were counted
 again on 2026-11-28 against the same trees.
-For the 0.1.3 fixes, the "Lines checked" column of every row was recounted on 2026-11-28 (`git ls-files`, lines of
+For the 0.1.3 fixes, the "Lines compared" column of every row was recounted on 2026-11-28 (`git ls-files`, lines of
 30 or more characters after whitespace normalization) and `tests/test_host_guards.py` was added. The "Lines in
 tt-metal" column and the token comparison below were not rerun: they still describe the earlier runs, and the new
 file's row has no count there ("n/a").
@@ -172,13 +172,13 @@ file's row has no count there ("n/a").
    [IST-DASLab/gptq](https://github.com/IST-DASLab/gptq) (commit `2d65066`, 41),
    [AutoGPTQ](https://github.com/AutoGPTQ/AutoGPTQ) (commit `9f7d370`, 172) and
    [llama.cpp](https://github.com/ggml-org/llama.cpp) (commit `d3c3e24`, 4,152). Of 10,757 lines
-   checked, 728 are found in tt-metal's tree and 1 only in one of the other four trees. The lines found
+   compared, 728 are found in tt-metal's tree and 1 only in one of the other four trees. The lines found
    are license headers, import lines, calls of public APIs and common idioms.
 2. **Tokens.** Each of the 116 `.py`, `.cpp`, `.h` and `.sh` files was compared with every Python, C, C++, CUDA and
    shell file of the same trees as a set of distinct 10-token sequences (comments dropped, and docstrings for Python):
    at most 36.84 % of a file's distinct sequences occur in any one upstream file (the highest is `conftest.py`, closest
-   to `tt-metal/.github/actions/scripts/test_release_failure_tickets.py`; a file of 5 lines checked, so few sequences); 58 files reach 2.5 % or more. Among
-   the files of class "ours" with 50 or more lines checked, the highest is 16.18 % (`gated_delta/kernels/gdn_compat.h`).
+   to `tt-metal/.github/actions/scripts/test_release_failure_tickets.py`; a file of 5 lines compared, so few sequences); 58 files reach 2.5 % or more. Among
+   the files of class "ours" with 50 or more lines compared, the highest is 16.18 % (`gated_delta/kernels/gdn_compat.h`).
 3. **Build.** Every kernel is compiled by tt-metal's JIT from stock tt-metal v0.81.1 headers when the tests run (on
    ttsim), so none uses a header, function or constant that stock tt-metal lacks.
 

@@ -19,7 +19,7 @@ stock upstream tt-metal / ttnn and launched through `ttnn.generic_op`. They cove
 | `gdn_commit.py` | `kernels/gdn_commit_reader.cpp`, `gdn_commit_writer.cpp` | `commit(pairs)`: many page-for-page copies in one launch, for example every layer's state slot into its state after a verify. No pair's destination may be another pair's source or destination. |
 | `mamba2.py` | (the conv and verify kernels) | `Mamba2Mixer(device, weights)`: a whole Mamba-2 mixer (in_proj, the conv, the selective-state update, the gated RMSNorm in groups, out_proj) for Nemotron-H's shapes, with a per-layer cache of the conv and SSM states. |
 | `kernels/gdn_ops.h`, `kernels/gdn_compat.h` | | The tile helpers the compute kernels share, and wrappers over the compute API. |
-| `examples/`, `run_tests.sh` | | Four examples, each checked against float64: a prompt and decode steps (`gated_deltanet.py`), the verify step with a rollback (`verify.py`), the conv (`conv.py`) and the Mamba-2 mixer (`mamba2_mixer.py`); every check and example in one run. |
+| `examples/`, `run_tests.sh` | | Four examples, each compared with float64: a prompt and decode steps (`gated_deltanet.py`), the verify step with a rollback (`verify.py`), the conv (`conv.py`) and the Mamba-2 mixer (`mamba2_mixer.py`); every check and example in one run. |
 
 ## Requirements
 
@@ -31,7 +31,7 @@ stock upstream tt-metal / ttnn and launched through `ttnn.generic_op`. They cove
   importable. For `check_pconv.py` and `check_pgates.py`, set `TT_METAL_MODELS` or `TT_METAL_HOME` to the checkout,
   or put it on `PYTHONPATH`. For `check.py --native`, put the checkout on `PYTHONPATH`. The runner only enables
   the two stock-path checks when `TT_METAL_MODELS` is set.
-- The compute kernels also call a few tt-llk internals, validated on v0.81.x and listed in `AGENTS.md`.
+- The compute kernels also call a few tt-llk internals, which work on v0.81.x and are listed in `AGENTS.md`.
 - `gdn_scan.L1_BUDGET` caps the circular buffers a core may use; set it to your device's worker L1.
 
 ## Tests

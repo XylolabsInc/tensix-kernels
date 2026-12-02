@@ -38,8 +38,8 @@ gated_delta/run_tests.sh          # gated_delta's 10 checks and 4 examples, endi
 ```
 
 - One package: `python -s <package>/tests/test_<name>.py` (dense_reader 11, lm_head_topk 6, moe 7, int4 4,
-  ternary_matmul 8), or `pytest -s -p no:cacheprovider <tree>` for all five, the two origin tests and the 19 host guard tests (57 total in a git checkout); one `gated_delta` check:
-  `python gated_delta/tests/check_<name>.py`.
+  ternary_matmul 8). All five, the two origin tests and the 19 host guard tests (57 total in a git checkout):
+  `pytest -s -p no:cacheprovider <tree>`. One `gated_delta` check: `python gated_delta/tests/check_<name>.py`.
 - Run from outside the tree: tt-metal writes `generated/` in the working directory. Unset `PYTHONPATH` and
   `LD_LIBRARY_PATH` if they point at another torch.
 - A change to a kernel or to its Python launcher runs that package's checks and example on ttsim before it is
@@ -51,20 +51,19 @@ gated_delta/run_tests.sh          # gated_delta's 10 checks and 4 examples, endi
 - **Never widen a bar or drop a comparison to make a change pass**, and never model the simulator's rounding in a
   reference. A change that moves a bit-for-bit pair apart is a bug until explained.
 - **Stock tt-metal only.** No patched tt-metal, and no API or tensor format that exists only outside upstream. The
-  internals used beyond the documented kernel API are listed under "tt-metal internals" below, validated on tt-metal
-  v0.81.x; re-check them on any version bump, and a new one needs its line there.
-- **Origins and headers.** Nothing is copied from tt-metal or any other code base, except the five `gated_delta/`
-  kernel files adapted from tt-metal v0.81.1's `chunk_gated_delta_rule` op (`gdn_compute.cpp`, `gdn_ops.h`,
-  `gdn_reader.cpp`, `gdn_writer.cpp` and `gdn_verify_writer.cpp`): each keeps Tenstorrent's SPDX copyright line above
-  ours and names its tt-metal source, `NOTICE` and `ORIGINS.md` list them, and `gated_delta/ORIGINS.md` lists the
-  changes. Every source file starts with
-  SPDX `Apache-2.0` and Xylolabs' copyright. A file whose structure follows a tt-metal file keeps that file's
-  Tenstorrent SPDX lines verbatim above ours, says what was modified and from which tt-metal v0.81.1 path, and is
-  named in `NOTICE` and in the `ORIGINS.md` that covers it. `NOTICE` keeps tt-metal's attribution block.
+  internals used beyond the documented kernel API are listed under "tt-metal internals" below and work on
+  tt-metal v0.81.x; re-check them on any version bump, and a new one needs its line there.
+- **Origins and headers.** Every source file starts with SPDX `Apache-2.0` and Xylolabs' copyright. Nothing is copied
+  from tt-metal or any other code base, except the five `gated_delta/` kernel files adapted from tt-metal v0.81.1's
+  `chunk_gated_delta_rule` op (`gdn_compute.cpp`, `gdn_ops.h`, `gdn_reader.cpp`, `gdn_writer.cpp` and
+  `gdn_verify_writer.cpp`). They keep Tenstorrent's SPDX copyright line above ours and name their tt-metal source, and
+  `gated_delta/ORIGINS.md` lists their changes. A file whose structure follows a tt-metal file keeps that file's
+  Tenstorrent SPDX lines verbatim above ours, says what was modified and from which tt-metal v0.81.1 path, and, like
+  the five, is named in `NOTICE` and in the `ORIGINS.md` that covers it. `NOTICE` keeps tt-metal's attribution block.
 - **Nothing device-specific is fixed.** DRAM bank count, worker grid and L1 come from the device. The other defaults
   (loader counts, cores per bank) are plain settings; the docs do not say how they were chosen.
 - **Correctness only.** No timing claims, and no device or board names, speeds, bandwidth, clocks, power or
-  temperatures in code or docs. Tests and docs say what was checked against what.
+  temperatures in code or docs. Tests and docs name the reference each result is compared with.
 - **User docs only.** The READMEs say what a package does, its API, formats, limits and test, and how to install and
   run it. No design rationale, tuning or performance notes, and no measured numbers.
 - **Seed every random tensor.**
@@ -124,7 +123,7 @@ in place; prefill allocates its final state unless `out_state` is supplied):
 
 ## tt-metal internals
 
-Used beyond the documented kernel API, validated on tt-metal v0.81.x:
+Used beyond the documented kernel API; they work on tt-metal v0.81.x:
 
 - `_llk_unpack_reconfig_data_format_srca_impl_` with `get_local_cb_interface(get_operand_id(cb)).fifo_page_size`,
   `p_dim_stride_target` and `DataFormat::Bfp2_b` (the BFP2_b srcA switch of `ternary_matmul/kernels/t2_compute.cpp`
@@ -141,6 +140,6 @@ Used beyond the documented kernel API, validated on tt-metal v0.81.x:
 
 - Follow the surrounding code: Python as the packages write it, C++ kernels in the form of the existing kernels.
 - American spelling in code, comments and docs.
-- Plain, short docs: say what a thing does, what it was checked against, and how to run it.
+- Plain, short docs: say what a thing does, what it is compared with, and how to run it.
 - Commits: Conventional Commits with a gitmoji, imperative mood, header under 72 characters, for example
   `fix(moe): 🐛 keep the router's top-k order for ties`. One change per commit, signed.

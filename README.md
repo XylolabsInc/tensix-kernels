@@ -9,7 +9,7 @@
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![ttnn](https://img.shields.io/badge/ttnn-0.81.1-5B2C83)](https://github.com/tenstorrent/tt-metal/releases/tag/v0.81.1)
-[![ttsim](https://img.shields.io/badge/tested%20on-ttsim-5B2C83)](https://github.com/tenstorrent/ttsim)
+[![ttsim](https://img.shields.io/badge/checks%20run%20on-ttsim-5B2C83)](https://github.com/tenstorrent/ttsim)
 [![Hugging Face](https://img.shields.io/badge/Hugging%20Face-models-FFD21E)](https://huggingface.co/Xylolabs)
 
 </div>
@@ -18,7 +18,8 @@ Device kernels for LLM decode on Tenstorrent Tensix devices, launched from Pytho
 tt-metal and ttnn. tt-metal's JIT compiles them at the first call; nothing in tt-metal is rebuilt or patched.
 
 tensix-kernels is developed from Tenstorrent's open software stack only ([DEVELOPMENT.md](DEVELOPMENT.md)).
-[ORIGINS.md](ORIGINS.md) lists where every file comes from and how that was checked.
+[ORIGINS.md](ORIGINS.md) lists where every file comes from and how the files were compared with tt-metal and other
+code bases.
 
 | Package | What |
 |---|---|
@@ -52,9 +53,9 @@ tar -xJf sfpi_7.89.0_x86_64_debian.txz -C "$(python -c 'import os, ttnn; print(o
 `soc_descriptor.yaml` must sit beside the simulator library for tt-metal older than v0.83.
 
 [RUNNING.md](RUNNING.md) gives this setup step by step (`scripts/setup_ttsim.sh`) and runs the five package suites and
-five examples (`scripts/run_checks.sh`), tested from scratch with ttsim v1.16.0, Python 3.12.3, ttnn 0.81.1 and torch 2.15.0 from
-PyPI. Nothing was tested on hardware. The kernels also use a few tt-metal internals beyond the documented kernel API,
-validated on tt-metal v0.81.x and listed in [AGENTS.md](AGENTS.md).
+five examples (`scripts/run_checks.sh`). The steps were run from scratch with ttsim v1.16.0, Python 3.12.3, ttnn 0.81.1
+and torch 2.15.0 from PyPI. Card runs are not part of this release. The kernels also use a few tt-metal internals
+beyond the documented kernel API, which work on tt-metal v0.81.x and are listed in [AGENTS.md](AGENTS.md).
 
 ## Use
 
