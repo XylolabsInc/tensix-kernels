@@ -23,8 +23,8 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | File | Class | Source | Lines compared | Lines in tt-metal | Notes |
 |---|---|---|---|---|---|
 | `.gitignore` | ours |  | 0 | 0 | ignore patterns |
-| `AGENTS.md` | ours |  | 104 | 0 | instructions for coding agents |
-| `CHANGELOG.md` | ours |  | 21 | 0 | release notes |
+| `AGENTS.md` | ours |  | 105 | 0 | instructions for coding agents |
+| `CHANGELOG.md` | ours |  | 24 | 0 | release notes |
 | `CLAUDE.md` | ours |  | 0 | 0 | symbolic link to AGENTS.md |
 | `README.md` | ours |  | 56 | 1 | documentation |
 | `RUNNING.md` | ours |  | 60 | 0 | documentation |
@@ -61,7 +61,7 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `examples/moe_example.py` | ours |  | 28 | 3 | a runnable example |
 | `examples/ternary_matmul_example.py` | ours |  | 18 | 3 | a runnable example |
 | `gated_delta/ORIGINS.md` | ours |  | n/a | n/a | documentation added to the inventory after the original comparison |
-| `gated_delta/README.md` | ours |  | 74 | 0 | documentation |
+| `gated_delta/README.md` | ours |  | 83 | 0 | documentation |
 | `gated_delta/examples/conv.py` | ours |  | 50 | 5 | a runnable example |
 | `gated_delta/examples/gated_deltanet.py` | ours |  | 47 | 4 | a runnable example |
 | `gated_delta/examples/mamba2_mixer.py` | ours |  | 46 | 3 | a runnable example |
@@ -71,7 +71,7 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `gated_delta/gdn_decode.py` | ours |  | 17 | 1 | Run one Gated DeltaNet decode step in a single device launch |
 | `gated_delta/gdn_pconv.py` | ours |  | 157 | 19 | `gdn_pconv.stock` calls upstream's model code, which is not included here |
 | `gated_delta/gdn_scan.py` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/chunk_gdn_mono_program_factory.cpp` | 224 | 11 | its program layout follows that file; `chunk_gated_delta_rule_seq_adapter` has the interface of upstream's adapter of the same name |
-| `gated_delta/gdn_verify.py` | ours |  | 304 | 9 | Run R Gated DeltaNet decode steps in order in one device launch |
+| `gated_delta/gdn_verify.py` | ours |  | 405 | 12 | Run R Gated DeltaNet decode steps in order in one device launch |
 | `gated_delta/kernels/gdn_commit_reader.cpp` | ours |  | 29 | 3 | the commit kernels |
 | `gated_delta/kernels/gdn_commit_writer.cpp` | ours |  | 25 | 3 | the commit kernels |
 | `gated_delta/kernels/gdn_compat.h` | ours |  | 67 | 15 | one name for each compute-API call the kernels make, and partial-tile SFPU helpers on tt-metal's LLK entry points |
@@ -79,6 +79,8 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `gated_delta/kernels/gdn_conv_compute.cpp` | ours |  | 38 | 4 | computes what upstream's `_causal_conv1d_decode_t1` and `_causal_conv1d_fir` compute (tt-metal v0.81.1, `models/experimental/gated_attention_gated_deltanet/tt/ttnn_gated_deltanet.py`) |
 | `gated_delta/kernels/gdn_conv_reader.cpp` | ours |  | 136 | 9 | computes what upstream's `_causal_conv1d_decode_t1` and `_causal_conv1d_fir` compute (tt-metal v0.81.1, `models/experimental/gated_attention_gated_deltanet/tt/ttnn_gated_deltanet.py`) |
 | `gated_delta/kernels/gdn_conv_writer.cpp` | ours |  | 43 | 6 | computes what upstream's `_causal_conv1d_decode_t1` and `_causal_conv1d_fir` compute (tt-metal v0.81.1, `models/experimental/gated_attention_gated_deltanet/tt/ttnn_gated_deltanet.py`) |
+| `gated_delta/kernels/gdn_fast_reader.cpp` | ours |  | 239 | 13 | the verify step's fast data-movement path, written from the specification gdn-decode-step.md; it feeds `gdn_verify_compute.cpp` |
+| `gated_delta/kernels/gdn_fast_writer.cpp` | ours |  | 151 | 14 | the verify step's fast data-movement path, written from the specification gdn-decode-step.md; it feeds `gdn_verify_compute.cpp` |
 | `gated_delta/kernels/gdn_ops.h` | adapted | the tile helpers of `gdn_compute.cpp` (above), shared with the verify kernel; tt-metal v0.81.1, Apache-2.0 | 126 | 16 |  |
 | `gated_delta/kernels/gdn_pconv_compute.cpp` | ours |  | 59 | 5 | bit for bit with upstream's `_causal_conv1d_fir` and the gate ops of its prefill, by using the same SFPU operations in the same order |
 | `gated_delta/kernels/gdn_pconv_reader.cpp` | ours |  | 43 | 5 | bit for bit with upstream's `_causal_conv1d_fir` and the gate ops of its prefill, by using the same SFPU operations in the same order |
@@ -92,12 +94,13 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `gated_delta/kernels/gdn_verify_writer.cpp` | adapted | tt-metal v0.81.1, `ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/kernels/dataflow/writer_chunk_gated_delta_rule.cpp`, Apache-2.0 | 158 | 13 | multi-row recurrent states and slots, output row gathering, gated normalization and folded convolution |
 | `gated_delta/kernels/gdn_writer.cpp` | adapted | tt-metal v0.81.1, `ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/kernels/dataflow/writer_chunk_gated_delta_rule.cpp`, Apache-2.0 | 40 | 11 | flat or head-major output; several heads per core |
 | `gated_delta/mamba2.py` | ours |  | 86 | 6 | Run a Nemotron-H Mamba-2 mixer in TT-NN |
-| `gated_delta/run_tests.sh` | ours |  | 26 | 1 | every check of `gated_delta/tests/`, then the examples |
+| `gated_delta/run_tests.sh` | ours |  | 27 | 1 | every check of `gated_delta/tests/`, then the examples |
 | `gated_delta/tests/_verdict.py` | ours |  | 25 | 1 | The pass or fail verdict of the checks that print their comparisons (check.py, check_rows.py, check_decode.py, check_conv.py, check_ssm.py) |
 | `gated_delta/tests/check.py` | ours |  | 156 | 11 | Compare chunked gated delta-rule prefill with an fp64 recurrence on ttsim or a device |
 | `gated_delta/tests/check_commit.py` | ours |  | 31 | 7 | Check batched page copies against their sources, bit for bit, on ttsim or a device |
 | `gated_delta/tests/check_conv.py` | ours |  | 87 | 9 | Compare causal conv1d with upstream device ops and an fp64 reference |
 | `gated_delta/tests/check_decode.py` | ours |  | 59 | 8 | Compare one Gated DeltaNet decode step with an fp64 recurrence from random state |
+| `gated_delta/tests/check_fast.py` | ours |  | 196 | 12 | Check the verify's fast path against its existing path, bit for bit, on ttsim or a device |
 | `gated_delta/tests/check_kda.py` | ours |  | 80 | 6 | Compare the verify kernel's KDA mode with an fp64 recurrence using synthetic inputs |
 | `gated_delta/tests/check_mixer.py` | ours |  | 103 | 4 | Compare the Mamba-2 mixer with a host fp64 reference using the device's stored weights |
 | `gated_delta/tests/check_pconv.py` | ours |  | 65 | 10 | Check prompt convolution and state outputs against upstream ops, bit for bit |

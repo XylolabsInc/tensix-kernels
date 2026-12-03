@@ -104,4 +104,4 @@ scan, then decode steps), `python examples/verify.py` (4 rows in one verify call
 rollback through `gdn_commit`), `python examples/conv.py` (an 8-token chunk, then one-token steps) and
 `python examples/mamba2_mixer.py` (a 16-token prompt and 2 decode steps).
 
-The run ends with `run_tests: 14 passed, 0 failed, 0 skipped` (with `TT_METAL_MODELS` set).
+The run ends with `run_tests: 15 passed, 0 failed, 0 skipped` (with `TT_METAL_MODELS` set).

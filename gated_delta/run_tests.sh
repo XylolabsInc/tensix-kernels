@@ -31,6 +31,7 @@ run check_ssm tests/check_ssm.py small nemo
 run check_kda tests/check_kda.py
 run check_commit tests/check_commit.py
 run check_mixer tests/check_mixer.py
+run check_fast tests/check_fast.py
 if [ -n "${TT_METAL_MODELS:-}" ]; then
 	run check_pconv tests/check_pconv.py
 	run check_pgates tests/check_pgates.py

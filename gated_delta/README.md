@@ -12,7 +12,7 @@ stock upstream tt-metal / ttnn and launched through `ttnn.generic_op`. They cove
 | Module | Kernels | What it does |
 |---|---|---|
 | `gdn_scan.py` | `kernels/gdn_compute.cpp`, `gdn_reader.cpp`, `gdn_writer.cpp` | The chunked prefill: `gated_delta_rule(q, k, v, g, beta, initial_state, ...)` over a whole prompt, with the q/k L2 norm, the q scale and, optionally, the gated RMSNorm of the output in the kernel. `chunk_gated_delta_rule_seq_adapter(...)` has upstream's adapter interface. `torch_recurrent(...)` is the exact recurrence in float64. |
-| `gdn_verify.py` | `kernels/gdn_verify_compute.cpp`, `gdn_verify_reader.cpp`, `gdn_verify_writer.cpp` | The recurrent update of 1 to 32 rows a call (the decode step, or the verify step of speculative decoding), the state kept on the core between rows: `gated_delta_verify(x, a, b, state, slots, ...)`. Each row's state can go to a slot, so rejected draft rows can be rolled back. Modes: the gated delta rule (raw gates in, `g` and `beta` computed in the kernel; optional gated RMSNorm); KDA (`kda=...`); the Mamba-2 update (`ssm_d=...`, with `dt = softplus(dt_raw + dt_bias)` and an optional floor); and the causal conv folded in (`conv=...`). |
+| `gdn_verify.py` | `kernels/gdn_verify_compute.cpp`, `gdn_verify_reader.cpp`, `gdn_verify_writer.cpp` | The recurrent update of 1 to 32 rows a call (the decode step, or the verify step of speculative decoding), the state kept on the core between rows: `gated_delta_verify(x, a, b, state, slots, ...)`. Each row's state can go to a slot, so rejected draft rows can be rolled back. Modes: the gated delta rule (raw gates in, `g` and `beta` computed in the kernel; optional gated RMSNorm); KDA (`kda=...`); the Mamba-2 update (`ssm_d=...`, with `dt = softplus(dt_raw + dt_bias)` and an optional floor); and the causal conv folded in (`conv=...`). A second data-movement path, `kernels/gdn_fast_reader.cpp` and `gdn_fast_writer.cpp`, serves calls of 1 to 4 rows with one group of items a core (`fast=`, below), bit for bit with the first. |
 | `gdn_decode.py` | (the verify kernels) | `gated_delta_decode(...)`: the verify kernel at one row. |
 | `gdn_conv.py` | `kernels/gdn_conv_compute.cpp`, `gdn_conv_reader.cpp`, `gdn_conv_writer.cpp` | `gated_conv_step(x, state, taps, bias, ...)`: the causal depthwise conv (4 taps, optional bias, SiLU) of 1 to 29 tokens with its rolling state, in place; optional per-row state slots. |
 | `gdn_pconv.py` | `kernels/gdn_pconv_*.cpp`, `kernels/gdn_pgates_*.cpp` | The prompt's conv over the fused q, k and v channels in one launch, with the new conv state whole and split (`prefill_conv`), and the prompt's gates `g` and `beta` from the raw projections (`prefill_gates`). Both match upstream's stock op sequence bit for bit; `stock` and `stock_gates` run that sequence for comparison. |
@@ -40,7 +40,8 @@ Each test compares the device with a reference and exits 1 on a miss. Against fl
 at most 2 % with a PCC of at least 0.9999 (`check_kda.py`: 1 %; `check_mixer.py`: 1.5 % on the output, 1 % on the
 state). Wherever two device paths must agree, the bar is bit for bit: R rows in one verify call against R one-row
 calls, each state slot against its step, the conv's T tokens against T one-token calls, the prompt conv and gates
-against upstream's stock ops, and the commit against its sources. `tests/_verdict.py` applies the shared bars.
+against upstream's stock ops, the commit against its sources, and the verify's fast path against its existing path.
+`tests/_verdict.py` applies the shared bars.
 
 | Test | Against |
 |---|---|
@@ -53,6 +54,7 @@ against upstream's stock ops, and the commit against its sources. `tests/_verdic
 | `tests/check_kda.py` | the KDA mode against float64 |
 | `tests/check_commit.py` | the commit op against its sources, bit for bit |
 | `tests/check_mixer.py` | the Mamba-2 mixer against the same mixer in float64 on the device's weights |
+| `tests/check_fast.py` | the verify's fast path against its existing path, bit for bit (o, state, slots, conv state, window) over rows, state and input dtypes, the conv fold, the gated norm and B; the poison switch and its control, the state ring, the fallback and the refusals; float64 |
 
 ### Running them on ttsim
 
@@ -101,6 +103,13 @@ python examples/mamba2_mixer.py      # a 16-token prompt and 2 decode steps thro
 ## Limits
 
 - Tiles are 32 x 32. Head dimensions and channel counts are multiples of 32, and value heads are a multiple of key heads.
+- The verify's fast path (`fast=None` takes it where eligible, `True` requires it or raises `ValueError` naming the
+  failed condition, `False` never; `fast_takes(device, B, R, H, HV, K, V, state_dtype, mode, conv)` reports it): the
+  gated delta rule mode, 1 to 4 rows, one group of items a core (`heads_on_core * R <= 32`), a bf16 or float32
+  state (float32 not with `GDN_F32S=2`), the conv fold's own limits, and circular buffers that fit the free L1 less
+  `FAST_MARGIN` (else the existing path runs; `fast_calls` and `fast_fallbacks` count). `state_ring` (an even number,
+  at least 2; default 4) is the number of heads' states the writer keeps in flight.
+- `head_batch` is not implemented in this release: `head_batch=True` raises `ValueError`.
 - `gated_delta_verify` and decode require equal key and value head dimensions for DeltaNet and KDA; SSM permits different N and P. Verify accepts 1 to 32 rows, or at most 29 with folded convolution. Folded convolution requires each key head and its value heads on one core, with at most 32 channel tiles per core.
 - `gated_conv_step`: at most 29 tokens a call.
 - `prefill_conv`: batch 1, 2 to 2048 tokens, interleaved bf16 TILE input; kernel size 4, no bias. Each tap is bf16 TILE `[1, 1, C]`; state is `None` or interleaved bf16 TILE `[1, 3, C]`. Channel count C, `x_col`, `q_dim`, and `k_dim` are multiples of 32; `q_dim + k_dim < C`.

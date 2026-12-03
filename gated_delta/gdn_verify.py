@@ -22,6 +22,16 @@ The reader zeros pages with NOC reads. Gates, q/k norms, and gated output norms 
 packed groups of up to 32 // R heads. Data-movement cores gather and scatter rows with byte
 copies. Decode uses this kernel at R = 1. clip=c clamps the output to [-c, c] in the output
 stage, matching ttnn.clip after the kernel when c rounds identically in both paths.
+
+The fast path (fast=None takes it where eligible, True requires it, False never; fast_takes() says which): for 1 to
+4 rows and one group of items a core (heads_on_core * R <= 32), in the gated delta rule mode, a second pair of
+data-movement kernels (kernels/gdn_fast_reader.cpp, gdn_fast_writer.cpp) feeds the same compute kernel: one read per
+input tile span
+(rows 0..3 of a tile), the reads split over both data-movement cores, the heads' states read by the writer into a ring
+of state_ring heads. Every output, state, slot, conv state and window equals the existing path's bit for bit. A call
+whose circular buffers would not fit the free L1 (less FAST_MARGIN) runs the existing path (fast_fallbacks counts
+them; with fast=True it raises). head_batch is not implemented in this release: None and False run without it, True
+raises ValueError.
 """
 
 import math
@@ -103,6 +113,90 @@ assert F32S in (0, 1, 2), "GDN_F32S: 0, 1 or 2"
 DN_INP32 = os.environ.get("GDN_DN_INP32", "1") != "0"
 # GDN_F32S_FULL=1 compares full-tile exp and mul_binary_tile with the narrow decay path.
 F32S_DEFINES = "#define GDN_FULL_EXP 1\n" if os.environ.get("GDN_F32S_FULL", "0") == "1" else ""
+
+
+# The fast path (kernels/gdn_fast_*.cpp): bytes of L1 it leaves free besides its circular buffers (a plain setting),
+# its poison diagnostic (1: the regions it leaves unzeroed NaN, the outputs must not change; 2: also the item slots'
+# rows 1..31, the control: the outputs must change), and counters of the calls that took it and of the eligible calls
+# that fell back to the existing path for want of L1.
+FAST_MARGIN = 64 * 1024
+FAST_POISON = 0
+fast_calls = 0
+fast_fallbacks = 0
+SPAN = 320  # elements of a tile the fast path reads: face 0 and rows 0..3 of face 1 (rows 0..3 in their places)
+
+
+def _plan(device, BH, G, fold):
+    return _fold_cores(device, BH, G) if fold else head_cores(device, BH)
+
+
+def fast_takes(device, B, R, H, HV, K, V, state_dtype, mode="gdn", conv=False):
+    """(True, "") when a verify call of these sizes is eligible for the fast path, else (False, the failed
+    condition). mode: "gdn" (the gated delta rule), "ssm" or "kda". The L1 fit is checked at the call."""
+    if mode != "gdn":
+        return False, f"the {mode.upper()} mode (the fast path runs the gated delta rule only)"
+    if not 1 <= R <= 4:
+        return False, f"{R} rows (the fast path takes 1 to 4)"
+    if K != V:
+        return False, f"K {K} and V {V} differ"
+    if state_dtype not in (ttnn.bfloat16, ttnn.float32):
+        return False, f"a {state_dtype} state"
+    if state_dtype == ttnn.float32 and F32S == 2:
+        return False, "GDN_F32S=2 (the state's FPU copy is the existing path's)"
+    kt = K // TILE
+    if conv and not fold_fits(device, B * HV, H, HV, kt, kt):
+        return False, "the conv fold's limits (whole key heads and at most 32 channel tiles a core)"
+    nh = max(n for _, _, n in _plan(device, B * HV, HV // H, conv))
+    if nh * R > TILE:
+        return False, f"{nh} heads on a core times {R} rows > 32 (one group a core)"
+    return True, ""
+
+
+def _l1_free(device):
+    try:
+        return ttnn.get_memory_view(device, ttnn.BufferType.L1).largest_contiguous_bytes_free_per_bank
+    except (AttributeError, RuntimeError):
+        return None
+
+
+def _runs(keys):
+    """The number of runs of equal consecutive keys."""
+    return sum(1 for i, k in enumerate(keys) if i == 0 or k != keys[i - 1])
+
+
+def _fast_layout(plan, H, HV, kt, vt, R, a_col, b_col, a_pitch, b_pitch, fold, win, gnorm, ex, ea, eb, eg, ew, eo,
+                 align):
+    """The byte offsets of the fast path's scratch in cb_rbuf (from its base aligned to `align`) and its size: the
+    spans of a and b (runs of pages over the core's heads), x's spans, the gate's and the weight's spans, the group's
+    v set, the output staging and (fold) the conv state's spans and the window staging."""
+    G = HV // H
+
+    def up(n):
+        return -(-n // align) * align
+
+    na = nb = nx = nh = 0
+    for _, h0, n in plan:
+        heads = range(h0, h0 + n)
+        na = max(na, _runs([(bh // HV) * a_pitch + (a_col + bh % HV) // TILE for bh in heads]))
+        nb = max(nb, _runs([(bh // HV) * b_pitch + (b_col + bh % HV) // TILE for bh in heads]))
+        nk = _runs([(bh // HV) * H + (bh % HV) // G for bh in heads])
+        nx = max(nx, nk * 2 * kt + n * vt)
+        nh = max(nh, n)
+    off, at = {}, 0
+    for name, size in (
+        ("a", na * SPAN * ea),
+        ("b", nb * SPAN * eb),
+        ("x", nx * SPAN * ex),
+        ("g", nh * vt * SPAN * eg if gnorm else 0),
+        ("w", vt * SPAN * ew if gnorm else 0),
+        ("vg", vt * 1024 * ex),
+        ("stage", vt * 1024 * eo),
+        ("cs", nx * SPAN * 2 if fold else 0),
+        ("win", nx * 2048 if (fold and win) else 0),
+    ):
+        off[name] = at
+        at += up(size)
+    return off, at + align
 
 
 def item_iter(items):
@@ -374,6 +468,9 @@ def gated_delta_verify(
     ssm_floor=None,
     conv=None,
     kda=None,
+    fast=None,
+    state_ring=4,
+    head_batch=None,
 ):
     """Run DeltaNet, KDA, or Mamba-2 updates with optional fused convolution.
 
@@ -414,6 +511,19 @@ def gated_delta_verify(
     )
     B = math.prod(shape[:-2])
     BH = B * HV
+    global fast_calls, fast_fallbacks
+    if fast not in (None, True, False):
+        raise ValueError(f"gdn_verify: fast={fast!r} (None, True or False)")
+    if not (isinstance(state_ring, int) and state_ring >= 2 and state_ring % 2 == 0):
+        raise ValueError(f"gdn_verify: state_ring {state_ring} (an even integer >= 2)")
+    if head_batch:
+        raise ValueError("gdn_verify: head_batch is not implemented in this release")
+    take = False
+    if fast is not False:
+        mode = "ssm" if ssm_d is not None else ("kda" if kda is not None else "gdn")
+        take, why = fast_takes(device, B, R, H, HV, K, V, state.dtype, mode, conv is not None)
+        if fast and not take:
+            raise ValueError(f"gdn_verify: the fast path does not take this call: {why}")
     for t in (a, b) + (() if gate is None else (gate,)):
         assert list(t.shape)[-2] == R, f"gdn_verify: {R} rows in x, {t.shape}"
     raw = raw_gates is not None
@@ -498,6 +608,34 @@ def gated_delta_verify(
         )
     if gnorm:  # the reader lands the weight's tiles in rbuf together, before the gather
         assert vt * tile_bytes(norm_weight.dtype) <= rbuf, "gdn_verify: rbuf too small for w"
+    if take:
+        fold = conv is not None
+        plan = _plan(device, BH, HV // H, fold)
+        align = int(ttnn.get_dram_alignment())
+        assert (SPAN * 2) % align == 0 and align & (align - 1) == 0, f"gdn_verify: DRAM alignment {align}"
+        esz = {ttnn.bfloat16: 2, ttnn.float32: 4}
+        fast_off, fast_rbuf = _fast_layout(
+            plan, H, HV, kt, vt, R, a_col, b_col, _pitch(a), _pitch(b), fold, fold and conv[3] is not None, gnorm,
+            esz[x.dtype], esz[a.dtype], esz[b.dtype], esz[fmt["gg"]], esz[norm_weight.dtype] if gnorm else 2,
+            esz[out_dtype], align,
+        )
+        ftiles, ffmt = dict(tiles), dict(fmt)
+        ftiles["S0"] = state_ring * kv
+        ftiles["rbuf"] = -(-fast_rbuf // tile_bytes(ttnn.float32))
+        if fold:
+            ftiles["qg"] = max(kt, -(-(3 + R) // kt) * kt)
+            ftiles["kg"] = max(kt, -(-5 // kt) * kt)
+            ffmt["stage"], ftiles["stage"] = ttnn.bfloat16, R
+        else:
+            ftiles["stage"] = 1  # the fast writer stages in cb_rbuf
+        need = sum(ftiles[n] * tile_bytes(ffmt[n]) for n in CB)
+        free = _l1_free(device)
+        if free is not None and need > free - FAST_MARGIN:
+            if fast:
+                raise ValueError(f"gdn_verify: the fast path's {need} bytes of circular buffers do not fit the free L1 "
+                                 f"({free} bytes, less FAST_MARGIN {FAST_MARGIN})")
+            fast_fallbacks += 1
+            take = False
     o = ttnn.allocate_tensor_on_device(
         ttnn.Shape([B, R, HV * V]), out_dtype, ttnn.TILE_LAYOUT, device, mc
     )
@@ -638,6 +776,96 @@ def gated_delta_verify(
             config=config,
         )
 
+    compute_ct = [
+        kt,
+        vt,
+        int(raw),
+        R,
+        kv,
+        int(gnorm),
+        DST,
+        nh_max,
+        f32_bits(clip) if clip else 0,
+        item_iter(min(32 // R, nh_max) * R) if NARROW else 0,
+        int(ssm),
+        f32_bits(ssm_floor) if ssm_floor else 0,
+        f32s,
+    ]
+    compute_defines = (
+        (fx["compute"] if fold else "")
+        + ("#define GDN_KDA 1\n" if kda is not None else "")
+        + (SSM_DEFINES if (ssm or (f32s and DN_INP32)) else "")
+        + (F32S_DEFINES if f32s else "")
+    )
+    io = [x, a, b, ones] + ([gate, norm_weight] if gnorm else [])
+    if kda is not None:
+        io.append(kda_db)
+    if fold:
+        io += [fx["packed"], fx["state"]] + ([fx["window"]] if fx["window"] is not None else [])
+    seen = set()
+    io = [t for t in io if not (id(t) in seen or seen.add(id(t)))]
+    if take:
+        # The fast path: the same compute kernel and arguments; its own reader and writer, the state ring in cb_S0,
+        # their scratch in cb_rbuf, two semaphores (the writer's slots zeroed; the reader's reads done).
+        esz = {ttnn.bfloat16: 2, ttnn.float32: 4}
+
+        def acc(t):
+            return list(ttnn.TensorAccessorArgs(t).get_compile_time_args())
+
+        fcbs = [
+            ttnn.CBDescriptor(
+                total_size=ftiles[n] * tile_bytes(ffmt[n]),
+                core_ranges=cores,
+                format_descriptors=[
+                    ttnn.CBFormatDescriptor(buffer_index=CB[n], data_format=ffmt[n], page_size=tile_bytes(ffmt[n]))
+                ],
+            )
+            for n in CB
+        ]
+        ew = esz[w_t.dtype] if gnorm else 4
+        rct = [kt, vt, R, int(FAST_POISON), esz[x.dtype], esz[a.dtype], esz[b.dtype], esz[ffmt["gg"]], ew]
+        for t in (x, a, b, gate_t, ones, w_t):
+            rct += acc(t)
+        wct = [kt, vt, R, int(FAST_POISON), esz[x.dtype], esz[out_dtype], state_ring] + acc(o) + acc(state)
+        if fold:
+            rct += acc(fx["packed"])
+            wct += acc(fx["state"]) + acc(fx["window"] or fx["state"])
+        frd, fwr = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
+        for ci, (c, h0, nh) in enumerate(plan):
+            f = fx["rt"](ci) if fold else None  # x's column of channel 0, channel tiles, conv state, taps, window, page
+            frd[c.x][c.y] = [
+                h0, nh, H, HV, _pitch(x), *cols, _pitch(a), a_col, _pitch(b), b_col, int(gnorm),
+                _pitch(gate_t) if gnorm else 0, gate_col, x.buffer_address(), a.buffer_address(), b.buffer_address(),
+                gate_t.buffer_address(), ones.buffer_address(), w_t.buffer_address(), int(raw), align,
+                fast_off["a"], fast_off["b"], fast_off["x"], fast_off["g"], fast_off["w"], fast_off["vg"],
+                *([f[1], f[3], f[5], fast_off["cs"]] if fold else []),
+                *per_head(h0, nh),
+            ]
+            fwr[c.x][c.y] = [
+                h0, nh, HV, o.buffer_address(), state.buffer_address(), int(gnorm), align, fast_off["stage"],
+                *([H, *cols, f[0], f[1], f[2], f[4], fast_off["cs"], fast_off["x"], fast_off["win"]] if fold else []),
+                *((s.buffer_address() for s in slots) if slots is not None else [0] * (R - 1)),
+            ]
+        wdef = ""
+        rdef = ""
+        if fold:
+            rdef = f"#define GDN_FOLD 1\n#define GDN_FOLD_WP {ftiles['qg']}\n#define GDN_FOLD_WT {ftiles['kg']}\n"
+            wdef = f"#define GDN_FOLD 1\n#define GDN_FOLD_WINDOW {int(fx['window'] is not None)}\n"
+        program = ttnn.ProgramDescriptor(
+            kernels=[
+                kernel("gdn_fast_reader.cpp", rct, frd, ttnn.ReaderConfigDescriptor(), rdef),
+                kernel("gdn_fast_writer.cpp", wct, fwr, ttnn.WriterConfigDescriptor(), wdef),
+                kernel("gdn_verify_compute.cpp", compute_ct, cp, compute_config(), compute_defines),
+            ],
+            semaphores=[
+                ttnn.SemaphoreDescriptor(id=k, core_type=ttnn.CoreType.WORKER, core_ranges=cores, initial_value=0)
+                for k in (0, 1)
+            ],
+            cbs=fcbs,
+        )
+        fast_calls += 1
+        ttnn.generic_op([*io, *(slots or ()), o, state], program)
+        return o
     program = ttnn.ProgramDescriptor(
         kernels=[
             kernel(
@@ -658,38 +886,14 @@ def gated_delta_verify(
                 "gdn_verify_compute.cpp",
                 # Include nh_max in the descriptor so program caches distinguish
                 # per-core runtime-argument lengths.
-                [
-                    kt,
-                    vt,
-                    int(raw),
-                    R,
-                    kv,
-                    int(gnorm),
-                    DST,
-                    nh_max,
-                    f32_bits(clip) if clip else 0,
-                    item_iter(min(32 // R, nh_max) * R) if NARROW else 0,
-                    int(ssm),
-                    f32_bits(ssm_floor) if ssm_floor else 0,
-                    f32s,
-                ],
+                compute_ct,
                 cp,
                 compute_config(),
-                (fx["compute"] if fold else "")
-                + ("#define GDN_KDA 1\n" if kda is not None else "")
-                + (SSM_DEFINES if (ssm or (f32s and DN_INP32)) else "")
-                + (F32S_DEFINES if f32s else ""),
+                compute_defines,
             ),
         ],
         semaphores=fx["semaphores"](cores) if fold else [],
         cbs=cbs,
     )
-    io = [x, a, b, ones] + ([gate, norm_weight] if gnorm else [])
-    if kda is not None:
-        io.append(kda_db)
-    if fold:
-        io += [fx["packed"], fx["state"]] + ([fx["window"]] if fx["window"] is not None else [])
-    seen = set()
-    io = [t for t in io if not (id(t) in seen or seen.add(id(t)))]
     ttnn.generic_op([*io, *(slots or ()), o, state], program)
     return o

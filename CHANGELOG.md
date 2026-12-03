@@ -6,6 +6,9 @@
   RMSNorm, rotate-half RoPE over a full or partial rotary width, the output gate's split for the interleaved and
   blocked q layouts, an optional bf16 KV-cache write at a position read on the device), and `gated_join`, the decode
   SDPA's heads joined and times sigmoid(gate) per element or per head; with `examples/attention_example.py`.
+- `gated_delta_verify` (and `gated_delta_decode`) takes a second data-movement path for 1 to 4 rows with one group of
+  items a core (`fast=`, `state_ring=`; `fast_takes()`): span reads, reads split over both data-movement cores, the
+  states read into a ring by the writer; bit for bit with the existing path, which still runs any other call.
 
 ### Fixed
 - `lm_head_topk` clears the record slots a call with a smaller plan no longer writes, so an earlier call's logits cannot win.

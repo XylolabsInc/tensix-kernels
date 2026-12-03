@@ -35,7 +35,7 @@ Without a card, on ttsim, as [RUNNING.md](RUNNING.md) gives step by step:
 scripts/setup_ttsim.sh DIR        # a Python 3.12 venv with ttnn 0.81.1 and torch, ttsim, the soc descriptor, SFPI 7.89.0
 . DIR/env.sh
 scripts/run_checks.sh             # 6 package suites and 6 examples, ending "run_checks.sh: all passed"
-gated_delta/run_tests.sh          # gated_delta's 10 checks and 4 examples, ending "run_tests: 14 passed, 0 failed, 0 skipped"
+gated_delta/run_tests.sh          # gated_delta's 11 checks and 4 examples, ending "run_tests: 15 passed, 0 failed, 0 skipped"
 ```
 
 - One package: `python -s <package>/tests/test_<name>.py` (dense_reader 11, lm_head_topk 6, moe 7, int4 4,
@@ -106,7 +106,8 @@ Bars (`gated_delta/tests/_verdict.py`; every check exits 1 on a miss; `run_tests
   `check_mixer.py` 1.5 % on the output, 1 % on the state.
 - Bit for bit: R rows in one verify call against R chained one-row calls; each state slot against the state after its
   row; T conv tokens in one call against T one-token calls; the conv state's shift; the prompt conv and gates against
-  upstream's stock ops; the commit against its sources.
+  upstream's stock ops; the commit against its sources; the verify's fast path (`fast=`) against its existing path
+  (o, state, slots, conv state, window).
 - A comparison line saying `DIFFERENT`, or a NaN or inf anywhere, fails.
 
 State layouts (all TILE_LAYOUT; verify/decode recurrent states and convolution states are caller-owned and updated
