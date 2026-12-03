@@ -28,10 +28,11 @@ code bases.
 | [`moe/`](moe/README.md) | A mixture-of-experts layer that reads only the chosen experts: routing on the device (softmax or sigmoid, top-k), gate/up and down for one token and for up to 32 rows, `bfloat4_b` expert packing |
 | [`int4/`](int4/README.md) | An int4-weight matmul for one token with a scale per 32 inputs, and the dequantize to `bfloat8_b` for many rows |
 | [`ternary_matmul/`](ternary_matmul/README.md) | A ternary-weight matmul (BFP2_b tiles) with group scales and an optional fused block Hadamard rotation, for one token and for many rows |
+| [`attention/`](attention/README.md) | An attention layer's decode-step head preparation in one dispatch (per-head q / k / v RMSNorm, rotate-half RoPE over a full or partial width, the output gate's split, an optional bf16 KV-cache write) and the gated head join after the decode SDPA, for 1 to 4 token rows |
 | [`gated_delta/`](gated_delta/README.md) | The linear-attention layers of hybrid models: the gated delta rule (Gated DeltaNet), Kimi Delta Attention and the Mamba-2 state update, as a chunked prefill, a recurrent step of 1 to 32 rows a call with state slots for speculative verify, the causal conv with its rolling state, and a whole Mamba-2 mixer |
 | `common/` | Shared pieces: the kernel source loader, device helpers, compute helpers (`kernels/dense_ops.h`, `kernels/split.h`) and the test runner |
 | `examples/` | One runnable example per package outside `gated_delta/` (which has its own): build inputs, call the public API, compare with torch |
-| `scripts/` | `setup_ttsim.sh` (the install for running on ttsim) and `run_checks.sh` (the five package suites and five examples); see [RUNNING.md](RUNNING.md) |
+| `scripts/` | `setup_ttsim.sh` (the install for running on ttsim) and `run_checks.sh` (the six package suites and six examples); see [RUNNING.md](RUNNING.md) |
 
 ## Requirements
 
@@ -52,8 +53,8 @@ tar -xJf sfpi_7.89.0_x86_64_debian.txz -C "$(python -c 'import os, ttnn; print(o
 
 `soc_descriptor.yaml` must sit beside the simulator library for tt-metal older than v0.83.
 
-[RUNNING.md](RUNNING.md) gives this setup step by step (`scripts/setup_ttsim.sh`) and runs the five package suites and
-five examples (`scripts/run_checks.sh`). The steps were run from scratch with ttsim v1.16.0, Python 3.12.3, ttnn 0.81.1
+[RUNNING.md](RUNNING.md) gives this setup step by step (`scripts/setup_ttsim.sh`) and runs the six package suites and
+six examples (`scripts/run_checks.sh`). The steps were run from scratch with ttsim v1.16.0, Python 3.12.3, ttnn 0.81.1
 and torch 2.15.0 from PyPI. No check has run on a card. The kernels also use a few tt-metal internals
 beyond the documented kernel API, which work on tt-metal v0.81.x and are listed in [AGENTS.md](AGENTS.md).
 
@@ -81,8 +82,9 @@ python -s lm_head_topk/tests/test_lm_head.py
 python -s moe/tests/test_moe.py
 python -s int4/tests/test_int4.py
 python -s ternary_matmul/tests/test_ternary.py
-pytest -s .                       # the five package suites, the origin tests and the host guard tests
-scripts/run_checks.sh             # five package suites, then five examples (RUNNING.md)
+python -s attention/tests/test_attention.py
+pytest -s .                       # the six package suites, the origin tests and the host guard tests
+scripts/run_checks.sh             # six package suites, then six examples (RUNNING.md)
 gated_delta/run_tests.sh          # gated_delta's checks and its four examples (gated_delta/README.md)
 ```
 

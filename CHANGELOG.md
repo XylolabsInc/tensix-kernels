@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+### Added
+- `attention`: `attention_prep`, an attention layer's decode-step head preparation in one dispatch (per-head q / k / v
+  RMSNorm, rotate-half RoPE over a full or partial rotary width, the output gate's split for the interleaved and
+  blocked q layouts, an optional bf16 KV-cache write at a position read on the device), and `gated_join`, the decode
+  SDPA's heads joined and times sigmoid(gate) per element or per head; with `examples/attention_example.py`.
+
 ### Fixed
 - `lm_head_topk` clears the record slots a call with a smaller plan no longer writes, so an earlier call's logits cannot win.
 - `moe_route.cpp` saturates the routing bounds and the softmax difference instead of overflowing, and compares group

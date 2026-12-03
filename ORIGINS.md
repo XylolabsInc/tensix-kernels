@@ -23,11 +23,22 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | File | Class | Source | Lines compared | Lines in tt-metal | Notes |
 |---|---|---|---|---|---|
 | `.gitignore` | ours |  | 0 | 0 | ignore patterns |
-| `AGENTS.md` | ours |  | 95 | 0 | instructions for coding agents |
-| `CHANGELOG.md` | ours |  | 11 | 0 | release notes |
+| `AGENTS.md` | ours |  | 104 | 0 | instructions for coding agents |
+| `CHANGELOG.md` | ours |  | 21 | 0 | release notes |
 | `CLAUDE.md` | ours |  | 0 | 0 | symbolic link to AGENTS.md |
-| `README.md` | ours |  | 54 | 1 | documentation |
-| `RUNNING.md` | ours |  | 58 | 0 | documentation |
+| `README.md` | ours |  | 56 | 1 | documentation |
+| `RUNNING.md` | ours |  | 60 | 0 | documentation |
+| `attention/README.md` | ours |  | 62 | 0 | documentation |
+| `attention/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
+| `attention/kernels/join_compute.cpp` | ours |  | 13 | 5 | written from the specification attention-prep.md |
+| `attention/kernels/join_reader.cpp` | ours |  | 51 | 11 | written from the specification attention-prep.md |
+| `attention/kernels/join_writer.cpp` | ours |  | 14 | 3 | written from the specification attention-prep.md |
+| `attention/kernels/prep_compute.cpp` | ours |  | 55 | 9 | written from the specification attention-prep.md |
+| `attention/kernels/prep_gate.cpp` | ours |  | 32 | 5 | written from the specification attention-prep.md |
+| `attention/kernels/prep_reader.cpp` | ours |  | 96 | 13 | written from the specification attention-prep.md |
+| `attention/kernels/prep_writer.cpp` | ours |  | 84 | 5 | written from the specification attention-prep.md |
+| `attention/prep.py` | ours |  | 248 | 9 | written from the specification attention-prep.md |
+| `attention/tests/test_attention.py` | ours |  | 265 | 9 | its float64 reference is the one attention-prep.md gives |
 | `common/__init__.py` | ours |  | 2 | 1 |  |
 | `common/device.py` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/factory/matmul_multicore_reuse_mcast_dram_sharded_program_factory.cpp` | 75 | 9 | `read_vcs` follows the read-VC assignment of tt-metal's `matmul_multicore_reuse_mcast_dram_sharded_program_factory.cpp`; the rest is ours |
 | `common/kernels/dense_ops.h` | ours, follows tt-metal | `tt_metal/hw/ckernels/blackhole/metal/llk_api/llk_sfpu/ckernel_sfpu_silu.h`; `models/demos/gpt_oss/tt/fused_decode/kernels/stream_gate_up_compute.cpp` | 106 | 35 | the SFPU functions take the form of tt-metal's `calculate_silu` (`ckernel_sfpu_silu.h`), and the "rows" helpers (`silu_rows`, `mul_rows`, ...) that of the helpers of the same names in tt-metal's `models/demos/gpt_oss/tt/fused_decode/kernels/stream_gate_up_compute.cpp`; its shared lines are that form (loop header, `dst_reg` access, the bf16 convert) and include lines |
@@ -43,6 +54,7 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `dense_reader/kernels/dense_writer.cpp` | ours |  | 153 | 3 |  |
 | `dense_reader/linear.py` | ours |  | 494 | 8 |  |
 | `dense_reader/tests/test_dense_reader.py` | ours |  | 146 | 6 |  |
+| `examples/attention_example.py` | ours |  | 62 | 8 | a runnable example |
 | `examples/dense_reader_example.py` | ours |  | 16 | 3 | a runnable example |
 | `examples/int4_example.py` | ours |  | 17 | 3 | a runnable example |
 | `examples/lm_head_topk_example.py` | ours |  | 15 | 3 | a runnable example |
@@ -134,7 +146,7 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `moe/kernels/moe_sigmoid_q30.h` | ours |  | 69 | 1 | a fixed-point sigmoid table; `moe8.sigmoid_table()` regenerates it exactly (the test checks it) |
 | `moe/moe8.py` | ours |  | 669 | 18 |  |
 | `moe/tests/test_moe.py` | ours |  | 189 | 7 |  |
-| `scripts/run_checks.sh` | ours |  | 18 | 1 | the five package suites and five examples (RUNNING.md) |
+| `scripts/run_checks.sh` | ours |  | 20 | 1 | the six package suites and six examples (RUNNING.md) |
 | `scripts/setup_ttsim.sh` | ours |  | 34 | 1 | the install for running on ttsim (RUNNING.md) |
 | `ternary_matmul/README.md` | ours |  | 27 | 0 | documentation |
 | `ternary_matmul/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
@@ -160,6 +172,10 @@ this repository pins, tt-metal v0.81.1. The files the 0.1.2 fixes and release to
 `dense_reader/kernels/dense_writer.cpp`, `dense_reader/linear.py`, `dense_reader/tests/test_dense_reader.py`,
 `ternary_matmul/kernels/t2_writer.cpp`, `ternary_matmul/t2.py`, `ternary_matmul/tests/test_ternary.py`) were counted
 again on 2026-11-28 against the same trees.
+The files the 2026-12-03 changes add or change were counted on 2026-12-03 (both columns) against tt-metal's source
+checkout at tag `v0.81.1` and the `ttnn` 0.81.1 wheel's tree without the SFPI compiler unpacked into it (29,851 text
+files together); the lines found there are license headers, include lines, calls of public APIs and loop idioms. The
+token comparison below was not rerun for them.
 For the 0.1.3 fixes, the "Lines compared" column of every row was recounted on 2026-11-28 (`git ls-files`, lines of
 30 or more characters after whitespace normalization) and `tests/test_host_guards.py` was added. The "Lines in
 tt-metal" column and the token comparison below were not rerun: they still describe the earlier runs, and the new

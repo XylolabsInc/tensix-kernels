@@ -22,11 +22,13 @@ for t in \
 	moe/tests/test_moe.py \
 	int4/tests/test_int4.py \
 	ternary_matmul/tests/test_ternary.py \
+	attention/tests/test_attention.py \
 	examples/dense_reader_example.py \
 	examples/lm_head_topk_example.py \
 	examples/moe_example.py \
 	examples/int4_example.py \
-	examples/ternary_matmul_example.py; do
+	examples/ternary_matmul_example.py \
+	examples/attention_example.py; do
 	echo "### $t"
 	# shellcheck disable=SC2086
 	if ! ${RUN:-} "$PYTHON" -s "$ROOT/$t"; then

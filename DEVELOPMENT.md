@@ -41,3 +41,4 @@ code. Releases after v0.1.0 follow the process above.
 | Date | Change | Specification (name, MD5) | Upstream | Checks |
 |---|---|---|---|---|
 | 2026-11-24 | docs(origins): record every file's origin | 01-origins-md.md, 0fb963254532e4ff23a9568d4dce868a | tt-metal/TT-NN v0.81.1, ttsim v1.16.0 | pytest tests/test_origins.py (2 passed), gated_delta/tests/check.py on ttsim (exit 0), ruff check and format of tests/test_origins.py (clean; the older files carry findings that predate this change) |
+| 2026-12-03 | feat(attention): attention_prep and gated_join | attention-prep.md, 766134d13aafe239fbf0b8ed392a0f87 | tt-metal/TT-NN v0.81.1, ttsim v1.16.0 | attention/tests/test_attention.py on ttsim (13 passed, 774 comparisons; the trace checks print SKIP under slow dispatch), examples/attention_example.py (exit 0), tests/test_origins.py (2 passed) |

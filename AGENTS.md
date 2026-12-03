@@ -20,6 +20,7 @@ test.
 | `moe/` | `moe8`: `pack`, `pack_cached`, `route`, `gate_up`, `down` and the `*_rows` forms |
 | `int4/` | `w4a16` |
 | `ternary_matmul/` | `t2` |
+| `attention/` | `prep`: `attention_prep` and `gated_join` (decode-step head preparation and the gated head join) |
 | `gated_delta/` | the gated delta rule, KDA and Mamba-2: `gdn_scan` (prefill), `gdn_verify` and `gdn_decode`, `gdn_conv`, `gdn_pconv`, `gdn_commit`, `mamba2` |
 | `examples/`, `scripts/` | one example per package outside `gated_delta/` (which has its own); `setup_ttsim.sh` and `run_checks.sh` |
 | `NOTICE`, `ORIGINS.md`, `gated_delta/ORIGINS.md` | where every file comes from |
@@ -33,12 +34,13 @@ Without a card, on ttsim, as [RUNNING.md](RUNNING.md) gives step by step:
 ```
 scripts/setup_ttsim.sh DIR        # a Python 3.12 venv with ttnn 0.81.1 and torch, ttsim, the soc descriptor, SFPI 7.89.0
 . DIR/env.sh
-scripts/run_checks.sh             # 5 package suites and 5 examples, ending "run_checks.sh: all passed"
+scripts/run_checks.sh             # 6 package suites and 6 examples, ending "run_checks.sh: all passed"
 gated_delta/run_tests.sh          # gated_delta's 10 checks and 4 examples, ending "run_tests: 14 passed, 0 failed, 0 skipped"
 ```
 
 - One package: `python -s <package>/tests/test_<name>.py` (dense_reader 11, lm_head_topk 6, moe 7, int4 4,
-  ternary_matmul 8). All five, the two origin tests and the 19 host guard tests (57 total in a git checkout):
+  ternary_matmul 8, attention 13). All six, the two origin tests and the 19 host guard tests (70 total in a git
+  checkout):
   `pytest -s -p no:cacheprovider <tree>`. One `gated_delta` check: `python gated_delta/tests/check_<name>.py`.
 - Run from outside the tree: tt-metal writes `generated/` in the working directory. Unset `PYTHONPATH` and
   `LD_LIBRARY_PATH` if they point at another torch.
@@ -88,6 +90,13 @@ Limits an agent must keep:
 - Decode only: rows ≤ 32 (top-k ≤ 16 rows, rows × k ≤ 64). Weights are DRAM width-sharded: `bfloat8_b`,
   `bfloat4_b` or `bfloat16` for dense_reader; BFP4 packs for moe; int4 and BFP2 for int4 and ternary_matmul.
 
+## attention
+
+Bars (`attention/tests/test_attention.py`): against the float64 reference of the same bf16 inputs, relative L2
+error at most 0.5 % and PCC at least 0.9999 per output tensor (q, k, a normed v, the gated join); bit for bit (as
+integers) for copies, padding rows (+0), work splits, T rows against one-row calls, repeated calls, DRAM against L1
+sources, the two gate layouts and the cache write. The trace check needs fast dispatch and prints SKIP on ttsim.
+
 ## gated_delta
 
 Bars (`gated_delta/tests/_verdict.py`; every check exits 1 on a miss; `run_tests.sh` exits 0 only when all pass):
@@ -129,7 +138,7 @@ Used beyond the documented kernel API; they work on tt-metal v0.81.x:
 - `_llk_unpack_reconfig_data_format_srca_impl_` with `get_local_cb_interface(get_operand_id(cb)).fifo_page_size`,
   `p_dim_stride_target` and `DataFormat::Bfp2_b` (the BFP2_b srcA switch of `ternary_matmul/kernels/t2_compute.cpp`
   and `t2m_compute.cpp`);
-- `MEM_ZEROS_BASE` and `MEM_ZEROS_SIZE` (`lm_head_topk`, `moe` and `ternary_matmul` readers and writers);
+- `MEM_ZEROS_BASE` and `MEM_ZEROS_SIZE` (`lm_head_topk`, `moe`, `ternary_matmul` and `attention` readers and writers);
 - the `SFPU_UNARY_CALL` and `SFPU_BINARY_CALL` macros with `ckernel::sfpu::calculate_*` functions
   (`calculate_silu`, `calculate_sfpu_binary_mul`) and `_sfpu_sigmoid_` in `common/kernels/dense_ops.h`;
 - in `gated_delta/`: `_llk_math_eltwise_unary_sfpu_params_` and `_llk_math_eltwise_binary_sfpu_params_` (the
