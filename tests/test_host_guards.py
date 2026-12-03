@@ -21,6 +21,7 @@ PACKAGES = (
     "gated_delta",
     "gdn_scan",
     "gdn_commit",
+    "prefill_glu",
 )
 
 
@@ -360,3 +361,96 @@ def test_grouped_refuses_circular_buffers_beyond_l1(load, monkeypatch):
     refused(ttnn, lambda: mg.moe(x, P, logits, 4), "L1")
     B = mg.buffers(device, 64, 4, 32, 256)
     refused(ttnn, lambda: mg.experts(t((1, 1, B["n_max"], 256), ttnn.bfloat16), P, B), "L1")
+
+
+# prefill_glu.glu_matmul: refusals before any device work ------------------------------------------------------------
+
+
+class MatmulMultiCoreReuseMultiCastProgramConfig(SimpleNamespace):
+    """A stand-in program config (glu_matmul checks the type by name)."""
+
+
+def glu_world(load, monkeypatch, l1_free=1_400_000):
+    gm = load("prefill_glu.glu_matmul")
+    ttnn = gm.ttnn
+    device = SimpleNamespace(compute_with_storage_grid_size=lambda: SimpleNamespace(x=11, y=10))
+    monkeypatch.setattr(gm.dev, "l1_free", lambda d: l1_free)
+
+    def t(shape, dtype=ttnn.bfloat16, layout=ttnn.TILE_LAYOUT, mlayout=None, on=device, swt=None):
+        x = tensor(ttnn, tuple(shape), dtype, layout)
+        mc = SimpleNamespace(
+            memory_layout=mlayout or ttnn.TensorMemoryLayout.INTERLEAVED,
+            buffer_type=ttnn.BufferType.DRAM,
+            shard_spec=SimpleNamespace(shape=(shape[-2], 32 * (swt or 1))),
+        )
+        x.memory_config = lambda: mc
+        x.device = lambda: on
+        return x
+
+    def pc(**kw):
+        base = dict(compute_with_storage_grid_size=SimpleNamespace(x=8, y=4), in0_block_w=4, out_subblock_h=1,
+                    out_subblock_w=2, out_block_h=1, out_block_w=4, per_core_M=1, per_core_N=4,
+                    transpose_mcast=False, fused_activation=None)
+        base.update(kw)
+        return MatmulMultiCoreReuseMultiCastProgramConfig(**base)
+
+    def cc(**kw):
+        base = dict(math_fidelity="hifi4", math_approx_mode=False, fp32_dest_acc_en=True, packer_l1_acc=True,
+                    dst_full_sync_en=False)
+        base.update(kw)
+        return SimpleNamespace(**base)
+
+    return gm, ttnn, device, t, pc, cc
+
+
+def test_glu_refusals(load, monkeypatch):
+    gm, ttnn, device, t, pc, cc = glu_world(load, monkeypatch)
+    x, g, u = t((1, 1, 128, 512)), t((512, 1024), ttnn.bfloat8_b), t((512, 1024), ttnn.bfloat8_b)
+    out = t((1, 1, 128, 1024 + 64))
+
+    def call(x=x, g=g, u=u, out=out, col0=0, wcol0=0, nb=None, p=None, c=None, mode="exact"):
+        return gm.glu_matmul(x, g, u, out, col0, mode=mode, wcol0=wcol0, nb=nb, program_config=p or pc(),
+                             compute_kernel_config=c or cc())
+
+    def refused(fn, match):
+        with pytest.raises(ValueError, match=match):
+            fn()
+        assert ttnn.generic_op.call_count == 0
+
+    refused(lambda: call(c=cc(fp32_dest_acc_en=False)), "fp32_dest_acc_en")
+    refused(lambda: call(c=cc(packer_l1_acc=False)), "packer_l1_acc")
+    refused(lambda: call(u=t((512, 1024), ttnn.bfloat4_b)), "dtype")
+    refused(lambda: call(u=t((512, 992), ttnn.bfloat8_b)), "shape")
+    sharded = ttnn.TensorMemoryLayout.WIDTH_SHARDED
+    refused(lambda: call(u=t((512, 1024), ttnn.bfloat8_b, mlayout=sharded, swt=16)), "memory config")
+    refused(lambda: call(g=t((256, 1024), ttnn.bfloat8_b), u=t((256, 1024), ttnn.bfloat8_b)), "rows")
+    refused(lambda: call(nb=1000), "multiple of 32")
+    refused(lambda: call(x=t((1, 1, 128, 500)), g=t((500, 1024), ttnn.bfloat8_b), u=t((500, 1024), ttnn.bfloat8_b)),
+            "multiple of 32")
+    refused(lambda: call(col0=16), "multiple of 32")
+    refused(lambda: call(wcol0=16, nb=512), "multiple of 32")
+    refused(lambda: call(out=t((1, 1, 128, 960))), "too narrow")
+    refused(lambda: call(out=t((1, 1, 128, 1024 + 64)), mode="raw"), "too narrow")
+    refused(lambda: call(out=t((1, 1, 128, 1088), ttnn.float32)), "out must be")
+    refused(lambda: call(out=t((1, 1, 128, 1088), layout=ttnn.ROW_MAJOR_LAYOUT)), "out must be")
+    refused(lambda: call(out=t((1, 1, 128, 1088), mlayout=ttnn.TensorMemoryLayout.HEIGHT_SHARDED)), "out must be")
+    refused(lambda: call(x=t((1, 1, 128, 512), ttnn.float32)), "x must be")
+    refused(lambda: call(x=t((1, 1, 128, 512), layout=ttnn.ROW_MAJOR_LAYOUT)), "x must be")
+    refused(lambda: call(x=t((1, 1, 128, 512), mlayout=ttnn.TensorMemoryLayout.HEIGHT_SHARDED)), "x must be")
+    refused(lambda: call(x=t((2, 1, 128, 512))), "one matrix")
+    refused(lambda: call(p=pc(transpose_mcast=True)), "transpose_mcast")
+    refused(lambda: call(p=pc(fused_activation="relu")), "fused activation")
+    refused(lambda: call(p=pc(compute_with_storage_grid_size=SimpleNamespace(x=4, y=4))), "cannot hold")
+    # 32 columns a core in passes of 16, shards one tile wide: 16 segments a pass
+    narrow = dict(mlayout=sharded, swt=1)
+    refused(lambda: call(g=t((512, 1024), ttnn.bfloat8_b, **narrow), u=t((512, 1024), ttnn.bfloat8_b, **narrow),
+                         p=pc(per_core_N=32, out_block_w=32, compute_with_storage_grid_size=SimpleNamespace(x=1, y=4))),
+            "shard segments")
+
+
+def test_glu_refuses_circular_buffers_beyond_l1(load, monkeypatch):
+    gm, ttnn, device, t, pc, cc = glu_world(load, monkeypatch, l1_free=40 * 1024)
+    with pytest.raises(ValueError, match="free L1"):
+        gm.glu_matmul(t((1, 1, 128, 512)), t((512, 1024), ttnn.bfloat8_b), t((512, 1024), ttnn.bfloat8_b),
+                      t((1, 1, 128, 1088)), 0, program_config=pc(), compute_kernel_config=cc())
+    assert ttnn.generic_op.call_count == 0

@@ -9,7 +9,7 @@
 - **adapted**: taken from a public repository under its declared license (the source, license and changes are in the
   "Source" and "Notes" columns and in the last section); it keeps that source's copyright line beside ours.
 
-10 files follow a tt-metal file and are named in [NOTICE](NOTICE); 7 kernel files of `gated_delta/` are
+13 files follow a tt-metal file and are named in [NOTICE](NOTICE); 7 kernel files of `gated_delta/` are
 adapted from tt-metal's `chunk_gated_delta_rule` op, and [gated_delta/ORIGINS.md](gated_delta/ORIGINS.md) lists the
 changes to them. Code that needed anything beyond stock tt-metal v0.81.1 was left out.
 
@@ -23,11 +23,11 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | File | Class | Source | Lines compared | Lines in tt-metal | Notes |
 |---|---|---|---|---|---|
 | `.gitignore` | ours |  | 0 | 0 | ignore patterns |
-| `AGENTS.md` | ours |  | 111 | 0 | instructions for coding agents |
-| `CHANGELOG.md` | ours |  | 29 | 0 | release notes |
+| `AGENTS.md` | ours |  | 119 | 0 | instructions for coding agents |
+| `CHANGELOG.md` | ours |  | 35 | 0 | release notes |
 | `CLAUDE.md` | ours |  | 0 | 0 | symbolic link to AGENTS.md |
-| `README.md` | ours |  | 57 | 1 | documentation |
-| `RUNNING.md` | ours |  | 61 | 0 | documentation |
+| `README.md` | ours |  | 59 | 1 | documentation |
+| `RUNNING.md` | ours |  | 63 | 0 | documentation |
 | `attention/README.md` | ours |  | 62 | 0 | documentation |
 | `attention/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
 | `attention/kernels/join_compute.cpp` | ours |  | 13 | 5 | written from the specification attention-prep.md |
@@ -59,6 +59,7 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `examples/int4_example.py` | ours |  | 17 | 3 | a runnable example |
 | `examples/lm_head_topk_example.py` | ours |  | 15 | 3 | a runnable example |
 | `examples/moe_example.py` | ours |  | 28 | 3 | a runnable example |
+| `examples/prefill_glu_example.py` | ours |  | 27 | 4 | a runnable example |
 | `examples/ternary_matmul_example.py` | ours |  | 18 | 3 | a runnable example |
 | `gated_delta/ORIGINS.md` | ours |  | n/a | n/a | documentation added to the inventory after the original comparison |
 | `gated_delta/README.md` | ours |  | 83 | 0 | documentation |
@@ -159,7 +160,14 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `moe/moe_grouped.py` | ours |  | 384 | 7 | written from the specification moe-grouped-prefill.md |
 | `moe/tests/test_moe.py` | ours |  | 189 | 7 |  |
 | `moe/tests/test_moe_grouped.py` | ours |  | 204 | 6 | its references are the ones moe-grouped-prefill.md gives |
-| `scripts/run_checks.sh` | ours |  | 21 | 1 | the package suites and six examples (RUNNING.md) |
+| `prefill_glu/README.md` | ours |  | 40 | 0 | documentation |
+| `prefill_glu/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
+| `prefill_glu/glu_matmul.py` | ours |  | 203 | 6 | written from the specification glu-prefill-matmul.md |
+| `prefill_glu/kernels/glu_compute.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp` | 80 | 9 | the K loop follows tt-metal's `bmm_large_block_zm_fused_bias_activation.cpp`; written from the specification glu-prefill-matmul.md |
+| `prefill_glu/kernels/glu_w.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/dataflow/reader_bmm_tile_layout_in1_sender_writer_padding.cpp`; `ttnn/cpp/ttnn/operations/matmul/device/kernels/dataflow/reader_bmm_tile_layout_in1_receiver_writer_padding.cpp` | 119 | 4 | the multicast handshake and the output writes follow those files; written from the specification glu-prefill-matmul.md |
+| `prefill_glu/kernels/glu_x.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/dataflow/reader_bmm_tile_layout_in0_sender_padding.cpp`; `ttnn/cpp/ttnn/operations/matmul/device/kernels/dataflow/reader_bmm_tile_layout_in0_receiver.cpp` | 53 | 4 | the multicast handshake follows those files; written from the specification glu-prefill-matmul.md |
+| `prefill_glu/tests/test_glu_matmul.py` | ours |  | 188 | 10 | its references are the ones glu-prefill-matmul.md gives |
+| `scripts/run_checks.sh` | ours |  | 23 | 1 | the package suites and seven examples (RUNNING.md) |
 | `scripts/setup_ttsim.sh` | ours |  | 34 | 1 | the install for running on ttsim (RUNNING.md) |
 | `ternary_matmul/README.md` | ours |  | 27 | 0 | documentation |
 | `ternary_matmul/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
@@ -175,7 +183,7 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `ternary_matmul/kernels/t2m_writer.cpp` | ours |  | 40 | 2 |  |
 | `ternary_matmul/t2.py` | ours |  | 347 | 18 |  |
 | `ternary_matmul/tests/test_ternary.py` | ours |  | 127 | 8 |  |
-| `tests/test_host_guards.py` | ours |  | 199 | 6 | argument and cache guards run on the host with a stand-in ttnn |
+| `tests/test_host_guards.py` | ours |  | 260 | 7 | argument and cache guards run on the host with a stand-in ttnn |
 | `tests/test_origins.py` | ours |  | 21 | 4 | every tracked file is listed in ORIGINS.md exactly once |
 
 ## Method

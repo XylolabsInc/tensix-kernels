@@ -24,12 +24,14 @@ for t in \
 	int4/tests/test_int4.py \
 	ternary_matmul/tests/test_ternary.py \
 	attention/tests/test_attention.py \
+	prefill_glu/tests/test_glu_matmul.py \
 	examples/dense_reader_example.py \
 	examples/lm_head_topk_example.py \
 	examples/moe_example.py \
 	examples/int4_example.py \
 	examples/ternary_matmul_example.py \
-	examples/attention_example.py; do
+	examples/attention_example.py \
+	examples/prefill_glu_example.py; do
 	echo "### $t"
 	# shellcheck disable=SC2086
 	if ! ${RUN:-} "$PYTHON" -s "$ROOT/$t"; then

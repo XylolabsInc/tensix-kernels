@@ -2,6 +2,12 @@
 
 ## Unreleased
 ### Added
+- `prefill_glu`: `glu_matmul`, a GLU MLP's gate and up projections for prompt rows in one 2-D multicast matmul
+  program per column block (the stock program config's grid and blocks, the gate's and the up's columns of a pass
+  side by side), with the activation (`silu`, `gelu`, `gelu_tanh`) and the product fused and h written into its
+  columns of the joined output; weights `bfloat4_b`, `bfloat8_b` or `bfloat16`, interleaved or width-sharded, read in
+  place from wider tensors; an exact mode bit for bit with the stock `ttnn.linear` and `ttnn.mul` chain, a float32
+  mode and a raw mode; with `examples/prefill_glu_example.py`.
 - `moe_grouped`: one MoE layer's routed experts for a chunk of more than 32 rows, each chosen expert's packed weights
   read once for all its rows: routing of every row on the device (`route_rows`, the route kernel over runs of row
   tiles), a counting-sort plan by expert on one core, a gather (`ttnn.embedding`), expert units of 1, 2 or 4 row

@@ -30,6 +30,21 @@ the Tenstorrent copyright notice of each such tt-metal file exactly as it appear
   ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp
   (SPDX-FileCopyrightText: 2023 Tenstorrent USA, Inc.).
 
+- prefill_glu/kernels/glu_compute.cpp: its K loop (matmul_block over output subblocks, the K blocks' partials packed
+  with the packer's L1 accumulation and reloaded for the last block) follows
+  ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp
+  (SPDX-FileCopyrightText: 2023 Tenstorrent USA, Inc.).
+
+- prefill_glu/kernels/glu_x.cpp: its multicast of x along a core row (the sender and receiver semaphore handshake)
+  follows ttnn/cpp/ttnn/operations/matmul/device/kernels/dataflow/reader_bmm_tile_layout_in0_sender_padding.cpp
+  (SPDX-FileCopyrightText: 2025 Tenstorrent USA, Inc.) and reader_bmm_tile_layout_in0_receiver.cpp
+  (SPDX-FileCopyrightText: 2023 Tenstorrent USA, Inc.) in the same directory.
+
+- prefill_glu/kernels/glu_w.cpp: its multicast of the weight blocks down a core column and the output writes follow
+  ttnn/cpp/ttnn/operations/matmul/device/kernels/dataflow/reader_bmm_tile_layout_in1_sender_writer_padding.cpp and
+  reader_bmm_tile_layout_in1_receiver_writer_padding.cpp in the same directory (SPDX-FileCopyrightText: 2023
+  Tenstorrent USA, Inc.).
+
 - common/device.py (read_vcs): the assignment of DRAM read virtual channels to worker cores (bank & 3, moved on while
   an earlier core of the same row has it) follows
   ttnn/cpp/ttnn/operations/matmul/device/factory/matmul_multicore_reuse_mcast_dram_sharded_program_factory.cpp

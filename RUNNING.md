@@ -61,8 +61,8 @@ It runs each package's test, then each example, one Python process each on devic
 `run_checks.sh: all passed` or the list of what failed (exit 1). tt-metal writes its logs under `generated/` in the
 current directory; `WORKDIR=...` runs the processes elsewhere. `RUN="..."` puts a command in front of each process. Each test also runs on its own (`python -s <package>/tests/test_<name>.py [test names]`)
 and under pytest: `python -m pip install pytest`, then `pytest -s -p no:cacheprovider <path to the tree>` (the root
-`conftest.py` opens one device for the session). The package suites contain 56 tests; whole-tree pytest also
-collects two origin tests in a git checkout and 23 host guard tests that need no device.
+`conftest.py` opens one device for the session). The package suites contain 67 tests; whole-tree pytest also
+collects two origin tests in a git checkout and 25 host guard tests that need no device.
 
 | Check | What it compares |
 |---|---|
@@ -72,12 +72,14 @@ collects two origin tests in a git checkout and 23 host guard tests that need no
 | `moe/tests/test_moe_grouped.py` | the grouped-expert layer on six model-shaped cases: each step against its reference (the route bit for bit with `route` per tile, the plan, the gather and the combine exactly), y against float64 at HiFi4 and HiFi2 and against the R-row ops, and bit for bit across its options and a row permutation |
 | `int4/tests/test_int4.py` | the int4 matmul at HiFi4 and HiFi2 and the dequantize against torch, and one loader against two |
 | `ternary_matmul/tests/test_ternary.py` | the ternary kernels and the Hadamard at HiFi4 and HiFi2 against torch, and bit for bit across weight formats, loaders and output layouts |
+| `prefill_glu/tests/test_glu_matmul.py` | the fused GLU projections on ten cases, each with `bfloat4_b` and `bfloat8_b` weights, interleaved and width-sharded, at LoFi and HiFi4: raw g and u word for word against `ttnn.linear`, exact h word for word against the stock chain, the float32 mode and the tanh GELU against float64, the columns outside the written range unchanged |
 | `attention/tests/test_attention.py` | the head preparation and the gated join on ten public models' head shapes at 1, 2 and 4 token rows against float64 references, and bit for bit for copies, padding rows, work splits, T rows against one-row calls, repeated calls, DRAM against L1 sources, the two gate layouts and the KV-cache write |
 | `examples/dense_reader_example.py` | one token through a `bfloat8_b` matmul against torch |
 | `examples/lm_head_topk_example.py` | token ids from a `bfloat4_b` device head with the device pick against a bf16 head in torch |
 | `examples/moe_example.py` | route, gate_up and down for one token of a 32-expert top-4 layer against a float64 reference |
 | `examples/int4_example.py` | one token through the int4 matmul against torch |
 | `examples/ternary_matmul_example.py` | one token through the ternary matmul against torch |
+| `examples/prefill_glu_example.py` | a SwiGLU block's gate and up projections for 128 prompt rows (`bfloat8_b`, exact mode) against the stock chain word for word and against float64 |
 | `examples/attention_example.py` | one Qwen3.5-shaped gated attention decode step (the prep with the cache write, TT-NN's decode SDPA, the join) against float64 |
 
 ## gated_delta

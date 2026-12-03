@@ -21,6 +21,7 @@ test.
 | `int4/` | `w4a16` |
 | `ternary_matmul/` | `t2` |
 | `attention/` | `prep`: `attention_prep` and `gated_join` (decode-step head preparation and the gated head join) |
+| `prefill_glu/` | `glu_matmul`: a GLU MLP's gate and up projections for prompt rows with the activation and the product fused |
 | `gated_delta/` | the gated delta rule, KDA and Mamba-2: `gdn_scan` (prefill), `gdn_verify` and `gdn_decode`, `gdn_conv`, `gdn_pconv`, `gdn_commit`, `mamba2` |
 | `examples/`, `scripts/` | one example per package outside `gated_delta/` (which has its own); `setup_ttsim.sh` and `run_checks.sh` |
 | `NOTICE`, `ORIGINS.md`, `gated_delta/ORIGINS.md` | where every file comes from |
@@ -34,13 +35,13 @@ Without a card, on ttsim, as [RUNNING.md](RUNNING.md) gives step by step:
 ```
 scripts/setup_ttsim.sh DIR        # a Python 3.12 venv with ttnn 0.81.1 and torch, ttsim, the soc descriptor, SFPI 7.89.0
 . DIR/env.sh
-scripts/run_checks.sh             # 7 package test files and 6 examples, ending "run_checks.sh: all passed"
+scripts/run_checks.sh             # 8 package test files and 7 examples, ending "run_checks.sh: all passed"
 gated_delta/run_tests.sh          # gated_delta's 11 checks and 4 examples, ending "run_tests: 15 passed, 0 failed, 0 skipped"
 ```
 
 - One package: `python -s <package>/tests/test_<name>.py` (dense_reader 11, lm_head_topk 6, moe 7 and moe_grouped 7,
-  int4 4, ternary_matmul 8, attention 13). All of them, the two origin tests and the 23 host guard tests (81 total in a
-  git checkout):
+  int4 4, ternary_matmul 8, attention 13, prefill_glu 11). All of them, the two origin tests and the 25 host guard
+  tests (94 total in a git checkout):
   `pytest -s -p no:cacheprovider <tree>`. One `gated_delta` check: `python gated_delta/tests/check_<name>.py`.
 - Run from outside the tree: tt-metal writes `generated/` in the working directory. Unset `PYTHONPATH` and
   `LD_LIBRARY_PATH` if they point at another torch.
@@ -102,6 +103,16 @@ Bars (`attention/tests/test_attention.py`): against the float64 reference of the
 error at most 0.5 % and PCC at least 0.9999 per output tensor (q, k, a normed v, the gated join); bit for bit (as
 integers) for copies, padding rows (+0), work splits, T rows against one-row calls, repeated calls, DRAM against L1
 sources, the two gate layouts and the cache write. The trace check needs fast dispatch and prints SKIP on ttsim.
+
+## prefill_glu
+
+Bars (`prefill_glu/tests/test_glu_matmul.py`): raw g and u word for word against `ttnn.linear` on the same configs;
+exact h word for word against the stock chain (`silu`, `gelu`); the float32 mode and `gelu_tanh` against float64 by
+mean relative error, at most 1.05 times the stock chain's (`silu`, `gelu`, float32 mode) or the host 16-bit model's
+on the device's own g and u (`gelu_tanh`), plus 1e-6; every mode at HiFi4 within 1 % relative L2 error and PCC above
+0.9999 of float64; the columns outside the written range, two identical calls, a cached program against a fresh one
+and the fallback row block word for word. Compare words, not floats. The trace check needs fast dispatch and prints
+SKIP on ttsim.
 
 ## gated_delta
 
