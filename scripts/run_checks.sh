@@ -20,6 +20,7 @@ for t in \
 	dense_reader/tests/test_dense_reader.py \
 	lm_head_topk/tests/test_lm_head.py \
 	moe/tests/test_moe.py \
+	moe/tests/test_moe_grouped.py \
 	int4/tests/test_int4.py \
 	ternary_matmul/tests/test_ternary.py \
 	attention/tests/test_attention.py \

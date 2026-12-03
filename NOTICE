@@ -25,6 +25,11 @@ the Tenstorrent copyright notice of each such tt-metal file exactly as it appear
   ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp
   (SPDX-FileCopyrightText: 2023 Tenstorrent USA, Inc.).
 
+- moe/kernels/moe_grp_compute.cpp: its matmul loop (matmul_block over a block of row tiles and column tiles,
+  accumulated in dest over K, the activation stage after the matmul) follows
+  ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp
+  (SPDX-FileCopyrightText: 2023 Tenstorrent USA, Inc.).
+
 - common/device.py (read_vcs): the assignment of DRAM read virtual channels to worker cores (bank & 3, moved on while
   an earlier core of the same row has it) follows
   ttnn/cpp/ttnn/operations/matmul/device/factory/matmul_multicore_reuse_mcast_dram_sharded_program_factory.cpp

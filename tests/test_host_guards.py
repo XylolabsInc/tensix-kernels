@@ -251,3 +251,112 @@ def test_moe_pack_refuses_banks_over_the_cap(load, tmp_path):
     (tmp_path / "meta.json").write_text("{}")
     with pytest.raises(ValueError, match="banks is 8"):
         moe8.pack_cached(banks_device(8), tmp_path, banks=8)
+
+
+# moe.moe_grouped: refusals before any device work, and no read-back --------------------------------------------------
+
+
+def grouped_world(load, monkeypatch, l1_free=1_400_000):
+    """moe_grouped against a stand-in ttnn whose tensors carry shapes, dtypes and layouts, on a stand-in device of an
+    8 x 8 grid and 8 DRAM banks with `l1_free` bytes of L1 free; any read back to the host fails."""
+    mg = load("moe.moe_grouped")
+    ttnn = mg.ttnn
+    device = SimpleNamespace(
+        compute_with_storage_grid_size=lambda: SimpleNamespace(x=8, y=8),
+        dram_grid_size=lambda: SimpleNamespace(x=8, y=1),
+        arch=lambda: "stand-in",
+    )
+    monkeypatch.setattr(mg.dev, "l1_free", lambda d: l1_free)
+
+    def t(shape, dtype, layout=ttnn.TILE_LAYOUT, on=device, address=0x1000):
+        x = tensor(ttnn, tuple(shape), dtype, layout)
+        x.padded_shape = tuple(shape)
+        x.device = lambda: on
+        x.buffer_address = lambda: address
+        return x
+
+    ttnn.Shape.side_effect = lambda s: tuple(s)
+    ttnn.allocate_tensor_on_device.side_effect = lambda shape, dtype, layout, d, mc=None: t(shape, dtype, layout, d)
+    ttnn.to_layout.side_effect = lambda x, layout, **kw: t(x.shape, x.dtype, layout)
+    ttnn.reshape.side_effect = lambda x, shape, **kw: t(shape, x.dtype, x.layout)
+    ttnn.embedding.side_effect = lambda i, w, **kw: t((1, i.shape[-1], w.shape[-1]), w.dtype, kw.get("layout"))
+    ttnn.pad.side_effect = lambda x, pad, value, **kw: t(
+        tuple(s + a + b for s, (a, b) in zip(x.shape, pad)), x.dtype, x.layout
+    )
+    ttnn.slice.side_effect = lambda x, a, b, **kw: t(tuple(e - s for s, e in zip(a, b)), x.dtype, x.layout)
+    ttnn.concat.side_effect = lambda xs, dim, **kw: t(
+        tuple(sum(x.shape[dim] for x in xs) if i == dim % 4 else s for i, s in enumerate(xs[0].shape)),
+        xs[0].dtype,
+        xs[0].layout,
+    )
+    for name in ("to_torch", "from_device", "copy_device_to_host_tensor", "to_device", "from_torch"):
+        getattr(ttnn, name).side_effect = AssertionError(f"ttnn.{name}: a read back to the host")
+    E, H, I = 32, 256, 128
+    P = {
+        "E": E, "H": H, "I": I, "banks": 8, "cpb": 1, "version": 1,
+        "gu": t((1, 64), ttnn.uint8), "gu_table": t((E, 16), ttnn.uint32), "dn": t((1, 64), ttnn.uint8),
+        "dn_cols": [(b, 1) for b in range(8)], "dn_core": [[(0, 1)] for _ in range(8)], "dn_width": 1,
+        "gu_bias": False, "kblock": False,
+    }
+    return mg, ttnn, device, t, P
+
+
+def grouped_inputs(ttnn, t, S=64, H=256, W=32):
+    return t((1, 1, S, H), ttnn.bfloat16), t((1, 1, S, W), ttnn.float32)
+
+
+def test_grouped_moe_reads_nothing_back(load, monkeypatch):
+    mg, ttnn, device, t, P = grouped_world(load, monkeypatch)
+    x, logits = grouped_inputs(ttnn, t, S=100)
+    y, B = mg.moe(x, P, logits, 4)
+    assert tuple(y.shape) == (1, 1, 100, 256)
+    assert ttnn.generic_op.call_count == 4  # route_rows, plan, experts, combine_sum
+    for name in ("to_torch", "from_device", "copy_device_to_host_tensor"):
+        assert getattr(ttnn, name).call_count == 0
+
+
+def refused(ttnn, fn, match):
+    with pytest.raises(ValueError, match=match):
+        fn()
+    assert ttnn.generic_op.call_count == 0
+
+
+def test_grouped_refuses_bad_sizes(load, monkeypatch):
+    mg, ttnn, device, t, P = grouped_world(load, monkeypatch)
+    refused(ttnn, lambda: mg.buffers(device, 40, 4, 32, 256), "multiple of 32")
+    refused(ttnn, lambda: mg.route_rows(*grouped_inputs(ttnn, t, S=40)[1:], None, None, 4), "multiple of 32")
+    refused(ttnn, lambda: mg.buffers(device, 64, 8, 32, 256, nh=2), "k_s x NH")
+    refused(ttnn, lambda: mg.buffers(device, 4096, 8, 1024, 256, mb=4), "N_MAX")
+    refused(ttnn, lambda: mg.buffers(device, 64, 17, 32, 256), "16")
+    refused(ttnn, lambda: mg.buffers(device, 64, 4, 32, 256, mb=3), "mb")
+    x, logits = grouped_inputs(ttnn, t)
+    refused(ttnn, lambda: mg.moe(x, P, logits, 17), "16")
+    refused(ttnn, lambda: mg.moe(x, P, logits, 4, mb=3), "mb")
+    refused(ttnn, lambda: mg.moe(x, P, logits, 4, nh=2, route_kw={"slot": 0}), "k_s x NH|nh")
+
+
+def test_grouped_refuses_bad_options_and_inputs(load, monkeypatch):
+    mg, ttnn, device, t, P = grouped_world(load, monkeypatch)
+    x, logits = grouped_inputs(ttnn, t)
+    refused(ttnn, lambda: mg.moe(x, P, logits, 4, nocs=3), "nocs")
+    B = mg.buffers(device, 64, 4, 32, 256)
+    xg = t((1, 1, B["n_max"], 256), ttnn.bfloat16)
+    refused(ttnn, lambda: mg.experts(xg, P, B, nocs=3), "nocs")
+    refused(ttnn, lambda: mg.moe(x, P, logits, 4, route_kw={"slot": 32}), "slot")
+    refused(ttnn, lambda: mg.moe(x, P, logits, 4, route_kw={"experts": 64}), "experts")
+    refused(ttnn, lambda: mg.experts(xg, P, mg.buffers(device, 64, 4, 64, 256)), "experts")
+    refused(ttnn, lambda: mg.moe(t((1, 1, 64, 256), ttnn.float32), P, logits, 4), "bf16 TILE")
+    refused(ttnn, lambda: mg.moe(t((1, 1, 64, 256), ttnn.bfloat16, ttnn.ROW_MAJOR_LAYOUT), P, logits, 4), "bf16 TILE")
+    refused(ttnn, lambda: mg.moe(t((1, 1, 64, 512), ttnn.bfloat16), P, logits, 4), "H")
+    other = SimpleNamespace(**vars(device))
+    refused(ttnn, lambda: mg.moe(x, P, t((1, 1, 64, 32), ttnn.float32, on=other), 4), "different devices")
+    bad = dict(P, gu=t((1, 64), ttnn.bfloat16))
+    refused(ttnn, lambda: mg.moe(x, bad, logits, 4), "BFP4_b")
+
+
+def test_grouped_refuses_circular_buffers_beyond_l1(load, monkeypatch):
+    mg, ttnn, device, t, P = grouped_world(load, monkeypatch, l1_free=96 * 1024)
+    x, logits = grouped_inputs(ttnn, t)
+    refused(ttnn, lambda: mg.moe(x, P, logits, 4), "L1")
+    B = mg.buffers(device, 64, 4, 32, 256)
+    refused(ttnn, lambda: mg.experts(t((1, 1, B["n_max"], 256), ttnn.bfloat16), P, B), "L1")

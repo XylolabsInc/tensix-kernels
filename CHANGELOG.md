@@ -2,6 +2,11 @@
 
 ## Unreleased
 ### Added
+- `moe_grouped`: one MoE layer's routed experts for a chunk of more than 32 rows, each chosen expert's packed weights
+  read once for all its rows: routing of every row on the device (`route_rows`, the route kernel over runs of row
+  tiles), a counting-sort plan by expert on one core, a gather (`ttnn.embedding`), expert units of 1, 2 or 4 row
+  tiles with an optional split of I, a float32 scatter and an in-order float32 combine; `moe()` for the whole layer
+  and `add_down_bias` with stock ops. Nothing is read back to the host.
 - `attention`: `attention_prep`, an attention layer's decode-step head preparation in one dispatch (per-head q / k / v
   RMSNorm, rotate-half RoPE over a full or partial rotary width, the output gate's split for the interleaved and
   blocked q layouts, an optional bf16 KV-cache write at a position read on the device), and `gated_join`, the decode

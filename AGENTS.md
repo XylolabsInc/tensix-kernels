@@ -17,7 +17,7 @@ test.
 | `common/` | `source.py` (kernel loader, header inlining), `device.py` (device helpers), `testing.py`, `kernels/dense_ops.h`, `kernels/split.h` |
 | `dense_reader/` | `linear.py`: `matmul`, `linear`, `native_weight`, top-k records, block lists |
 | `lm_head_topk/` | `lmhead.DeviceHead`, `head_pick` |
-| `moe/` | `moe8`: `pack`, `pack_cached`, `route`, `gate_up`, `down` and the `*_rows` forms |
+| `moe/` | `moe8`: `pack`, `pack_cached`, `route`, `gate_up`, `down` and the `*_rows` forms; `moe_grouped`: chunks of more than 32 rows, each chosen expert read once |
 | `int4/` | `w4a16` |
 | `ternary_matmul/` | `t2` |
 | `attention/` | `prep`: `attention_prep` and `gated_join` (decode-step head preparation and the gated head join) |
@@ -34,13 +34,13 @@ Without a card, on ttsim, as [RUNNING.md](RUNNING.md) gives step by step:
 ```
 scripts/setup_ttsim.sh DIR        # a Python 3.12 venv with ttnn 0.81.1 and torch, ttsim, the soc descriptor, SFPI 7.89.0
 . DIR/env.sh
-scripts/run_checks.sh             # 6 package suites and 6 examples, ending "run_checks.sh: all passed"
+scripts/run_checks.sh             # 7 package test files and 6 examples, ending "run_checks.sh: all passed"
 gated_delta/run_tests.sh          # gated_delta's 11 checks and 4 examples, ending "run_tests: 15 passed, 0 failed, 0 skipped"
 ```
 
-- One package: `python -s <package>/tests/test_<name>.py` (dense_reader 11, lm_head_topk 6, moe 7, int4 4,
-  ternary_matmul 8, attention 13). All six, the two origin tests and the 19 host guard tests (70 total in a git
-  checkout):
+- One package: `python -s <package>/tests/test_<name>.py` (dense_reader 11, lm_head_topk 6, moe 7 and moe_grouped 7,
+  int4 4, ternary_matmul 8, attention 13). All of them, the two origin tests and the 23 host guard tests (81 total in a
+  git checkout):
   `pytest -s -p no:cacheprovider <tree>`. One `gated_delta` check: `python gated_delta/tests/check_<name>.py`.
 - Run from outside the tree: tt-metal writes `generated/` in the working directory. Unset `PYTHONPATH` and
   `LD_LIBRARY_PATH` if they point at another torch.
@@ -82,12 +82,18 @@ Bars (do not change without a reason):
 - HiFi2, the ops' default: moe 1.6 %, ternary_matmul 1.5 % and 0.8 %, int4 and dense_reader 1 %.
 - Bit for bit: split shares and one against two loaders, block lists against one call per block, top-k records
   against the op's own output, the device pick against the host rescore, the pack cache against a fresh pack.
+- `moe_grouped` (`moe/tests/test_moe_grouped.py`): route_rows bit for bit with `moe8.route` per 32-row tile; the
+  plan, the gather and yt's coverage exact; each y a bf16 neighbor of the exact float32 sum of the device's partials
+  and within 1 ulp of its round to nearest even; y against float64 as above (HiFi4 1 % and PCC 0.9999, HiFi2 1.6 %);
+  against the R-row ops 0.1 %; `nh` 2 against 1 0.1 %; bit for bit across `mb`, `nocs`, `rot`, `depth`,
+  `rows_per_call` and a row permutation; the down bias's term 1 %.
 
 Limits an agent must keep:
 
 - `max_banks` / `common.device.MAX_BANKS` caps the DRAM banks a weight is sharded over, and a weight sharded over
   more is refused. Keep the cap and the refusal.
-- Decode only: rows ≤ 32 (top-k ≤ 16 rows, rows × k ≤ 64). Weights are DRAM width-sharded: `bfloat8_b`,
+- Decode only: rows ≤ 32 (top-k ≤ 16 rows, rows × k ≤ 64), except `moe_grouped` (chunks of more than 32 rows; k_s ≤
+  16, k_s × nh ≤ 8, at most 65536 gathered rows a call). Weights are DRAM width-sharded: `bfloat8_b`,
   `bfloat4_b` or `bfloat16` for dense_reader; BFP4 packs for moe; int4 and BFP2 for int4 and ternary_matmul.
 
 ## attention

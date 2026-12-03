@@ -1244,11 +1244,13 @@ def route(
             (3, bf, 2048, 1),  # the shared expert's gate page
         ]
         cbs = _cbs(device, cores, specs, "route")
+        # (WT: the logits' width in tiles; the kernel's run of row tiles is tile 0 alone here)
         ct = [E, k, R, int(ids32), kcode, int(shared is not None), flags, scale_q30, int(slot or 0), ng, tg]
+        ct.append(logits.padded_shape[-1] // TILE)
         for t in (logits, ids, w, b, gt):
             ct.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
         rt = ttnn.RuntimeArgs()
-        rt[core.x][core.y] = list(addrs)
+        rt[core.x][core.y] = list(addrs) + [0, 1]
         prog = ttnn.ProgramDescriptor(
             kernels=[_kernel(cores, "moe_route.cpp", ct, rt, ttnn.ReaderConfigDescriptor())],
             semaphores=[],

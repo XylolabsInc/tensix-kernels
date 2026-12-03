@@ -9,7 +9,7 @@
 - **adapted**: taken from a public repository under its declared license (the source, license and changes are in the
   "Source" and "Notes" columns and in the last section); it keeps that source's copyright line beside ours.
 
-9 files follow a tt-metal file and are named in [NOTICE](NOTICE); 7 kernel files of `gated_delta/` are
+10 files follow a tt-metal file and are named in [NOTICE](NOTICE); 7 kernel files of `gated_delta/` are
 adapted from tt-metal's `chunk_gated_delta_rule` op, and [gated_delta/ORIGINS.md](gated_delta/ORIGINS.md) lists the
 changes to them. Code that needed anything beyond stock tt-metal v0.81.1 was left out.
 
@@ -23,11 +23,11 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | File | Class | Source | Lines compared | Lines in tt-metal | Notes |
 |---|---|---|---|---|---|
 | `.gitignore` | ours |  | 0 | 0 | ignore patterns |
-| `AGENTS.md` | ours |  | 105 | 0 | instructions for coding agents |
-| `CHANGELOG.md` | ours |  | 24 | 0 | release notes |
+| `AGENTS.md` | ours |  | 111 | 0 | instructions for coding agents |
+| `CHANGELOG.md` | ours |  | 29 | 0 | release notes |
 | `CLAUDE.md` | ours |  | 0 | 0 | symbolic link to AGENTS.md |
-| `README.md` | ours |  | 56 | 1 | documentation |
-| `RUNNING.md` | ours |  | 60 | 0 | documentation |
+| `README.md` | ours |  | 57 | 1 | documentation |
+| `RUNNING.md` | ours |  | 61 | 0 | documentation |
 | `attention/README.md` | ours |  | 62 | 0 | documentation |
 | `attention/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
 | `attention/kernels/join_compute.cpp` | ours |  | 13 | 5 | written from the specification attention-prep.md |
@@ -127,7 +127,7 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `lm_head_topk/kernels/head_pick_writer.cpp` | ours |  | 44 | 3 |  |
 | `lm_head_topk/lmhead.py` | ours |  | 124 | 2 |  |
 | `lm_head_topk/tests/test_lm_head.py` | ours |  | 91 | 4 |  |
-| `moe/README.md` | ours |  | 31 | 0 | documentation |
+| `moe/README.md` | ours |  | 59 | 0 | documentation |
 | `moe/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
 | `moe/kernels/moe8_rows.h` | ours |  | 30 | 2 |  |
 | `moe/kernels/moe_dn2_reader.cpp` | ours |  | 52 | 5 |  |
@@ -137,6 +137,14 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `moe/kernels/moe_dn_writer.cpp` | ours |  | 14 | 3 |  |
 | `moe/kernels/moe_dnr2_writer.cpp` | ours |  | 57 | 5 |  |
 | `moe/kernels/moe_dnr_reader.cpp` | ours |  | 57 | 5 |  |
+| `moe/kernels/moe_grp.h` | ours |  | 33 | 1 | the walk the grouped expert kernels share, written from the specification moe-grouped-prefill.md |
+| `moe/kernels/moe_grp_compute.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp` | 101 | 3 | the matmul loop follows tt-metal's `bmm_large_block_zm_fused_bias_activation.cpp`; written from the specification moe-grouped-prefill.md |
+| `moe/kernels/moe_grp_plan.cpp` | ours |  | 88 | 7 | written from the specification moe-grouped-prefill.md |
+| `moe/kernels/moe_grp_reader.cpp` | ours |  | 156 | 8 | written from the specification moe-grouped-prefill.md |
+| `moe/kernels/moe_grp_sum_compute.cpp` | ours |  | 14 | 1 | written from the specification moe-grouped-prefill.md |
+| `moe/kernels/moe_grp_sum_reader.cpp` | ours |  | 18 | 3 | written from the specification moe-grouped-prefill.md |
+| `moe/kernels/moe_grp_sum_writer.cpp` | ours |  | 13 | 3 | written from the specification moe-grouped-prefill.md |
+| `moe/kernels/moe_grp_writer.cpp` | ours |  | 64 | 5 | written from the specification moe-grouped-prefill.md |
 | `moe/kernels/moe_gu2_reader.cpp` | ours |  | 100 | 8 |  |
 | `moe/kernels/moe_gu2_writer.cpp` | ours |  | 76 | 5 |  |
 | `moe/kernels/moe_gu_compute.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp` | 72 | 4 | the matmul loop follows tt-metal's `bmm_large_block_zm_fused_bias_activation.cpp` |
@@ -145,11 +153,13 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `moe/kernels/moe_gur2_writer.cpp` | ours |  | 83 | 5 |  |
 | `moe/kernels/moe_gur_reader.cpp` | ours |  | 126 | 9 |  |
 | `moe/kernels/moe_gur_writer.cpp` | ours |  | 42 | 3 |  |
-| `moe/kernels/moe_route.cpp` | ours |  | 231 | 19 |  |
+| `moe/kernels/moe_route.cpp` | ours |  | 246 | 19 |  |
 | `moe/kernels/moe_sigmoid_q30.h` | ours |  | 69 | 1 | a fixed-point sigmoid table; `moe8.sigmoid_table()` regenerates it exactly (the test checks it) |
-| `moe/moe8.py` | ours |  | 669 | 18 |  |
+| `moe/moe8.py` | ours |  | 671 | 18 |  |
+| `moe/moe_grouped.py` | ours |  | 384 | 7 | written from the specification moe-grouped-prefill.md |
 | `moe/tests/test_moe.py` | ours |  | 189 | 7 |  |
-| `scripts/run_checks.sh` | ours |  | 20 | 1 | the six package suites and six examples (RUNNING.md) |
+| `moe/tests/test_moe_grouped.py` | ours |  | 204 | 6 | its references are the ones moe-grouped-prefill.md gives |
+| `scripts/run_checks.sh` | ours |  | 21 | 1 | the package suites and six examples (RUNNING.md) |
 | `scripts/setup_ttsim.sh` | ours |  | 34 | 1 | the install for running on ttsim (RUNNING.md) |
 | `ternary_matmul/README.md` | ours |  | 27 | 0 | documentation |
 | `ternary_matmul/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
@@ -165,7 +175,7 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `ternary_matmul/kernels/t2m_writer.cpp` | ours |  | 40 | 2 |  |
 | `ternary_matmul/t2.py` | ours |  | 347 | 18 |  |
 | `ternary_matmul/tests/test_ternary.py` | ours |  | 127 | 8 |  |
-| `tests/test_host_guards.py` | ours |  | 126 | n/a | argument and cache guards run on the host with a stand-in ttnn |
+| `tests/test_host_guards.py` | ours |  | 199 | 6 | argument and cache guards run on the host with a stand-in ttnn |
 | `tests/test_origins.py` | ours |  | 21 | 4 | every tracked file is listed in ORIGINS.md exactly once |
 
 ## Method
@@ -179,10 +189,13 @@ The files the 2026-12-03 changes add or change were counted on 2026-12-03 (both 
 checkout at tag `v0.81.1` and the `ttnn` 0.81.1 wheel's tree without the SFPI compiler unpacked into it (29,851 text
 files together); the lines found there are license headers, include lines, calls of public APIs and loop idioms. The
 token comparison below was not rerun for them.
+The files the 2026-12-04 changes add or change were counted on 2026-12-04 (both columns) against the same two trees
+(29,897 text files read as UTF-8, the SFPI compiler and `.git` left out); the lines found there are license headers,
+include lines, calls of public APIs and loop idioms. The token comparison below was not rerun for them.
 For the 0.1.3 fixes, the "Lines compared" column of every row was recounted on 2026-11-28 (`git ls-files`, lines of
 30 or more characters after whitespace normalization) and `tests/test_host_guards.py` was added. The "Lines in
 tt-metal" column and the token comparison below were not rerun: they still describe the earlier runs, and the new
-file's row has no count there ("n/a").
+file's row had no count there ("n/a") until the 2026-12-04 count above.
 
 1. **Line comparison.** Every line of 30 or more characters (whitespace-normalized), every line counted and duplicates
    included, of each file in the table was looked up in tt-metal v0.81.1 (its source checkout at tag `v0.81.1`,

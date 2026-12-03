@@ -4,6 +4,8 @@
 // moe8.route (moe8.py): the router's top k and its weights for R rows on one core, from the
 // router's float32 logits [1, 1, R, E] (TILE) into moe8's ids [1, 1, R, k] (uint16, or uint32 with
 // IDS32; TILE) and weights [1, 1, R, k] (bf16 TILE), each written as one whole page.
+// moe_grouped.route_rows (moe_grouped.py) runs it on several cores, each over a run of row tiles of a chunk
+// (runtime arguments tile0 and ntiles; moe8.route: tile 0 alone), every tile as moe8.route computes one.
 // - The pick compares the logits' fp32 bits (exact: no bf16 ties); among equal logits the lower id.
 //   Slots in decreasing order of logit.
 // - KIND 0 (the softmax over all experts, top k, renormalized, which is the softmax over the k):
@@ -192,7 +194,8 @@ void kernel_main() {
     constexpr uint32_t SLOT_ID = get_compile_time_arg_val(8);
     constexpr uint32_t NG = get_compile_time_arg_val(9);  // GROUPS: groups, and those kept
     constexpr uint32_t TG = get_compile_time_arg_val(10);
-    constexpr auto l_args = TensorAccessorArgs<11>();
+    constexpr uint32_t WT = get_compile_time_arg_val(11);  // the logits' width in tiles (W / 32)
+    constexpr auto l_args = TensorAccessorArgs<12>();
     constexpr auto i_args = TensorAccessorArgs<l_args.next_compile_time_args_offset()>();
     constexpr auto w_args = TensorAccessorArgs<i_args.next_compile_time_args_offset()>();
     constexpr auto b_args = TensorAccessorArgs<w_args.next_compile_time_args_offset()>();
@@ -213,277 +216,284 @@ void kernel_main() {
     const uint32_t w_addr = get_arg_val<uint32_t>(2);
     const uint32_t b_addr = get_arg_val<uint32_t>(3);
     const uint32_t g_addr = get_arg_val<uint32_t>(4);
+    const uint32_t tile0 = get_arg_val<uint32_t>(5);
+    const uint32_t ntiles = get_arg_val<uint32_t>(6);
     const auto l_acc = TensorAccessor(l_args, l_addr, 4096);
     const auto i_acc = TensorAccessor(i_args, i_addr, IPAGE);
     const auto w_acc = TensorAccessor(w_args, w_addr, 2048);
     const auto b_acc = TensorAccessor(b_args, b_addr, 4096);
     const auto g_acc = TensorAccessor(g_args, g_addr, 2048);
 
-    // the logits' rows: row r, columns 0-15 and 16-31 of each tile, 64 bytes each
-    cb_reserve_back(cb_l, 1);
-    const uint32_t lv = get_write_ptr(cb_l);  // [R][E] fp32 bits
-    for (uint32_t t = 0; t < ET; ++t) {
-        for (uint32_t r = 0; r < R; ++r) {
-            const uint32_t src = ((r >> 4) * 2) * 1024 + (r & 15) * 64;
-            const uint32_t dst = lv + (r * E + t * 32) * 4;
-            noc_async_read(l_acc.get_noc_addr(t, src), dst, 64);
-            noc_async_read(l_acc.get_noc_addr(t, src + 1024), dst + 64, 64);
-        }
-    }
-    // KIND 1: the bias's row 0, after the logits
-    const uint32_t lb = lv + R * E * 4;
-    // SHARED: each row's columns E .. E + 15 (64 bytes), after the sigmoid kind's scratch
-    const uint32_t lsg = lb + E * 4 + (8 + 8 + 4) * E;
-    if constexpr (SHARED) {
-        for (uint32_t r = 0; r < R; ++r) {
-            const uint32_t src = ((r >> 4) * 2) * 1024 + (r & 15) * 64;
-            noc_async_read(l_acc.get_noc_addr(ET, src), lsg + r * 64, 64);
-        }
-    }
-    if constexpr (KIND == 1) {
+    // the row tiles tile0 .. tile0 + ntiles - 1 of logits (WT tiles wide) and of the outputs, one after the other
+    // (moe8.route: tile 0 alone; moe_grouped.route_rows: a run of a chunk's row tiles on each core)
+    for (uint32_t tr = tile0; tr < tile0 + ntiles; ++tr) {
+        // the logits' rows: row r, columns 0-15 and 16-31 of each tile, 64 bytes each
+        cb_reserve_back(cb_l, 1);
+        const uint32_t lv = get_write_ptr(cb_l);  // [R][E] fp32 bits
         for (uint32_t t = 0; t < ET; ++t) {
-            noc_async_read(b_acc.get_noc_addr(t, 0), lb + t * 128, 64);
-            noc_async_read(b_acc.get_noc_addr(t, 1024), lb + t * 128 + 64, 64);
+            for (uint32_t r = 0; r < R; ++r) {
+                const uint32_t src = ((r >> 4) * 2) * 1024 + (r & 15) * 64;
+                const uint32_t dst = lv + (r * E + t * 32) * 4;
+                noc_async_read(l_acc.get_noc_addr(tr * WT + t, src), dst, 64);
+                noc_async_read(l_acc.get_noc_addr(tr * WT + t, src + 1024), dst + 64, 64);
+            }
         }
-    }
-    // the output pages, zero but for the picks
-    cb_reserve_back(cb_i, 1);
-    cb_reserve_back(cb_w, 1);
-    const uint32_t li = get_write_ptr(cb_i), lw = get_write_ptr(cb_w);
-    uint32_t lg = 0;
-    if constexpr (SHARED) {
-        cb_reserve_back(cb_g, 1);
-        lg = get_write_ptr(cb_g);
-    }
-    {
-        const uint64_t z = get_noc_addr(MEM_ZEROS_BASE);
+        // KIND 1: the bias's row 0, after the logits
+        const uint32_t lb = lv + R * E * 4;
+        // SHARED: each row's columns E .. E + 15 (64 bytes), after the sigmoid kind's scratch
+        const uint32_t lsg = lb + E * 4 + (8 + 8 + 4) * E;
         if constexpr (SHARED) {
+            for (uint32_t r = 0; r < R; ++r) {
+                const uint32_t src = ((r >> 4) * 2) * 1024 + (r & 15) * 64;
+                noc_async_read(l_acc.get_noc_addr(tr * WT + ET, src), lsg + r * 64, 64);
+            }
+        }
+        if constexpr (KIND == 1) {
+            for (uint32_t t = 0; t < ET; ++t) {
+                noc_async_read(b_acc.get_noc_addr(t, 0), lb + t * 128, 64);
+                noc_async_read(b_acc.get_noc_addr(t, 1024), lb + t * 128 + 64, 64);
+            }
+        }
+        // the output pages, zero but for the picks
+        cb_reserve_back(cb_i, 1);
+        cb_reserve_back(cb_w, 1);
+        const uint32_t li = get_write_ptr(cb_i), lw = get_write_ptr(cb_w);
+        uint32_t lg = 0;
+        if constexpr (SHARED) {
+            cb_reserve_back(cb_g, 1);
+            lg = get_write_ptr(cb_g);
+        }
+        {
+            const uint64_t z = get_noc_addr(MEM_ZEROS_BASE);
+            if constexpr (SHARED) {
+                for (uint32_t off = 0; off < 2048; off += MEM_ZEROS_SIZE) {
+                    noc_async_read(z, lg + off, 2048 - off < MEM_ZEROS_SIZE ? 2048 - off : MEM_ZEROS_SIZE);
+                }
+            }
+            for (uint32_t off = 0; off < IPAGE; off += MEM_ZEROS_SIZE) {
+                noc_async_read(z, li + off, IPAGE - off < MEM_ZEROS_SIZE ? IPAGE - off : MEM_ZEROS_SIZE);
+            }
             for (uint32_t off = 0; off < 2048; off += MEM_ZEROS_SIZE) {
-                noc_async_read(z, lg + off, 2048 - off < MEM_ZEROS_SIZE ? 2048 - off : MEM_ZEROS_SIZE);
+                noc_async_read(z, lw + off, 2048 - off < MEM_ZEROS_SIZE ? 2048 - off : MEM_ZEROS_SIZE);
             }
         }
-        for (uint32_t off = 0; off < IPAGE; off += MEM_ZEROS_SIZE) {
-            noc_async_read(z, li + off, IPAGE - off < MEM_ZEROS_SIZE ? IPAGE - off : MEM_ZEROS_SIZE);
-        }
-        for (uint32_t off = 0; off < 2048; off += MEM_ZEROS_SIZE) {
-            noc_async_read(z, lw + off, 2048 - off < MEM_ZEROS_SIZE ? 2048 - off : MEM_ZEROS_SIZE);
-        }
-    }
-    noc_async_read_barrier();
+        noc_async_read_barrier();
 
-    volatile tt_l1_ptr uint32_t* vals = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(lv);
-    volatile tt_l1_ptr uint32_t* bias = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(lb);
-    // KIND 1's per-expert scratch after the bias: the bias and the row's x in Q32.32, the upper
-    // bounds (Q2.30)
-    int64_t* bq = reinterpret_cast<int64_t*>(lb + E * 4);
-    int64_t* xq = bq + E;
-    uint32_t* hq = reinterpret_cast<uint32_t*>(xq + E);
-    if constexpr (KIND == 1) {
-        for (uint32_t e = 0; e < E; ++e) {
-            bq[e] = to_q32(bias[e]);
-        }
-    }
-    for (uint32_t r = 0; r < R; ++r) {
-        uint32_t ti[K];
-        uint64_t sc[K];  // the picks' weights before the renormalization, Q2.30
-        if constexpr (KIND != 1) {
-            uint32_t tk[K];
-            for (uint32_t j = 0; j < K; ++j) {
-                tk[j] = 0;
-                ti[j] = E;
-            }
+        volatile tt_l1_ptr uint32_t* vals = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(lv);
+        volatile tt_l1_ptr uint32_t* bias = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(lb);
+        // KIND 1's per-expert scratch after the bias: the bias and the row's x in Q32.32, the upper
+        // bounds (Q2.30)
+        int64_t* bq = reinterpret_cast<int64_t*>(lb + E * 4);
+        int64_t* xq = bq + E;
+        uint32_t* hq = reinterpret_cast<uint32_t*>(xq + E);
+        if constexpr (KIND == 1) {
             for (uint32_t e = 0; e < E; ++e) {
-                const uint32_t kk = order_key(vals[r * E + e]);
-                if (kk <= tk[K - 1]) {
-                    continue;  // equal keys: the lower id (seen first) stays
-                }
-                uint32_t j = K - 1;
-                while (j > 0 && kk > tk[j - 1]) {
-                    tk[j] = tk[j - 1];
-                    ti[j] = ti[j - 1];
-                    --j;
-                }
-                tk[j] = kk;
-                ti[j] = e;
-            }
-            if constexpr (KIND == 0) {
-                // exp(l - lmax) over the k
-                const int64_t lmax = to_q32(vals[r * E + ti[0]]);
-                for (uint32_t j = 0; j < K; ++j) {
-                    const uint64_t d = static_cast<uint64_t>(lmax) - static_cast<uint64_t>(to_q32(vals[r * E + ti[j]]));
-                    sc[j] = d > (static_cast<uint64_t>(64) << 32) ? 0 : exp_q30(-static_cast<int64_t>(d));
-                }
-            } else {
-                // the picks' sigmoids
-                for (uint32_t j = 0; j < K; ++j) {
-                    sc[j] = sigmoid_q30(to_q32(vals[r * E + ti[j]]));
-                }
-            }
-        } else if constexpr (GROUPS) {
-            // every expert's key exactly: (sigmoid << 2) + bias in Q32.32 (kept in xq), its score in hq
-            constexpr uint32_t GS = E / NG;
-            for (uint32_t e = 0; e < E; ++e) {
-                const uint64_t s = sigmoid_q30(to_q32(vals[r * E + e]));
-                hq[e] = static_cast<uint32_t>(s);
-                xq[e] = saturating_add(static_cast<int64_t>(s) << 2, bq[e]);
-            }
-            // Store the signed 65-bit sum of each group's two largest keys as its upper 64 bits and low bit.
-            int64_t gsc[NG];
-            bool gsc_odd[NG];
-            for (uint32_t g = 0; g < NG; ++g) {
-                int64_t a = INT64_MIN, b = INT64_MIN;
-                for (uint32_t e = g * GS; e < (g + 1) * GS; ++e) {
-                    const int64_t v = xq[e];
-                    if (v > a) {
-                        b = a;
-                        a = v;
-                    } else if (v > b) {
-                        b = v;
-                    }
-                }
-                gsc[g] = (a >> 1) + (b >> 1) + (a & b & 1);
-                gsc_odd[g] = ((a ^ b) & 1) != 0;
-            }
-            // the TG best groups (the lower group among equal scores)
-            bool keep[NG];
-            for (uint32_t g = 0; g < NG; ++g) {
-                keep[g] = false;
-            }
-            for (uint32_t t = 0; t < TG; ++t) {
-                uint32_t best = NG;
-                for (uint32_t g = 0; g < NG; ++g) {
-                    if (!keep[g] &&
-                        (best == NG || gsc[g] > gsc[best] ||
-                         (gsc[g] == gsc[best] && gsc_odd[g] > gsc_odd[best]))) {
-                        best = g;
-                    }
-                }
-                keep[best] = true;
-            }
-            // the top k of the kept groups' experts by key (the lower id among equal keys)
-            int64_t tk[K];
-            for (uint32_t j = 0; j < K; ++j) {
-                tk[j] = INT64_MIN;
-                ti[j] = E;
-                sc[j] = 0;
-            }
-            for (uint32_t e = 0; e < E; ++e) {
-                if (!keep[e / GS]) {
-                    continue;
-                }
-                const int64_t v = xq[e];
-                if (ti[K - 1] != E && v <= tk[K - 1]) {
-                    continue;
-                }
-                uint32_t j = K - 1;
-                while (j > 0 && (ti[j - 1] == E || v > tk[j - 1])) {
-                    tk[j] = tk[j - 1];
-                    ti[j] = ti[j - 1];
-                    sc[j] = sc[j - 1];
-                    --j;
-                }
-                tk[j] = v;
-                ti[j] = e;
-                sc[j] = hq[e];
-            }
-        } else {
-            // one pass: each expert's x and bias in Q32.32 (kept), its lower bound of score + bias
-            // from the table, the k-th largest of them
-            int64_t lk[K];
-            for (uint32_t j = 0; j < K; ++j) {
-                lk[j] = INT64_MIN;
-            }
-            for (uint32_t e = 0; e < E; ++e) {
-                const int64_t x = to_q32(vals[r * E + e]);
-                xq[e] = x;
-                uint32_t lo, hi;
-                sigmoid_bounds(x, lo, hi);
-                hq[e] = hi;
-                const int64_t v = saturating_add(static_cast<int64_t>(lo) << 2, bq[e]);
-                if (v <= lk[K - 1]) {
-                    continue;
-                }
-                uint32_t j = K - 1;
-                while (j > 0 && v > lk[j - 1]) {
-                    lk[j] = lk[j - 1];
-                    --j;
-                }
-                lk[j] = v;
-            }
-            // the candidates (an upper bound at or above it) scored exactly; the top k of them
-            int64_t tk[K];
-            for (uint32_t j = 0; j < K; ++j) {
-                tk[j] = INT64_MIN;
-                ti[j] = E;
-                sc[j] = 0;
-            }
-            for (uint32_t e = 0; e < E; ++e) {
-                if (saturating_add(static_cast<int64_t>(hq[e]) << 2, bq[e]) < lk[K - 1]) {
-                    continue;
-                }
-                const uint64_t s = sigmoid_q30(xq[e]);
-                const int64_t v = saturating_add(static_cast<int64_t>(s) << 2, bq[e]);
-                if (v <= tk[K - 1]) {
-                    continue;  // equal keys: the lower id stays
-                }
-                uint32_t j = K - 1;
-                while (j > 0 && v > tk[j - 1]) {
-                    tk[j] = tk[j - 1];
-                    ti[j] = ti[j - 1];
-                    sc[j] = sc[j - 1];
-                    --j;
-                }
-                tk[j] = v;
-                ti[j] = e;
-                sc[j] = s;
+                bq[e] = to_q32(bias[e]);
             }
         }
-        uint64_t sum = 0;
-        for (uint32_t j = 0; j < K; ++j) {
-            sum += sc[j];
-        }
-        // NORM: one division a row, SCALE * 2^60 / sum, then products (sum >= the largest weight's
-        // scale); 2^60 / sum without a scale
-        const uint64_t inv = NORM && sum ? udiv64(static_cast<uint64_t>(SCALE) << 30, sum) : 0;
-        for (uint32_t j = 0; j < K; ++j) {
-            uint64_t q;
-            if constexpr (NORM) {
-                q = (sc[j] * inv) >> 30;
-            } else if constexpr (SCALE == (1u << 30)) {
-                q = sc[j];
-            } else {
-                q = (sc[j] * SCALE) >> 30;
-            }
-            const uint32_t o = tile_off(r, j, 2);
-            *reinterpret_cast<volatile tt_l1_ptr uint16_t*>(lw + o) = q30_to_bf16(q);
-            const uint32_t oi = tile_off(r, j, ES);
-            if constexpr (IDS32) {
-                *reinterpret_cast<volatile tt_l1_ptr uint32_t*>(li + oi) = ti[j];
-            } else {
-                *reinterpret_cast<volatile tt_l1_ptr uint16_t*>(li + oi) = static_cast<uint16_t>(ti[j]);
-            }
-        }
-        if constexpr (SLOT) {
-            // the fixed slot: SLOT_ID at weight 1.0
-            *reinterpret_cast<volatile tt_l1_ptr uint16_t*>(lw + tile_off(r, K, 2)) = 0x3F80;
-            if constexpr (IDS32) {
-                *reinterpret_cast<volatile tt_l1_ptr uint32_t*>(li + tile_off(r, K, ES)) = SLOT_ID;
-            } else {
-                *reinterpret_cast<volatile tt_l1_ptr uint16_t*>(li + tile_off(r, K, ES)) =
-                    static_cast<uint16_t>(SLOT_ID);
-            }
-        }
-    }
-    if constexpr (SHARED) {
-        // the shared expert's gate: sigmoid of each row's column E, bf16, at (r, 0)
-        volatile tt_l1_ptr uint32_t* sv = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(lsg);
         for (uint32_t r = 0; r < R; ++r) {
-            const uint64_t s = sigmoid_q30(to_q32(sv[r * 16]));
-            *reinterpret_cast<volatile tt_l1_ptr uint16_t*>(lg + tile_off(r, 0, 2)) = q30_to_bf16(s);
+            uint32_t ti[K];
+            uint64_t sc[K];  // the picks' weights before the renormalization, Q2.30
+            if constexpr (KIND != 1) {
+                uint32_t tk[K];
+                for (uint32_t j = 0; j < K; ++j) {
+                    tk[j] = 0;
+                    ti[j] = E;
+                }
+                for (uint32_t e = 0; e < E; ++e) {
+                    const uint32_t kk = order_key(vals[r * E + e]);
+                    if (kk <= tk[K - 1]) {
+                        continue;  // equal keys: the lower id (seen first) stays
+                    }
+                    uint32_t j = K - 1;
+                    while (j > 0 && kk > tk[j - 1]) {
+                        tk[j] = tk[j - 1];
+                        ti[j] = ti[j - 1];
+                        --j;
+                    }
+                    tk[j] = kk;
+                    ti[j] = e;
+                }
+                if constexpr (KIND == 0) {
+                    // exp(l - lmax) over the k
+                    const int64_t lmax = to_q32(vals[r * E + ti[0]]);
+                    for (uint32_t j = 0; j < K; ++j) {
+                        const uint64_t d =
+                            static_cast<uint64_t>(lmax) - static_cast<uint64_t>(to_q32(vals[r * E + ti[j]]));
+                        sc[j] = d > (static_cast<uint64_t>(64) << 32) ? 0 : exp_q30(-static_cast<int64_t>(d));
+                    }
+                } else {
+                    // the picks' sigmoids
+                    for (uint32_t j = 0; j < K; ++j) {
+                        sc[j] = sigmoid_q30(to_q32(vals[r * E + ti[j]]));
+                    }
+                }
+            } else if constexpr (GROUPS) {
+                // every expert's key exactly: (sigmoid << 2) + bias in Q32.32 (kept in xq), its score in hq
+                constexpr uint32_t GS = E / NG;
+                for (uint32_t e = 0; e < E; ++e) {
+                    const uint64_t s = sigmoid_q30(to_q32(vals[r * E + e]));
+                    hq[e] = static_cast<uint32_t>(s);
+                    xq[e] = saturating_add(static_cast<int64_t>(s) << 2, bq[e]);
+                }
+                // Store the signed 65-bit sum of each group's two largest keys as its upper 64 bits and low bit.
+                int64_t gsc[NG];
+                bool gsc_odd[NG];
+                for (uint32_t g = 0; g < NG; ++g) {
+                    int64_t a = INT64_MIN, b = INT64_MIN;
+                    for (uint32_t e = g * GS; e < (g + 1) * GS; ++e) {
+                        const int64_t v = xq[e];
+                        if (v > a) {
+                            b = a;
+                            a = v;
+                        } else if (v > b) {
+                            b = v;
+                        }
+                    }
+                    gsc[g] = (a >> 1) + (b >> 1) + (a & b & 1);
+                    gsc_odd[g] = ((a ^ b) & 1) != 0;
+                }
+                // the TG best groups (the lower group among equal scores)
+                bool keep[NG];
+                for (uint32_t g = 0; g < NG; ++g) {
+                    keep[g] = false;
+                }
+                for (uint32_t t = 0; t < TG; ++t) {
+                    uint32_t best = NG;
+                    for (uint32_t g = 0; g < NG; ++g) {
+                        if (!keep[g] &&
+                            (best == NG || gsc[g] > gsc[best] ||
+                             (gsc[g] == gsc[best] && gsc_odd[g] > gsc_odd[best]))) {
+                            best = g;
+                        }
+                    }
+                    keep[best] = true;
+                }
+                // the top k of the kept groups' experts by key (the lower id among equal keys)
+                int64_t tk[K];
+                for (uint32_t j = 0; j < K; ++j) {
+                    tk[j] = INT64_MIN;
+                    ti[j] = E;
+                    sc[j] = 0;
+                }
+                for (uint32_t e = 0; e < E; ++e) {
+                    if (!keep[e / GS]) {
+                        continue;
+                    }
+                    const int64_t v = xq[e];
+                    if (ti[K - 1] != E && v <= tk[K - 1]) {
+                        continue;
+                    }
+                    uint32_t j = K - 1;
+                    while (j > 0 && (ti[j - 1] == E || v > tk[j - 1])) {
+                        tk[j] = tk[j - 1];
+                        ti[j] = ti[j - 1];
+                        sc[j] = sc[j - 1];
+                        --j;
+                    }
+                    tk[j] = v;
+                    ti[j] = e;
+                    sc[j] = hq[e];
+                }
+            } else {
+                // one pass: each expert's x and bias in Q32.32 (kept), its lower bound of score + bias
+                // from the table, the k-th largest of them
+                int64_t lk[K];
+                for (uint32_t j = 0; j < K; ++j) {
+                    lk[j] = INT64_MIN;
+                }
+                for (uint32_t e = 0; e < E; ++e) {
+                    const int64_t x = to_q32(vals[r * E + e]);
+                    xq[e] = x;
+                    uint32_t lo, hi;
+                    sigmoid_bounds(x, lo, hi);
+                    hq[e] = hi;
+                    const int64_t v = saturating_add(static_cast<int64_t>(lo) << 2, bq[e]);
+                    if (v <= lk[K - 1]) {
+                        continue;
+                    }
+                    uint32_t j = K - 1;
+                    while (j > 0 && v > lk[j - 1]) {
+                        lk[j] = lk[j - 1];
+                        --j;
+                    }
+                    lk[j] = v;
+                }
+                // the candidates (an upper bound at or above it) scored exactly; the top k of them
+                int64_t tk[K];
+                for (uint32_t j = 0; j < K; ++j) {
+                    tk[j] = INT64_MIN;
+                    ti[j] = E;
+                    sc[j] = 0;
+                }
+                for (uint32_t e = 0; e < E; ++e) {
+                    if (saturating_add(static_cast<int64_t>(hq[e]) << 2, bq[e]) < lk[K - 1]) {
+                        continue;
+                    }
+                    const uint64_t s = sigmoid_q30(xq[e]);
+                    const int64_t v = saturating_add(static_cast<int64_t>(s) << 2, bq[e]);
+                    if (v <= tk[K - 1]) {
+                        continue;  // equal keys: the lower id stays
+                    }
+                    uint32_t j = K - 1;
+                    while (j > 0 && v > tk[j - 1]) {
+                        tk[j] = tk[j - 1];
+                        ti[j] = ti[j - 1];
+                        sc[j] = sc[j - 1];
+                        --j;
+                    }
+                    tk[j] = v;
+                    ti[j] = e;
+                    sc[j] = s;
+                }
+            }
+            uint64_t sum = 0;
+            for (uint32_t j = 0; j < K; ++j) {
+                sum += sc[j];
+            }
+            // NORM: one division a row, SCALE * 2^60 / sum, then products (sum >= the largest weight's
+            // scale); 2^60 / sum without a scale
+            const uint64_t inv = NORM && sum ? udiv64(static_cast<uint64_t>(SCALE) << 30, sum) : 0;
+            for (uint32_t j = 0; j < K; ++j) {
+                uint64_t q;
+                if constexpr (NORM) {
+                    q = (sc[j] * inv) >> 30;
+                } else if constexpr (SCALE == (1u << 30)) {
+                    q = sc[j];
+                } else {
+                    q = (sc[j] * SCALE) >> 30;
+                }
+                const uint32_t o = tile_off(r, j, 2);
+                *reinterpret_cast<volatile tt_l1_ptr uint16_t*>(lw + o) = q30_to_bf16(q);
+                const uint32_t oi = tile_off(r, j, ES);
+                if constexpr (IDS32) {
+                    *reinterpret_cast<volatile tt_l1_ptr uint32_t*>(li + oi) = ti[j];
+                } else {
+                    *reinterpret_cast<volatile tt_l1_ptr uint16_t*>(li + oi) = static_cast<uint16_t>(ti[j]);
+                }
+            }
+            if constexpr (SLOT) {
+                // the fixed slot: SLOT_ID at weight 1.0
+                *reinterpret_cast<volatile tt_l1_ptr uint16_t*>(lw + tile_off(r, K, 2)) = 0x3F80;
+                if constexpr (IDS32) {
+                    *reinterpret_cast<volatile tt_l1_ptr uint32_t*>(li + tile_off(r, K, ES)) = SLOT_ID;
+                } else {
+                    *reinterpret_cast<volatile tt_l1_ptr uint16_t*>(li + tile_off(r, K, ES)) =
+                        static_cast<uint16_t>(SLOT_ID);
+                }
+            }
         }
-        noc_async_write(lg, g_acc.get_noc_addr(0), 2048);
+        if constexpr (SHARED) {
+            // the shared expert's gate: sigmoid of each row's column E, bf16, at (r, 0)
+            volatile tt_l1_ptr uint32_t* sv = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(lsg);
+            for (uint32_t r = 0; r < R; ++r) {
+                const uint64_t s = sigmoid_q30(to_q32(sv[r * 16]));
+                *reinterpret_cast<volatile tt_l1_ptr uint16_t*>(lg + tile_off(r, 0, 2)) = q30_to_bf16(s);
+            }
+            noc_async_write(lg, g_acc.get_noc_addr(tr), 2048);
+        }
+        noc_async_write(li, i_acc.get_noc_addr(tr), IPAGE);
+        noc_async_write(lw, w_acc.get_noc_addr(tr), 2048);
+        noc_async_write_barrier();
     }
-    noc_async_write(li, i_acc.get_noc_addr(0), IPAGE);
-    noc_async_write(lw, w_acc.get_noc_addr(0), 2048);
-    noc_async_write_barrier();
 }
