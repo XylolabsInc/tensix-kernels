@@ -28,9 +28,9 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `AGENTS.md` | ours |  | 122 | 0 | instructions for coding agents |
 | `CHANGELOG.md` | ours |  | 39 | 0 | release notes |
 | `CLAUDE.md` | ours |  | 0 | 0 | symbolic link to AGENTS.md |
-| `README.md` | ours |  | 59 | 1 | documentation |
-| `RUNNING.md` | ours |  | 63 | 0 | documentation |
-| `attention/README.md` | ours |  | 62 | 0 | documentation |
+| `README.md` | ours |  | 49 | 1 | documentation |
+| `RUNNING.md` | ours |  | 52 | 0 | documentation |
+| `attention/README.md` | ours |  | 56 | 0 | documentation |
 | `attention/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
 | `attention/kernels/join_compute.cpp` | ours |  | 13 | 5 | written from the specification attention-prep.md |
 | `attention/kernels/join_reader.cpp` | ours |  | 51 | 11 | written from the specification attention-prep.md |
@@ -64,7 +64,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `examples/prefill_glu_example.py` | ours |  | 27 | 4 | a runnable example |
 | `examples/ternary_matmul_example.py` | ours |  | 18 | 3 | a runnable example |
 | `gated_delta/ORIGINS.md` | ours |  | n/a | n/a | documentation added to the inventory after the original comparison |
-| `gated_delta/README.md` | ours |  | 83 | 0 | documentation |
+| `gated_delta/README.md` | ours |  | 75 | 0 | documentation |
 | `gated_delta/examples/conv.py` | ours |  | 50 | 5 | a runnable example |
 | `gated_delta/examples/gated_deltanet.py` | ours |  | 47 | 4 | a runnable example |
 | `gated_delta/examples/mamba2_mixer.py` | ours |  | 46 | 3 | a runnable example |
@@ -213,7 +213,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `int4/kernels/w4dq_writer.cpp` | ours |  | 20 | 2 |  |
 | `int4/tests/test_int4.py` | ours |  | 49 | 4 |  |
 | `int4/w4a16.py` | ours |  | 150 | 13 |  |
-| `lm_head_topk/README.md` | ours |  | 24 | 0 | documentation |
+| `lm_head_topk/README.md` | ours |  | 21 | 0 | documentation |
 | `lm_head_topk/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
 | `lm_head_topk/head_pick.py` | ours |  | 149 | 8 |  |
 | `lm_head_topk/kernels/head_pick_compute.cpp` | ours |  | 27 | 3 |  |
@@ -222,7 +222,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `lm_head_topk/kernels/head_pick_writer.cpp` | ours |  | 44 | 3 |  |
 | `lm_head_topk/lmhead.py` | ours |  | 124 | 2 |  |
 | `lm_head_topk/tests/test_lm_head.py` | ours |  | 91 | 4 |  |
-| `moe/README.md` | ours |  | 59 | 0 | documentation |
+| `moe/README.md` | ours |  | 53 | 0 | documentation |
 | `moe/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
 | `moe/kernels/moe8_rows.h` | ours |  | 30 | 2 |  |
 | `moe/kernels/moe_dn2_reader.cpp` | ours |  | 52 | 5 |  |
@@ -254,7 +254,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `moe/moe_grouped.py` | ours |  | 384 | 7 | written from the specification moe-grouped-prefill.md |
 | `moe/tests/test_moe.py` | ours |  | 189 | 7 |  |
 | `moe/tests/test_moe_grouped.py` | ours |  | 204 | 6 | its references are the ones moe-grouped-prefill.md gives |
-| `prefill_glu/README.md` | ours |  | 40 | 0 | documentation |
+| `prefill_glu/README.md` | ours |  | 31 | 0 | documentation |
 | `prefill_glu/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
 | `prefill_glu/glu_matmul.py` | ours |  | 203 | 6 | written from the specification glu-prefill-matmul.md |
 | `prefill_glu/kernels/glu_compute.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp` | 80 | 9 | the K loop follows tt-metal's `bmm_large_block_zm_fused_bias_activation.cpp`; written from the specification glu-prefill-matmul.md |
@@ -278,7 +278,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `ternary_matmul/t2.py` | ours |  | 347 | 18 |  |
 | `ternary_matmul/tests/test_ternary.py` | ours |  | 127 | 8 |  |
 | `tests/test_host_guards.py` | ours |  | 260 | 7 | argument and cache guards run on the host with a stand-in ttnn |
-| `tests/test_origins.py` | ours |  | 24 | 4 | every tracked file is listed in ORIGINS.md exactly once |
+| `tests/test_origins.py` | ours |  | 23 | 4 | every tracked file is listed in ORIGINS.md exactly once |
 
 ## Method
 
