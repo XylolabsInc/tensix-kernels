@@ -66,14 +66,10 @@ the Tenstorrent copyright notice of each such tt-metal file exactly as it appear
   .../device/kernels/dataflow/writer_chunk_gated_delta_rule.cpp
   (SPDX-FileCopyrightText: 2026 Tenstorrent USA, Inc.); gated_delta/ORIGINS.md lists the changes.
 
-The kernels are built against tt-metal's kernel APIs (its compute, dataflow and SFPI headers, and the few internals the
-`AGENTS.md` lists under "tt-metal internals"), which are not part of this product.
-
 ================================================================================
 
 The attribution block of tt-metal's NOTICE file (tt-metal v0.81.1), reproduced verbatim for the files above that
-follow tt-metal files. tt-metal's NOTICE also lists modified portions of the LLVM Project under tt_stl/ and the
-third-party dependencies of its builds; this product contains none of those files.
+follow tt-metal files.
 
 tt-metal
 Copyright 2026 Tenstorrent USA, Inc.

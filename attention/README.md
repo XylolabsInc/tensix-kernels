@@ -88,10 +88,4 @@ python -s attention/tests/test_attention.py          # or: pytest -s attention/t
 python -s examples/attention_example.py
 ```
 
-`test_attention.py` runs ten head shapes of public models (Qwen3-8B, Qwen3.5-9B, Qwen3.6-35B-A3B, Qwen3.8-27B, Gemma 4
-31B sliding and full layers, Gemma 4 E2B's KV-shared layer, Llama-3.1-8B, gpt-oss-20b and a copy-only case) at T = 1, 2
-and 4 against a float64 reference: relative L2 error at most 0.5 % and PCC at least 0.9999 per output; bit for bit for
-copies, padding rows, a non-default work split, T rows against T one-row calls, two calls, the source in DRAM against
-L1, the two gate layouts, and the cache option (rows written, every other word unchanged, a negative position, a ring).
-A trace capture needs fast dispatch; on ttsim the trace check prints SKIP. The example runs one Qwen3.5-shaped decode
-step through the prep, TT-NN's decode SDPA and the join, and compares with float64.
+A trace capture needs fast dispatch, which ttsim does not have.

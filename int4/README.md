@@ -23,7 +23,7 @@ precise `bfloat8_b` packing).
 - One token per call (x has one row); K a multiple of 1024.
 - The weight is DRAM width-sharded over banks 0 .. banks - 1 (`max_banks` caps the count); N is padded to a multiple of
   banks x 32.
-- tt-metal's compute API of v0.81 or later (`common/kernels/dense_ops.h`).
+- tt-metal's compute API of v0.81 or later.
 
 ## Test
 

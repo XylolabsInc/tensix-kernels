@@ -1,19 +1,17 @@
 # Running the checks
 
-These steps were run from scratch, in this order, on a Linux x86_64 host with nothing of
-Tenstorrent's installed beforehand. They run the checks on ttsim; no check has run on a card.
+The setup and checks below run on ttsim, Tenstorrent's simulator, on Linux x86_64.
 
 ## Versions
 
-| Step | Ran on |
+| Step | Version |
 |---|---|
 | Python venv | Python 3.12.3 (`python3 -m venv`) |
 | `ttnn` | 0.81.1, the PyPI wheel |
 | `torch` | 2.15.0, the PyPI wheel |
 | Simulator | ttsim v1.16.0 (`libttsim_bh.so` from tenstorrent/ttsim's GitHub release) |
 | Soc descriptor | tt-metal v0.81.1's `tt_metal/soc_descriptors/blackhole_140_arch.yaml`, beside the simulator library |
-| SFPI | 7.89.0 (`sfpi_7.89.0_x86_64_debian.txz` from tenstorrent/sfpi's GitHub release), its sha256 matching the one the ttnn wheel names |
-| Build | none: the kernels are compiled by tt-metal's JIT at their first call |
+| SFPI | 7.89.0 (`sfpi_7.89.0_x86_64_debian.txz` from tenstorrent/sfpi's GitHub release) |
 
 ## 1. Install
 
@@ -25,8 +23,7 @@ scripts/setup_ttsim.sh DIR        # PYTHON=python3.12 and TTSIM_VERSION=v1.16.0 
 uv-managed CPython 3.12 first on `PATH` fails in `ensurepip`; then give `PYTHON=/usr/bin/python3.12`.
 
 `DIR` gets a venv with `ttnn==0.81.1` and `torch==2.15.0` from PyPI, ttsim and the soc descriptor in `DIR/sim`, SFPI
-7.89.0 unpacked into the venv's `ttnn/runtime` (the wheel does not include it, and `python -m ttnn.download_sfpi`
-does not work in 0.81.1), and `DIR/env.sh`.
+7.89.0 unpacked into the venv's `ttnn/runtime`, and `DIR/env.sh`. By hand:
 
 ```
 python3.12 -m venv DIR/venv
@@ -45,11 +42,9 @@ tar -xJf sfpi_7.89.0_x86_64_debian.txz -C DIR/venv/lib/python3.12/site-packages/
 . DIR/env.sh
 ```
 
-It puts the venv first on `PATH` and sets `TT_METAL_SIMULATOR` (the ttsim library), `TT_METAL_SLOW_DISPATCH_MODE=1`
-(ttsim runs slow dispatch only), `TT_METAL_CACHE` and `TTNN_CONFIG_OVERRIDES` (tt-metal's JIT cache and ttnn's cache
-and temporary directories, all inside `DIR`). The checks ran in a shell without `PYTHONPATH`, `PYTHONHOME` or
-`LD_LIBRARY_PATH` set: a `PYTHONPATH` or `LD_LIBRARY_PATH` that points at another Python or torch installation makes
-`import ttnn` load the wrong torch.
+It puts the venv first on `PATH` and sets `TT_METAL_SIMULATOR`, `TT_METAL_SLOW_DISPATCH_MODE=1`, `TT_METAL_CACHE` and
+`TTNN_CONFIG_OVERRIDES` (caches and temporary directories inside `DIR`). Unset `PYTHONPATH`, `PYTHONHOME` and
+`LD_LIBRARY_PATH` if they point at another Python or torch installation.
 
 ## 3. Checks
 
@@ -57,12 +52,11 @@ and temporary directories, all inside `DIR`). The checks ran in a shell without 
 scripts/run_checks.sh             # or: scripts/run_checks.sh DIR/env.sh
 ```
 
-It runs each package's test, then each example, one Python process each on device 0, and ends with
-`run_checks.sh: all passed` or the list of what failed (exit 1). tt-metal writes its logs under `generated/` in the
-current directory; `WORKDIR=...` runs the processes elsewhere. `RUN="..."` puts a command in front of each process. Each test also runs on its own (`python -s <package>/tests/test_<name>.py [test names]`)
-and under pytest: `python -m pip install pytest`, then `pytest -s -p no:cacheprovider <path to the tree>` (the root
-`conftest.py` opens one device for the session). The package suites contain 67 tests; whole-tree pytest also
-collects two origin tests in a git checkout and 25 host guard tests that need no device.
+It runs each package's test, then each example, on device 0, and ends with `run_checks.sh: all passed` or the list
+of what failed (exit 1). tt-metal writes its logs under `generated/` in the current directory; `WORKDIR=...` runs the
+processes elsewhere. `RUN="..."` puts a command in front of each process. Each test also runs on its own
+(`python -s <package>/tests/test_<name>.py [test names]`) and under pytest: `python -m pip install pytest`, then
+`pytest -s -p no:cacheprovider <path to the tree>`.
 
 | Check | What it compares |
 |---|---|
@@ -85,16 +79,7 @@ collects two origin tests in a git checkout and 25 host guard tests that need no
 ## gated_delta
 
 `gated_delta/` has its own runner, `gated_delta/run_tests.sh`: every check in `gated_delta/tests/`, then its four
-examples, each in its own Python process, with each run's output kept in `gated_delta/logs/`. Its own run used these versions:
-
-| Step | Ran on |
-|---|---|
-| Python | 3.12 |
-| `ttnn` | 0.81.1, the PyPI wheel, with `torch` from PyPI |
-| Simulator | ttsim v1.15.1 and v1.16.0, `soc_descriptor.yaml` beside the library |
-| SFPI | 7.89.0, unpacked into `ttnn/runtime` |
-| `TT_METAL_MODELS` | a plain tt-metal v0.81.1 checkout, for `check_pconv` and `check_pgates` (skipped without it) |
-| Build | none: the kernels are compiled by tt-metal's JIT at their first call |
+examples, with each run's output kept in `gated_delta/logs/`.
 
 ```
 export TT_METAL_SIMULATOR=/path/to/libttsim_bh.so TT_METAL_SLOW_DISPATCH_MODE=1
@@ -107,4 +92,4 @@ scan, then decode steps), `python examples/verify.py` (4 rows in one verify call
 rollback through `gdn_commit`), `python examples/conv.py` (an 8-token chunk, then one-token steps) and
 `python examples/mamba2_mixer.py` (a 16-token prompt and 2 decode steps).
 
-The run ends with `run_tests: 15 passed, 0 failed, 0 skipped` (with `TT_METAL_MODELS` set).
+It ends with `run_tests: 15 passed, 0 failed, 0 skipped` (with `TT_METAL_MODELS` set).

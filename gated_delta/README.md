@@ -1,7 +1,7 @@
 # gated_delta
 
-Device kernels for the linear-attention layers of hybrid language models on Tenstorrent hardware, written against
-stock upstream tt-metal / ttnn and launched through `ttnn.generic_op`. They cover:
+Device kernels for the linear-attention layers of hybrid language models on Tenstorrent hardware, launched through
+`ttnn.generic_op` on stock tt-metal / ttnn:
 
 - the gated delta rule (Gated DeltaNet: Qwen3.5 and Qwen3.6, and the DeltaNet layers of the 35B-A3B MoE models);
 - Kimi Delta Attention (KDA, per-channel decay);
@@ -23,22 +23,17 @@ stock upstream tt-metal / ttnn and launched through `ttnn.generic_op`. They cove
 
 ## Requirements
 
-- Upstream tt-metal and ttnn 0.81.1 from PyPI (wheels for Python 3.10 and 3.12, Linux x86_64 with glibc 2.34 or
-  later), and PyTorch.
-- The kernels are compiled from source by tt-metal's JIT at the first call; nothing is prebuilt.
-- The tests run on ttsim, Tenstorrent's simulator, or on a device. `check_pconv.py`, `check_pgates.py` and
-  `check.py --native` also run upstream's stock path for comparison. They need a tt-metal checkout's `models/`
-  importable. For `check_pconv.py` and `check_pgates.py`, set `TT_METAL_MODELS` or `TT_METAL_HOME` to the checkout,
-  or put it on `PYTHONPATH`. For `check.py --native`, put the checkout on `PYTHONPATH`. The runner only enables
-  the two stock-path checks when `TT_METAL_MODELS` is set.
-- The compute kernels also call a few tt-llk internals, which work on v0.81.x and are listed in `AGENTS.md`.
+- ttnn 0.81.1 from PyPI (wheels for Python 3.10 and 3.12, Linux x86_64 with glibc 2.34 or later), and PyTorch.
+- A Tenstorrent device, or ttsim, Tenstorrent's simulator.
+- For `check_pconv.py` and `check_pgates.py`, a tt-metal checkout in `TT_METAL_MODELS` or `TT_METAL_HOME`, or on
+  `PYTHONPATH`; for `check.py --native`, a tt-metal checkout on `PYTHONPATH`. The runner runs the first two only
+  when `TT_METAL_MODELS` is set.
+- tt-metal v0.81.x: the compute kernels call a few tt-llk internals that `AGENTS.md` lists.
 - `gdn_scan.L1_BUDGET` caps the circular buffers a core may use; set it to your device's worker L1.
 
 ## Tests
 
-Each test compares the device with a reference and exits 1 on a miss. Against float64 the bar is a relative L2 error of
-at most 2 % with a PCC of at least 0.9999 (`check_kda.py`: 1 %; `check_mixer.py`: 1.5 % on the output, 1 % on the
-state). Where two device paths must agree, the bar is bit for bit. `tests/_verdict.py` applies the shared bars.
+Each test exits 1 on a miss.
 
 | Test | Against |
 |---|---|
@@ -86,9 +81,6 @@ TT_METAL_MODELS=/path/to/tt-metal python tests/check_pgates.py
 
 ## Examples
 
-The examples compare with float64. `gated_deltanet.py` prints its relative L2 errors and has no threshold, so the
-runner's pass for it means only that it ran; the others apply the bars of "Tests" and exit 1 on a miss.
-
 ```
 python examples/gated_deltanet.py    # a 64-token prompt through the scan, then decode steps
 python examples/verify.py            # 4 rows in one verify call, the state slots, and a 2-row rollback through gdn_commit
@@ -119,7 +111,7 @@ python examples/mamba2_mixer.py      # a 16-token prompt and 2 decode steps thro
 - KDA requires float32 state. DeltaNet and Mamba-2 accept bf16 or float32 state; Mamba-2 defaults to float32 storage
   and updates in fp32 Dst.
 
-## Origins and license
+## License
 
-[The root inventory](../ORIGINS.md) gives each file's origin and [ORIGINS.md](ORIGINS.md) the kernel and module details.
-Files adapted from tenstorrent/tt-metal keep its Apache-2.0 notice; the rest is new code under the same license.
+Apache-2.0 ([LICENSE](../LICENSE)). Files adapted from tenstorrent/tt-metal keep its Apache-2.0 notice and are listed
+in [ORIGINS.md](ORIGINS.md).

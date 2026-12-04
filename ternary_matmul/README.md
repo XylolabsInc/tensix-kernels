@@ -37,8 +37,7 @@ Module attributes: `L1_BUDGET` (None: the device's free L1 span less `L1_MARGIN`
 - K a multiple of G and of 32; with the Hadamard, K a multiple of 1024 and at most one block per core for `hadamard`.
 - The weight is DRAM width-sharded over banks 0 .. banks - 1 (`max_banks` caps the count).
 - `topk` keeps at most 64 candidates a core and one row (one token).
-- Written for tt-metal v0.81 (`common/kernels/dense_ops.h`); the BFP2_b unpack uses a tt-llk internal (listed in
-  `AGENTS.md`).
+- tt-metal v0.81; the BFP2_b unpack uses a tt-llk internal listed in `AGENTS.md`.
 
 ## Test
 

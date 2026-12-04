@@ -34,8 +34,7 @@ Options in `**opts`: `cores_per_bank`, `split`, `rows`, `xs`, `kb`, `kw`, `sbw`,
 - K and N multiples of 32. The planner refuses a shape that does not fit a core's L1 and says why.
 - The fused stages that need unit scales (GLU, residual, `out32`, block lists) take `scale=None`.
 - `linear` with `activation="silu"` does not take `out=`.
-- tt-metal's compute API of v0.81 or later (`common/kernels/dense_ops.h`). The checks run on ttsim with
-  tt-metal / ttnn 0.81.1.
+- tt-metal's compute API of v0.81 or later.
 
 ## Test
 

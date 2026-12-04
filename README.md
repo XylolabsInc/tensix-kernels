@@ -14,9 +14,7 @@
 </div>
 
 Device kernels for LLM inference on Tenstorrent Tensix devices, launched from Python through `ttnn.generic_op` on stock
-tt-metal and ttnn. tt-metal's JIT compiles them at the first call; nothing in tt-metal is rebuilt or patched. They are
-developed from Tenstorrent's open software stack only ([DEVELOPMENT.md](DEVELOPMENT.md)); [ORIGINS.md](ORIGINS.md)
-gives each file's origin and how the files were compared with tt-metal and other code bases.
+tt-metal and ttnn.
 
 | Package | Contents |
 |---|---|
@@ -29,20 +27,16 @@ gives each file's origin and how the files were compared with tt-metal and other
 | [`prefill_glu/`](prefill_glu/README.md) | A GLU MLP's gate and up projections for prompt rows in one 2-D multicast matmul program per column block, with the activation (SwiGLU or GeGLU) and the product fused, written into the joined product's columns; an exact mode equal to the stock TT-NN chain, a float32 mode and a raw check mode |
 | [`gated_delta/`](gated_delta/README.md) | The linear-attention layers of hybrid models: the gated delta rule (Gated DeltaNet), Kimi Delta Attention and the Mamba-2 state update, as a chunked prefill, a recurrent step of 1 to 32 rows a call with state slots for speculative verify, the causal conv with its rolling state, and a whole Mamba-2 mixer |
 | `common/` | The kernel source loader, device helpers, compute helpers (`kernels/dense_ops.h`, `kernels/split.h`) and the test runner |
-| `examples/` | One runnable example per package outside `gated_delta/` (which has its own): build inputs, call the public API, compare with torch |
+| `examples/` | One example per package outside `gated_delta/` (which has its own) |
 | `scripts/` | `setup_ttsim.sh` (the install for running on ttsim) and `run_checks.sh` (the package suites and seven examples) |
 | [`hub/`](hub/README.md) | Hugging Face Kernel Hub projects (kernel-builder) for `dense_reader`, `lm_head_topk` and `moe` |
 
 ## Requirements
 
 - Python 3.10 or 3.12 with `torch`, and `pip install ttnn==0.81.1` (wheels for Linux x86_64 with glibc 2.34 or later).
-- A Tenstorrent card, or [ttsim](https://github.com/tenstorrent/ttsim), Tenstorrent's simulator (v1.16.0). No check
-  has run on a card.
-- SFPI 7.89.0, the version tt-metal v0.81.1 uses. The wheel does not include it and `python -m ttnn.download_sfpi`
-  does not work in 0.81.1, so it is unpacked into ttnn's `runtime` directory by hand (below).
-- tt-metal v0.81's compute API (`compute_kernel_hw_startup`, `matmul_block_init`), which older releases name
-  differently. The kernels also use a few tt-metal internals beyond the documented kernel API; they work on tt-metal
-  v0.81.x and [AGENTS.md](AGENTS.md) lists them.
+- A Tenstorrent card, or [ttsim](https://github.com/tenstorrent/ttsim), Tenstorrent's simulator (v1.16.0).
+- SFPI 7.89.0 in ttnn's `runtime` directory (below); the ttnn wheel does not include it.
+- tt-metal v0.81.x. The kernels use its compute API and a few internals that [AGENTS.md](AGENTS.md) lists.
 
 ## Setup
 
@@ -56,9 +50,7 @@ curl -LO https://github.com/tenstorrent/sfpi/releases/download/7.89.0/sfpi_7.89.
 tar -xJf sfpi_7.89.0_x86_64_debian.txz -C "$(python -c 'import os, ttnn; print(os.path.dirname(ttnn.__file__))')/runtime"
 ```
 
-[RUNNING.md](RUNNING.md) gives the same setup as a script (`scripts/setup_ttsim.sh`) and runs the package suites and
-seven examples (`scripts/run_checks.sh`). Its steps were run from scratch with ttsim v1.16.0, Python 3.12.3, ttnn
-0.81.1 and torch 2.15.0 from PyPI.
+[RUNNING.md](RUNNING.md) gives the same setup as a script (`scripts/setup_ttsim.sh`).
 
 ## Use
 
@@ -75,8 +67,7 @@ y = linear.matmul(x, w, None)                                                   
 
 ## Tests
 
-Each package has a correctness test against torch (`<package>/tests/`). The tests run as plain scripts or under
-pytest, where the root `conftest.py` opens one device for the session:
+Each package's tests (`<package>/tests/`) run as plain scripts or under pytest:
 
 ```
 python -s dense_reader/tests/test_dense_reader.py
@@ -94,6 +85,5 @@ gated_delta/run_tests.sh          # gated_delta's checks and its four examples (
 
 ## License
 
-Apache License, Version 2.0 ([LICENSE](LICENSE)). Parts follow the structure of tt-metal files, credited in
-[NOTICE](NOTICE); [gated_delta/ORIGINS.md](gated_delta/ORIGINS.md) details the origins of that package's kernels and
-modules.
+Apache License, Version 2.0 ([LICENSE](LICENSE)). Files that follow tt-metal files are credited in [NOTICE](NOTICE)
+and [ORIGINS.md](ORIGINS.md).

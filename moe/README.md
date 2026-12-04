@@ -1,8 +1,8 @@
 # moe
 
 `moe8.py` runs one MoE layer on a Tenstorrent Tensix device through `ttnn.generic_op`, with kernels of its own
-(`kernels/`). Only the k experts each token routed to are read from DRAM. The expert ids are read on the device,
-never on the host, so every op can be captured in a trace.
+(`kernels/`). Only the k experts each token routed to are read from DRAM. The expert ids stay on the device, and every
+op can be captured in a trace.
 
 ## API
 
@@ -23,7 +23,7 @@ never on the host, so every op can be captured in a trace.
 
 `pack(device, gate_up, down)` converts one layer's experts at load time (`gate_up [E, H, 2I]` as `[up | gate]`
 columns, `down [E, I, H]`) and returns the dict `P` the ops take. The experts are stored as whole BFP4_b tiles
-(`bfp4_tiles`, the same bytes as tt-metal's host conversion), so values already on the BFP4 grid stay exact.
+(`bfp4_tiles`); values already on the BFP4 grid stay exact.
 `kblock=True` stores each block transposed in its tile (shared exponents along K, for a GPTQ-along-K export).
 `cache=` keeps the host result in a directory per layer, with a fingerprint of the weights and sha256 sums;
 `prepack` writes such a cache without a device, `pack_cached` uploads one without the weights, and `repack_down`
@@ -36,7 +36,7 @@ Module attributes, which the ops' keyword arguments override (defaults in the fi
 
 `moe_grouped.py` runs one layer's routed experts for a chunk of more than 32 rows (a prompt chunk, or a batched decode
 step) and reads each chosen expert's packed weights once for all the rows routed to it in the chunk. Its five steps
-run on the device and read nothing back to the host, so the chain can be captured in a trace.
+run on the device, and the chain can be captured in a trace.
 
 | Function | What |
 |---|---|
@@ -57,8 +57,6 @@ run on the device and read nothing back to the host, so the chain can be capture
   banks at a different bank. `mb`, `nocs`, `rot`, `depth` and `rows_per_call` give the same y bit for bit.
 - `moe()` pads x and the logits with zero rows to a multiple of 32 and returns S rows; `route_kw` takes `route`'s
   keywords except `ids32` (`shared=True` writes the shared expert's gate into `B["shared"]`).
-- The final conversion of the float32 sum is the packer's float32-to-bf16 conversion; the test accepts either bf16
-  neighbor of the sum.
 - Limits: S a multiple of 32 in the step functions; `k_s` (k plus a fixed slot) at most 16 and `k_s x nh` at most 8;
   at most 65536 gathered rows a call (`rows_per_call` bounds it); `nh` at most the banks holding an expert's pairs;
   `yt` takes S x k_s x nh x H x 4 bytes of DRAM. Every refusal is a ValueError before any device work.
@@ -71,7 +69,6 @@ run on the device and read nothing back to the host, so the chain can be capture
   up to 32 rows, with ids and weights as TILE tensors. The ids of a row must be distinct, and rows past R must be
   finite.
 - `route`: R <= 32, E a multiple of 32, logits float32 TILE; the weights are rounded to bf16 at the end.
-- The checks run on ttsim with tt-metal / ttnn 0.81.1.
 
 ## Test
 
@@ -79,10 +76,5 @@ run on the device and read nothing back to the host, so the chain can be capture
 python -s moe/tests/test_moe.py            # or: pytest -s moe/tests
 python -s moe/tests/test_moe_grouped.py    # moe_grouped: six model-shaped cases
 ```
-
-`test_moe_grouped.py` compares each step with its reference (the route bit for bit with `route` per 32-row tile; the
-plan, the gather and the combine exactly), y with a float64 reference (HiFi4 1 % and PCC 0.9999, HiFi2 1.6 %) and with
-the R-row ops (0.1 %), and y bit for bit across `mb`, `nocs`, `rot`, `depth`, `rows_per_call` and a permutation of
-the rows. Its trace check prints SKIP under slow dispatch (ttsim).
 
 The ops run at HiFi2 by default; pass `fidelity="hifi4"` for the tighter result.
