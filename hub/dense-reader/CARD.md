@@ -37,6 +37,18 @@ w = dense_reader.prepare_weight(device, torch.randn(4096, 2048) * 0.02, "bfloat8
 y = dense_reader.linear(torch.randn(1, 2048), w)                                      # [1, 4096] bf16
 ```
 
+## API
+
+| Function | Inputs | Output | Purpose |
+|---|---|---|---|
+| `open_device(device_id=0)` | int | ttnn device | Open a Tensix device or ttsim |
+| `close_device(device)` | ttnn device | None | Close a device from `open_device` |
+| `prepare_weight(device, weight, dtype="bfloat8_b", *, up=None, col_scale=False, sharded=True)` | weight, up: float [out, in]; dtype `bfloat8_b`, `bfloat4_b` or `bfloat16` | `DenseWeight` | Put a weight, or a GLU's gate and up, in DRAM |
+| `linear(x, weight, *, activation=None, fidelity="hifi2", out_dtype=torch.bfloat16)` | x: float [..., in], or ttnn bf16 TILE; activation None, "silu", "swiglu" or "geglu" | y: bf16 or float32 [..., out] | y = x @ W^T, then the activation |
+| `weight_values(weight)` | `DenseWeight` | float32 [in, out], or (gate, up) | The values the device weight holds |
+| `reference(x, weight, *, activation=None)` | x: float [..., in]; `DenseWeight` | float64 [..., out] | The float64 reference of `linear` |
+| `DenseWeight.deallocate()` | none | None | Free the weight's device tensors |
+
 ## Supported dtypes
 
 - Weight: `bfloat8_b`, `bfloat4_b` or `bfloat16`.

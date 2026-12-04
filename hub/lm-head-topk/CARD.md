@@ -36,6 +36,19 @@ head = lm_head_topk.prepare_head(device, lm_head_weight, fmt="bfloat4_b", device
 tokens = lm_head_topk.lm_head(hidden, head)                                                 # [rows] int64
 ```
 
+## API
+
+| Function | Inputs | Output | Purpose |
+|---|---|---|---|
+| `open_device(device_id=0)` | int | ttnn device | Open a Tensix device or ttsim |
+| `close_device(device)` | ttnn device | None | Close a device from `open_device` |
+| `prepare_head(device, weight, *, fmt="bfloat4_b", chunks=16, k=8, rescore=True, top=16, logits="bf16", device_pick=False, valid=None, token_map=None)` | weight: float [vocab, dim], vocab / chunks a multiple of 32; fmt `bfloat4_b`, `bfloat8_b` or `bfloat16`; logits "bf16" or "float32"; token_map: int [vocab] | `LMHead` | Put the head on the device in vocabulary blocks |
+| `lm_head(x, head, *, rows=None)` | x: float [rows, dim] or [dim], or ttnn bf16 TILE [1, 1, >= rows, dim] | int64 [rows] | Each row's token id |
+| `candidates(x, head, *, rows=None)` | as `lm_head` | float32 values and int64 ids [rows, c] | The device's candidates before the rescore |
+| `pick_token(exact, ids, vocab)` | exact: float [rows, c]; ids: int64 [rows, c]; vocab: int | int64 [rows] | Lowest token id among the largest logits |
+| `reference(x, weight, *, logits="bf16")` | x: float [rows, dim]; weight: float [vocab, dim] | int64 [rows] | The tokens of a bf16 head on the host |
+| `LMHead.deallocate()` | none | None | Free the head's device tensors |
+
 ## Supported dtypes
 
 - Head: `bfloat4_b`, `bfloat8_b` or `bfloat16`, rescored in bf16 or float32.
