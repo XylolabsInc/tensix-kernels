@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Xylolabs
-"""Every file git tracks is listed in ORIGINS.md exactly once (LICENSE, NOTICE, ORIGINS.md and DEVELOPMENT.md
-are not listed), and README.md links ORIGINS.md and DEVELOPMENT.md on its first screen."""
+"""Every file git tracks is listed in ORIGINS.md exactly once (LICENSE, NOTICE, their copies in the Hub projects,
+ORIGINS.md and DEVELOPMENT.md are not listed), and README.md links ORIGINS.md and DEVELOPMENT.md on its first
+screen."""
 
 import re
 import subprocess
@@ -14,6 +15,13 @@ ROOT = Path(__file__).resolve().parents[1]
 NOT_LISTED = {"LICENSE", "NOTICE", "ORIGINS.md", "DEVELOPMENT.md"}
 
 
+def license_copy(p):
+    """hub/sync.py's copies of LICENSE and NOTICE: hub/<kernel>/torch-ext/<module>/LICENSE.txt and NOTICE.txt."""
+    parts = p.split("/")
+    hub = len(parts) == 5 and parts[0] == "hub" and parts[2] == "torch-ext"
+    return hub and parts[4] in ("LICENSE.txt", "NOTICE.txt")
+
+
 def tracked():
     try:
         out = subprocess.run(
@@ -21,7 +29,7 @@ def tracked():
         ).stdout
     except (OSError, subprocess.CalledProcessError):
         pytest.skip("not a git checkout")
-    return [p for p in out.splitlines() if p not in NOT_LISTED]
+    return [p for p in out.splitlines() if p not in NOT_LISTED and not license_copy(p)]
 
 
 def listed():

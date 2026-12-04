@@ -2,6 +2,10 @@
 
 ## Unreleased
 ### Added
+- `hub/`: projects for the Hugging Face Kernel Hub, built with kernel-builder (`torch-noarch`, backend `cpu`), for
+  `dense_reader` (`Xylolabs/dense-reader`), `lm_head_topk` (`Xylolabs/lm-head-topk`) and `moe` (`Xylolabs/moe`):
+  entry points that take and return torch tensors, a copy of the packages each runs (`hub/sync.py`), a card, an
+  example and tests that load the kernel with `kernels.get_kernel`.
 - `prefill_glu`: `glu_matmul`, a GLU MLP's gate and up projections for prompt rows in one 2-D multicast matmul
   program per column block (the stock program config's grid and blocks, the gate's and the up's columns of a pass
   side by side), with the activation (`silu`, `gelu`, `gelu_tanh`) and the product fused and h written into its

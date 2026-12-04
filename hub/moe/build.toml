@@ -1,0 +1,13 @@
+[general]
+name = "moe"
+version = 1
+edition = 6
+license = "Apache-2.0"
+backends = ["cpu"]
+upstream = "https://github.com/XylolabsInc/tensix-kernels"
+
+[general.hub]
+repo-id = "Xylolabs/moe"
+
+[torch-noarch]
+pyext = ["py", "pyi", "cpp", "h", "txt"]

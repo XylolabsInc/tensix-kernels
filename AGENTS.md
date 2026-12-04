@@ -24,6 +24,7 @@ test.
 | `prefill_glu/` | `glu_matmul`: a GLU MLP's gate and up projections for prompt rows with the activation and the product fused |
 | `gated_delta/` | the gated delta rule, KDA and Mamba-2: `gdn_scan` (prefill), `gdn_verify` and `gdn_decode`, `gdn_conv`, `gdn_pconv`, `gdn_commit`, `mamba2` |
 | `examples/`, `scripts/` | one example per package outside `gated_delta/` (which has its own); `setup_ttsim.sh` and `run_checks.sh` |
+| `hub/` | Hugging Face Kernel Hub projects (kernel-builder, `torch-noarch`, backend `cpu`): `dense-reader`, `lm-head-topk`, `moe`; `hub/sync.py` writes their copies of the packages |
 | `NOTICE`, `ORIGINS.md`, `gated_delta/ORIGINS.md` | where every file comes from |
 
 Each package has `kernels/`, its tests (`tests/test_*.py`; `gated_delta/tests/check_*.py`) and a README.
@@ -45,6 +46,8 @@ gated_delta/run_tests.sh          # gated_delta's 11 checks and 4 examples, endi
   `pytest -s -p no:cacheprovider <tree>`. One `gated_delta` check: `python gated_delta/tests/check_<name>.py`.
 - Run from outside the tree: tt-metal writes `generated/` in the working directory. Unset `PYTHONPATH` and
   `LD_LIBRARY_PATH` if they point at another torch.
+- A change to `common/`, `dense_reader/`, `lm_head_topk/` or `moe/` is followed by `python hub/sync.py`, so that the
+  Hub projects' copies stay equal to the packages (`python hub/sync.py --check` exits 1 otherwise).
 - A change to a kernel or to its Python launcher runs that package's checks and example on ttsim before it is
   committed. Before a release, run everything, and `gated_delta/run_tests.sh` with `TT_METAL_MODELS` set (a tt-metal
   checkout whose `models/` imports), so that `check_pconv` and `check_pgates` run instead of being skipped.

@@ -9,24 +9,26 @@
 - **adapted**: taken from a public repository under its declared license (the source, license and changes are in the
   "Source" and "Notes" columns and in the last section); it keeps that source's copyright line beside ours.
 
-13 files follow a tt-metal file and are named in [NOTICE](NOTICE); 7 kernel files of `gated_delta/` are
-adapted from tt-metal's `chunk_gated_delta_rule` op, and [gated_delta/ORIGINS.md](gated_delta/ORIGINS.md) lists the
-changes to them. Code that needed anything beyond stock tt-metal v0.81.1 was left out.
+13 files follow a tt-metal file and are named in [NOTICE](NOTICE); their copies in the Hub projects (`hub/`) keep
+that class. 7 kernel files of `gated_delta/` are adapted from tt-metal's `chunk_gated_delta_rule` op, and
+[gated_delta/ORIGINS.md](gated_delta/ORIGINS.md) lists the changes to them. Code that needed anything beyond stock
+tt-metal v0.81.1 was left out.
 
 ## Files
 
-One row per tracked file, except `LICENSE` (the text of the Apache License, Version 2.0), `NOTICE`, this file and
-`DEVELOPMENT.md`; `tests/test_origins.py` checks that each appears exactly once. "Source" names the file a row follows
-or is adapted from. "Lines compared" counts the lines of 30 or more characters (whitespace-normalized), every line
-counted, duplicates included; "Lines in tt-metal" counts those also found in the tt-metal tree described below.
+One row per tracked file, except `LICENSE` (the text of the Apache License, Version 2.0), `NOTICE`, their copies in the
+Hub projects (`hub/<kernel>/torch-ext/<module>/`, written by `hub/sync.py`), this file and `DEVELOPMENT.md`;
+`tests/test_origins.py` checks that each appears exactly once. "Source" names the file a row follows or is adapted from.
+"Lines compared" counts the lines of 30 or more characters (whitespace-normalized), every line counted, duplicates
+included; "Lines in tt-metal" counts those also found in the tt-metal tree described below.
 
 | File | Class | Source | Lines compared | Lines in tt-metal | Notes |
 |---|---|---|---|---|---|
 | `.gitignore` | ours |  | 0 | 0 | ignore patterns |
-| `AGENTS.md` | ours |  | 119 | 0 | instructions for coding agents |
-| `CHANGELOG.md` | ours |  | 35 | 0 | release notes |
+| `AGENTS.md` | ours |  | 122 | 0 | instructions for coding agents |
+| `CHANGELOG.md` | ours |  | 39 | 0 | release notes |
 | `CLAUDE.md` | ours |  | 0 | 0 | symbolic link to AGENTS.md |
-| `README.md` | ours |  | 58 | 1 | documentation |
+| `README.md` | ours |  | 59 | 1 | documentation |
 | `RUNNING.md` | ours |  | 63 | 0 | documentation |
 | `attention/README.md` | ours |  | 62 | 0 | documentation |
 | `attention/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
@@ -108,6 +110,98 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `gated_delta/tests/check_pgates.py` | ours |  | 39 | 7 | Check prompt gates against stock ttnn ops, bit for bit over logical columns |
 | `gated_delta/tests/check_rows.py` | ours |  | 106 | 5 | Compare multi-row verification with chained decode steps and an fp64 recurrence |
 | `gated_delta/tests/check_ssm.py` | ours |  | 85 | 5 | Compare Mamba-2 decode and verification with an fp64 SSM recurrence |
+| `hub/README.md` | ours |  | 23 | 0 | documentation |
+| `hub/dense-reader/CARD.md` | ours |  | 32 | 0 | the kernel card (documentation) |
+| `hub/dense-reader/build.toml` | ours |  | 3 | 0 | kernel-builder's build configuration |
+| `hub/dense-reader/example.py` | ours |  | 15 | 2 | a runnable example |
+| `hub/dense-reader/flake.lock` | ours |  | 16 | 0 | written by Nix: the pinned revisions of kernel-builder and its inputs |
+| `hub/dense-reader/flake.nix` | ours |  | 4 | 0 | the Nix flake kernel-builder builds, in the form of kernel-builder's template |
+| `hub/dense-reader/tests/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
+| `hub/dense-reader/tests/test_dense_reader.py` | ours |  | 61 | 8 | loads the kernel with `kernels.get_kernel`; its references are the repository tests' |
+| `hub/dense-reader/torch-ext/dense_reader/__init__.py` | ours |  | 73 | 4 | the kernel's entry points (torch tensors in and out) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/__init__.py` | ours |  | 2 | 1 | package marker of the copy (written by `hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/common/__init__.py` | ours |  | 2 | 1 | a copy of `common/__init__.py` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/common/device.py` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/factory/matmul_multicore_reuse_mcast_dram_sharded_program_factory.cpp` | 77 | 9 | a copy of `common/device.py` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/common/kernels/dense_ops.h` | ours, follows tt-metal | `tt_metal/hw/ckernels/blackhole/metal/llk_api/llk_sfpu/ckernel_sfpu_silu.h`; `models/demos/gpt_oss/tt/fused_decode/kernels/stream_gate_up_compute.cpp` | 106 | 35 | a copy of `common/kernels/dense_ops.h` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/common/kernels/split.h` | ours |  | 19 | 1 | a copy of `common/kernels/split.h` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/common/source.py` | ours |  | 18 | 1 | a copy of `common/source.py` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/__init__.py` | ours |  | 1 | 1 | a copy of `dense_reader/__init__.py` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/dense_compute.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp` | 190 | 10 | a copy of `dense_reader/kernels/dense_compute.cpp` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/dense_reader.cpp` | ours |  | 119 | 5 | a copy of `dense_reader/kernels/dense_reader.cpp` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/dense_wload.h` | ours |  | 54 | 2 | a copy of `dense_reader/kernels/dense_wload.h` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/dense_writer.cpp` | ours |  | 153 | 3 | a copy of `dense_reader/kernels/dense_writer.cpp` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/linear.py` | ours |  | 497 | 8 | a copy of `dense_reader/linear.py`, its imports made relative (`hub/sync.py`) |
+| `hub/lm-head-topk/CARD.md` | ours |  | 36 | 0 | the kernel card (documentation) |
+| `hub/lm-head-topk/build.toml` | ours |  | 3 | 0 | kernel-builder's build configuration |
+| `hub/lm-head-topk/example.py` | ours |  | 16 | 2 | a runnable example |
+| `hub/lm-head-topk/flake.lock` | ours |  | 16 | 0 | written by Nix: the pinned revisions of kernel-builder and its inputs |
+| `hub/lm-head-topk/flake.nix` | ours |  | 4 | 0 | the Nix flake kernel-builder builds, in the form of kernel-builder's template |
+| `hub/lm-head-topk/tests/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
+| `hub/lm-head-topk/tests/test_lm_head_topk.py` | ours |  | 51 | 6 | loads the kernel with `kernels.get_kernel`; its references are the repository tests' |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/__init__.py` | ours |  | 63 | 2 | the kernel's entry points (torch tensors in and out) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/__init__.py` | ours |  | 2 | 1 | package marker of the copy (written by `hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/common/__init__.py` | ours |  | 2 | 1 | a copy of `common/__init__.py` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/common/device.py` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/factory/matmul_multicore_reuse_mcast_dram_sharded_program_factory.cpp` | 77 | 9 | a copy of `common/device.py` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/common/kernels/dense_ops.h` | ours, follows tt-metal | `tt_metal/hw/ckernels/blackhole/metal/llk_api/llk_sfpu/ckernel_sfpu_silu.h`; `models/demos/gpt_oss/tt/fused_decode/kernels/stream_gate_up_compute.cpp` | 106 | 35 | a copy of `common/kernels/dense_ops.h` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/common/kernels/split.h` | ours |  | 19 | 1 | a copy of `common/kernels/split.h` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/common/source.py` | ours |  | 18 | 1 | a copy of `common/source.py` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/__init__.py` | ours |  | 1 | 1 | a copy of `dense_reader/__init__.py` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/dense_compute.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp` | 190 | 10 | a copy of `dense_reader/kernels/dense_compute.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/dense_reader.cpp` | ours |  | 119 | 5 | a copy of `dense_reader/kernels/dense_reader.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/dense_wload.h` | ours |  | 54 | 2 | a copy of `dense_reader/kernels/dense_wload.h` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/dense_writer.cpp` | ours |  | 153 | 3 | a copy of `dense_reader/kernels/dense_writer.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/linear.py` | ours |  | 497 | 8 | a copy of `dense_reader/linear.py`, its imports made relative (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/__init__.py` | ours |  | 1 | 1 | a copy of `lm_head_topk/__init__.py` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/head_pick.py` | ours |  | 148 | 8 | a copy of `lm_head_topk/head_pick.py`, its imports made relative (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/kernels/head_pick_compute.cpp` | ours |  | 27 | 3 | a copy of `lm_head_topk/kernels/head_pick_compute.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/kernels/head_pick_reader.cpp` | ours |  | 76 | 4 | a copy of `lm_head_topk/kernels/head_pick_reader.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/kernels/head_pick_records.cpp` | ours |  | 75 | 4 | a copy of `lm_head_topk/kernels/head_pick_records.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/kernels/head_pick_writer.cpp` | ours |  | 44 | 3 | a copy of `lm_head_topk/kernels/head_pick_writer.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/lmhead.py` | ours |  | 124 | 2 | a copy of `lm_head_topk/lmhead.py`, its imports made relative (`hub/sync.py`) |
+| `hub/moe/CARD.md` | ours |  | 37 | 0 | the kernel card (documentation) |
+| `hub/moe/build.toml` | ours |  | 2 | 0 | kernel-builder's build configuration |
+| `hub/moe/example.py` | ours |  | 18 | 2 | a runnable example |
+| `hub/moe/flake.lock` | ours |  | 16 | 0 | written by Nix: the pinned revisions of kernel-builder and its inputs |
+| `hub/moe/flake.nix` | ours |  | 4 | 0 | the Nix flake kernel-builder builds, in the form of kernel-builder's template |
+| `hub/moe/tests/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
+| `hub/moe/tests/test_moe.py` | ours |  | 74 | 8 | loads the kernel with `kernels.get_kernel`; its references are the repository tests' |
+| `hub/moe/torch-ext/moe/__init__.py` | ours |  | 114 | 8 | the kernel's entry points (torch tensors in and out) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/__init__.py` | ours |  | 2 | 1 | package marker of the copy (written by `hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/common/__init__.py` | ours |  | 2 | 1 | a copy of `common/__init__.py` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/common/device.py` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/factory/matmul_multicore_reuse_mcast_dram_sharded_program_factory.cpp` | 77 | 9 | a copy of `common/device.py` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/common/kernels/dense_ops.h` | ours, follows tt-metal | `tt_metal/hw/ckernels/blackhole/metal/llk_api/llk_sfpu/ckernel_sfpu_silu.h`; `models/demos/gpt_oss/tt/fused_decode/kernels/stream_gate_up_compute.cpp` | 106 | 35 | a copy of `common/kernels/dense_ops.h` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/common/kernels/split.h` | ours |  | 19 | 1 | a copy of `common/kernels/split.h` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/common/source.py` | ours |  | 18 | 1 | a copy of `common/source.py` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/__init__.py` | ours |  | 1 | 1 | a copy of `moe/__init__.py` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe8_rows.h` | ours |  | 30 | 2 | a copy of `moe/kernels/moe8_rows.h` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_dn2_reader.cpp` | ours |  | 52 | 5 | a copy of `moe/kernels/moe_dn2_reader.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_dn2_writer.cpp` | ours |  | 51 | 6 | a copy of `moe/kernels/moe_dn2_writer.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_dn_compute.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp` | 30 | 5 | a copy of `moe/kernels/moe_dn_compute.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_dn_reader.cpp` | ours |  | 47 | 5 | a copy of `moe/kernels/moe_dn_reader.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_dn_writer.cpp` | ours |  | 14 | 3 | a copy of `moe/kernels/moe_dn_writer.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_dnr2_writer.cpp` | ours |  | 57 | 5 | a copy of `moe/kernels/moe_dnr2_writer.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_dnr_reader.cpp` | ours |  | 57 | 5 | a copy of `moe/kernels/moe_dnr_reader.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_grp.h` | ours |  | 33 | 1 | a copy of `moe/kernels/moe_grp.h` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_grp_compute.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp` | 101 | 3 | a copy of `moe/kernels/moe_grp_compute.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_grp_plan.cpp` | ours |  | 88 | 7 | a copy of `moe/kernels/moe_grp_plan.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_grp_reader.cpp` | ours |  | 156 | 8 | a copy of `moe/kernels/moe_grp_reader.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_grp_sum_compute.cpp` | ours |  | 14 | 1 | a copy of `moe/kernels/moe_grp_sum_compute.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_grp_sum_reader.cpp` | ours |  | 18 | 3 | a copy of `moe/kernels/moe_grp_sum_reader.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_grp_sum_writer.cpp` | ours |  | 13 | 3 | a copy of `moe/kernels/moe_grp_sum_writer.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_grp_writer.cpp` | ours |  | 64 | 5 | a copy of `moe/kernels/moe_grp_writer.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_gu2_reader.cpp` | ours |  | 100 | 8 | a copy of `moe/kernels/moe_gu2_reader.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_gu2_writer.cpp` | ours |  | 76 | 5 | a copy of `moe/kernels/moe_gu2_writer.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_gu_compute.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp` | 72 | 4 | a copy of `moe/kernels/moe_gu_compute.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_gu_reader.cpp` | ours |  | 69 | 7 | a copy of `moe/kernels/moe_gu_reader.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_gu_writer.cpp` | ours |  | 34 | 3 | a copy of `moe/kernels/moe_gu_writer.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_gur2_writer.cpp` | ours |  | 83 | 5 | a copy of `moe/kernels/moe_gur2_writer.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_gur_reader.cpp` | ours |  | 126 | 9 | a copy of `moe/kernels/moe_gur_reader.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_gur_writer.cpp` | ours |  | 42 | 3 | a copy of `moe/kernels/moe_gur_writer.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_route.cpp` | ours |  | 246 | 19 | a copy of `moe/kernels/moe_route.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_sigmoid_q30.h` | ours |  | 69 | 1 | a copy of `moe/kernels/moe_sigmoid_q30.h` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/moe8.py` | ours |  | 670 | 18 | a copy of `moe/moe8.py`, its imports made relative (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/moe_grouped.py` | ours |  | 383 | 7 | a copy of `moe/moe_grouped.py`, its imports made relative (`hub/sync.py`) |
+| `hub/sync.py` | ours |  | 47 | 2 | writes the Hub projects' copies of the packages |
 | `int4/README.md` | ours |  | 15 | 0 | documentation |
 | `int4/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
 | `int4/kernels/w4a16_compute.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp` | 68 | 6 | the matmul loop follows tt-metal's `bmm_large_block_zm_fused_bias_activation.cpp` |
@@ -184,7 +278,7 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `ternary_matmul/t2.py` | ours |  | 347 | 18 |  |
 | `ternary_matmul/tests/test_ternary.py` | ours |  | 127 | 8 |  |
 | `tests/test_host_guards.py` | ours |  | 260 | 7 | argument and cache guards run on the host with a stand-in ttnn |
-| `tests/test_origins.py` | ours |  | 21 | 4 | every tracked file is listed in ORIGINS.md exactly once |
+| `tests/test_origins.py` | ours |  | 24 | 4 | every tracked file is listed in ORIGINS.md exactly once |
 
 ## Method
 
@@ -200,6 +294,13 @@ token comparison below was not rerun for them.
 The files the 2026-12-04 changes add or change were counted on 2026-12-04 (both columns) against the same two trees
 (29,897 text files read as UTF-8, the SFPI compiler and `.git` left out); the lines found there are license headers,
 include lines, calls of public APIs and loop idioms. The token comparison below was not rerun for them.
+The Hub projects (`hub/`) and the files their change touches (`.gitignore`, `AGENTS.md`, `CHANGELOG.md`, `README.md`,
+`tests/test_origins.py`) were counted on 2026-12-04 (both columns) against tt-metal's source checkout at tag `v0.81.1`
+with its submodules and the `ttnn` 0.81.1 wheel's `ttnn` package without the SFPI compiler (31,514 text files read as
+UTF-8, `.git` left out); over eight files of the tree (`common/device.py`, `moe/moe8.py` and six more) the same count
+gives the "Lines in tt-metal" their rows hold. A copy under `hub/*/torch-ext/*/_tensix_kernels/` keeps its source's
+class and "Source"; its Python files differ from their sources only in the dropped sys.path line and the relative
+imports. The token comparison below was not rerun for them.
 For the 0.1.3 fixes, the "Lines compared" column of every row was recounted on 2026-11-28 (`git ls-files`, lines of
 30 or more characters after whitespace normalization) and `tests/test_host_guards.py` was added. The "Lines in
 tt-metal" column and the token comparison below were not rerun: they still describe the earlier runs, and the new

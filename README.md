@@ -31,6 +31,7 @@ gives each file's origin and how the files were compared with tt-metal and other
 | `common/` | The kernel source loader, device helpers, compute helpers (`kernels/dense_ops.h`, `kernels/split.h`) and the test runner |
 | `examples/` | One runnable example per package outside `gated_delta/` (which has its own): build inputs, call the public API, compare with torch |
 | `scripts/` | `setup_ttsim.sh` (the install for running on ttsim) and `run_checks.sh` (the package suites and seven examples) |
+| [`hub/`](hub/README.md) | Hugging Face Kernel Hub projects (kernel-builder) for `dense_reader`, `lm_head_topk` and `moe` |
 
 ## Requirements
 
