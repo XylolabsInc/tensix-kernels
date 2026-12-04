@@ -110,8 +110,8 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `gated_delta/tests/check_pgates.py` | ours |  | 39 | 7 | Check prompt gates against stock ttnn ops, bit for bit over logical columns |
 | `gated_delta/tests/check_rows.py` | ours |  | 106 | 5 | Compare multi-row verification with chained decode steps and an fp64 recurrence |
 | `gated_delta/tests/check_ssm.py` | ours |  | 85 | 5 | Compare Mamba-2 decode and verification with an fp64 SSM recurrence |
-| `hub/README.md` | ours |  | 23 | 0 | documentation |
-| `hub/dense-reader/CARD.md` | ours |  | 32 | 0 | the kernel card (documentation) |
+| `hub/README.md` | ours |  | 17 | 0 | documentation |
+| `hub/dense-reader/CARD.md` | ours |  | 17 | 0 | the kernel card (documentation) |
 | `hub/dense-reader/build.toml` | ours |  | 3 | 0 | kernel-builder's build configuration |
 | `hub/dense-reader/example.py` | ours |  | 15 | 2 | a runnable example |
 | `hub/dense-reader/flake.lock` | ours |  | 16 | 0 | written by Nix: the pinned revisions of kernel-builder and its inputs |
@@ -131,7 +131,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/dense_wload.h` | ours |  | 54 | 2 | a copy of `dense_reader/kernels/dense_wload.h` (`hub/sync.py`) |
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/dense_writer.cpp` | ours |  | 153 | 3 | a copy of `dense_reader/kernels/dense_writer.cpp` (`hub/sync.py`) |
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/linear.py` | ours |  | 497 | 8 | a copy of `dense_reader/linear.py`, its imports made relative (`hub/sync.py`) |
-| `hub/lm-head-topk/CARD.md` | ours |  | 36 | 0 | the kernel card (documentation) |
+| `hub/lm-head-topk/CARD.md` | ours |  | 16 | 0 | the kernel card (documentation) |
 | `hub/lm-head-topk/build.toml` | ours |  | 3 | 0 | kernel-builder's build configuration |
 | `hub/lm-head-topk/example.py` | ours |  | 16 | 2 | a runnable example |
 | `hub/lm-head-topk/flake.lock` | ours |  | 16 | 0 | written by Nix: the pinned revisions of kernel-builder and its inputs |
@@ -158,7 +158,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/kernels/head_pick_records.cpp` | ours |  | 75 | 4 | a copy of `lm_head_topk/kernels/head_pick_records.cpp` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/kernels/head_pick_writer.cpp` | ours |  | 44 | 3 | a copy of `lm_head_topk/kernels/head_pick_writer.cpp` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/lmhead.py` | ours |  | 124 | 2 | a copy of `lm_head_topk/lmhead.py`, its imports made relative (`hub/sync.py`) |
-| `hub/moe/CARD.md` | ours |  | 37 | 0 | the kernel card (documentation) |
+| `hub/moe/CARD.md` | ours |  | 15 | 0 | the kernel card (documentation) |
 | `hub/moe/build.toml` | ours |  | 2 | 0 | kernel-builder's build configuration |
 | `hub/moe/example.py` | ours |  | 18 | 2 | a runnable example |
 | `hub/moe/flake.lock` | ours |  | 16 | 0 | written by Nix: the pinned revisions of kernel-builder and its inputs |
