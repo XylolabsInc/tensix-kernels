@@ -31,5 +31,4 @@ precise `bfloat8_b` packing).
 python -s int4/tests/test_int4.py
 ```
 
-The matmul runs at HiFi2 by default; pass
-`fidelity="hifi4"` for the tighter result.
+The matmul runs at HiFi2 by default; pass `fidelity="hifi4"` for the tighter result.

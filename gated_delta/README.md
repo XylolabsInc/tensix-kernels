@@ -1,4 +1,4 @@
-# Gated delta-rule kernels for TT-NN
+# gated_delta
 
 Device kernels for the linear-attention layers of hybrid language models on Tenstorrent hardware, written against
 stock upstream tt-metal / ttnn and launched through `ttnn.generic_op`. They cover:
@@ -38,17 +38,14 @@ stock upstream tt-metal / ttnn and launched through `ttnn.generic_op`. They cove
 
 Each test compares the device with a reference and exits 1 on a miss. Against float64 the bar is a relative L2 error of
 at most 2 % with a PCC of at least 0.9999 (`check_kda.py`: 1 %; `check_mixer.py`: 1.5 % on the output, 1 % on the
-state). Wherever two device paths must agree, the bar is bit for bit: R rows in one verify call against R one-row
-calls, each state slot against its step, the conv's T tokens against T one-token calls, the prompt conv and gates
-against upstream's stock ops, the commit against its sources, and the verify's fast path against its existing path.
-`tests/_verdict.py` applies the shared bars.
+state). Where two device paths must agree, the bar is bit for bit. `tests/_verdict.py` applies the shared bars.
 
 | Test | Against |
 |---|---|
 | `tests/check.py` | the prefill scan against the float64 recurrence |
-| `tests/check_rows.py` | R rows in one verify call against R chained one-row calls (bit for bit) and float64 |
+| `tests/check_rows.py` | R rows in one verify call against R chained one-row calls and each state slot against the state after its row (bit for bit); float64 |
 | `tests/check_decode.py` | the one-row step against float64 |
-| `tests/check_conv.py` | the conv step against float64 and against T one-token calls |
+| `tests/check_conv.py` | the conv step against float64, and T tokens in one call against T one-token calls (bit for bit) |
 | `tests/check_pconv.py`, `tests/check_pgates.py` | the prompt conv and gates against upstream's stock ops, bit for bit |
 | `tests/check_ssm.py` | the Mamba-2 mode against the float64 recurrence |
 | `tests/check_kda.py` | the KDA mode against float64 |
@@ -89,9 +86,8 @@ TT_METAL_MODELS=/path/to/tt-metal python tests/check_pgates.py
 
 ## Examples
 
-`gated_deltanet.py` prints relative L2 errors against float64 without enforcing a threshold. The other examples
-check against float64 with the bars of "Tests" above and exit 1 on a miss. The runner reports the exit status of
-each example, so a pass for `gated_deltanet.py` does not certify its printed errors:
+The examples compare with float64. `gated_deltanet.py` prints its relative L2 errors and has no threshold, so the
+runner's pass for it means only that it ran; the others apply the bars of "Tests" and exit 1 on a miss.
 
 ```
 python examples/gated_deltanet.py    # a 64-token prompt through the scan, then decode steps
@@ -102,7 +98,8 @@ python examples/mamba2_mixer.py      # a 16-token prompt and 2 decode steps thro
 
 ## Limits
 
-- Tiles are 32 x 32. Head dimensions and channel counts are multiples of 32, and value heads are a multiple of key heads.
+- Tiles are 32 x 32. Head dimensions and channel counts are multiples of 32, and value heads are a multiple of key
+  heads.
 - The verify's fast path (`fast=None` takes it where eligible, `True` requires it or raises `ValueError` naming the
   failed condition, `False` never; `fast_takes(device, B, R, H, HV, K, V, state_dtype, mode, conv)` reports it): the
   gated delta rule mode, 1 to 4 rows, one group of items a core (`heads_on_core * R <= 32`), a bf16 or float32
@@ -110,13 +107,19 @@ python examples/mamba2_mixer.py      # a 16-token prompt and 2 decode steps thro
   `FAST_MARGIN` (else the existing path runs; `fast_calls` and `fast_fallbacks` count). `state_ring` (an even number,
   at least 2; default 4) is the number of heads' states the writer keeps in flight.
 - `head_batch` is not implemented in this release: `head_batch=True` raises `ValueError`.
-- `gated_delta_verify` and decode require equal key and value head dimensions for DeltaNet and KDA; SSM permits different N and P. Verify accepts 1 to 32 rows, or at most 29 with folded convolution. Folded convolution requires each key head and its value heads on one core, with at most 32 channel tiles per core.
+- `gated_delta_verify` and decode require equal key and value head dimensions for DeltaNet and KDA; SSM permits
+  different N and P. Verify accepts 1 to 32 rows, or at most 29 with folded convolution. Folded convolution requires
+  each key head and its value heads on one core, with at most 32 channel tiles per core.
 - `gated_conv_step`: at most 29 tokens a call.
-- `prefill_conv`: batch 1, 2 to 2048 tokens, interleaved bf16 TILE input; kernel size 4, no bias. Each tap is bf16 TILE `[1, 1, C]`; state is `None` or interleaved bf16 TILE `[1, 3, C]`. Channel count C, `x_col`, `q_dim`, and `k_dim` are multiples of 32; `q_dim + k_dim < C`.
-- `prefill_gates`: batch 1, 2 to 2048 tokens, interleaved bf16 TILE input; `a_col` is tile-aligned, `b_col = a_col + HV`, and `dt_bias` and `A_neg` are bf16.
-- KDA requires float32 state. DeltaNet and Mamba-2 accept bf16 or float32 state; Mamba-2 defaults to float32 storage and updates in fp32 Dst.
+- `prefill_conv`: batch 1, 2 to 2048 tokens, interleaved bf16 TILE input; kernel size 4, no bias. Each tap is bf16
+  TILE `[1, 1, C]`; state is `None` or interleaved bf16 TILE `[1, 3, C]`. Channel count C, `x_col`, `q_dim`, and
+  `k_dim` are multiples of 32; `q_dim + k_dim < C`.
+- `prefill_gates`: batch 1, 2 to 2048 tokens, interleaved bf16 TILE input; `a_col` is tile-aligned,
+  `b_col = a_col + HV`, and `dt_bias` and `A_neg` are bf16.
+- KDA requires float32 state. DeltaNet and Mamba-2 accept bf16 or float32 state; Mamba-2 defaults to float32 storage
+  and updates in fp32 Dst.
 
 ## Origins and license
 
-See [the root inventory](../ORIGINS.md) for each file's origin and [ORIGINS.md](ORIGINS.md) for kernel and module details. Files adapted from tenstorrent/tt-metal keep its Apache-2.0 notice. The
-rest is new code under the same license.
+[The root inventory](../ORIGINS.md) gives each file's origin and [ORIGINS.md](ORIGINS.md) the kernel and module details.
+Files adapted from tenstorrent/tt-metal keep its Apache-2.0 notice; the rest is new code under the same license.

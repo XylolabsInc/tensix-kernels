@@ -85,5 +85,4 @@ plan, the gather and the combine exactly), y with a float64 reference (HiFi4 1 %
 the R-row ops (0.1 %), and y bit for bit across `mb`, `nocs`, `rot`, `depth`, `rows_per_call` and a permutation of
 the rows. Its trace check prints SKIP under slow dispatch (ttsim).
 
-The ops run at HiFi2 by default; pass `fidelity="hifi4"`
-for the tighter result.
+The ops run at HiFi2 by default; pass `fidelity="hifi4"` for the tighter result.

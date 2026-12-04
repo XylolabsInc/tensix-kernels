@@ -26,7 +26,7 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `AGENTS.md` | ours |  | 119 | 0 | instructions for coding agents |
 | `CHANGELOG.md` | ours |  | 35 | 0 | release notes |
 | `CLAUDE.md` | ours |  | 0 | 0 | symbolic link to AGENTS.md |
-| `README.md` | ours |  | 59 | 1 | documentation |
+| `README.md` | ours |  | 58 | 1 | documentation |
 | `RUNNING.md` | ours |  | 63 | 0 | documentation |
 | `attention/README.md` | ours |  | 62 | 0 | documentation |
 | `attention/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
@@ -108,7 +108,7 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `gated_delta/tests/check_pgates.py` | ours |  | 39 | 7 | Check prompt gates against stock ttnn ops, bit for bit over logical columns |
 | `gated_delta/tests/check_rows.py` | ours |  | 106 | 5 | Compare multi-row verification with chained decode steps and an fp64 recurrence |
 | `gated_delta/tests/check_ssm.py` | ours |  | 85 | 5 | Compare Mamba-2 decode and verification with an fp64 SSM recurrence |
-| `int4/README.md` | ours |  | 16 | 0 | documentation |
+| `int4/README.md` | ours |  | 15 | 0 | documentation |
 | `int4/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
 | `int4/kernels/w4a16_compute.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp` | 68 | 6 | the matmul loop follows tt-metal's `bmm_large_block_zm_fused_bias_activation.cpp` |
 | `int4/kernels/w4a16_reader.cpp` | ours |  | 85 | 2 |  |
@@ -169,7 +169,7 @@ counted, duplicates included; "Lines in tt-metal" counts those also found in the
 | `prefill_glu/tests/test_glu_matmul.py` | ours |  | 188 | 10 | its references are the ones glu-prefill-matmul.md gives |
 | `scripts/run_checks.sh` | ours |  | 23 | 1 | the package suites and seven examples (RUNNING.md) |
 | `scripts/setup_ttsim.sh` | ours |  | 34 | 1 | the install for running on ttsim (RUNNING.md) |
-| `ternary_matmul/README.md` | ours |  | 27 | 0 | documentation |
+| `ternary_matmul/README.md` | ours |  | 26 | 0 | documentation |
 | `ternary_matmul/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
 | `ternary_matmul/kernels/had_compute.cpp` | ours |  | 14 | 2 |  |
 | `ternary_matmul/kernels/had_reader.cpp` | ours |  | 41 | 4 |  |

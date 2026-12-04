@@ -46,5 +46,4 @@ Module attributes: `L1_BUDGET` (None: the device's free L1 span less `L1_MARGIN`
 python -s ternary_matmul/tests/test_ternary.py
 ```
 
-The kernels run at HiFi2 by default; pass
-`fidelity="hifi4"` for the tighter result.
+The kernels run at HiFi2 by default; pass `fidelity="hifi4"` for the tighter result.

@@ -43,5 +43,4 @@ Options in `**opts`: `cores_per_bank`, `split`, `rows`, `xs`, `kb`, `kw`, `sbw`,
 python -s dense_reader/tests/test_dense_reader.py          # or: pytest -s dense_reader/tests
 ```
 
-The bf16 outputs run at HiFi2, the op's default fidelity;
-pass `fidelity="hifi4"` for the tighter result.
+The bf16 outputs run at HiFi2, the op's default fidelity; pass `fidelity="hifi4"` for the tighter result.
