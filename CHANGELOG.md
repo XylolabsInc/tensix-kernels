@@ -25,6 +25,9 @@
   items a core (`fast=`, `state_ring=`; `fast_takes()`): span reads, reads split over both data-movement cores, the
   states read into a ring by the writer; bit for bit with the existing path, which still runs any other call.
 
+### Changed
+- Pin tt-metal / ttnn to 0.83.0 and SFPI to 7.96.0 for the ttsim setup.
+
 ### Fixed
 - `pytest -s .` at the root leaves `hub/` out: the Hub projects' `tests` packages collided there and stopped the
   collection, so none of the package suites ran.

@@ -8,7 +8,7 @@
 # tensix-kernels
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
-[![ttnn](https://img.shields.io/badge/ttnn-0.81.1-5B2C83)](https://github.com/tenstorrent/tt-metal/releases/tag/v0.81.1)
+[![ttnn](https://img.shields.io/badge/ttnn-0.83.0-5B2C83)](https://github.com/tenstorrent/tt-metal/releases/tag/v0.83.0)
 [![Hugging Face](https://img.shields.io/badge/Hugging%20Face-models-FFD21E)](https://huggingface.co/Xylolabs)
 
 </div>
@@ -33,22 +33,25 @@ tt-metal and ttnn.
 
 ## Requirements
 
-- Python 3.10 or 3.12 with `torch`, and `pip install ttnn==0.81.1` (wheels for Linux x86_64 with glibc 2.34 or later).
+- Python 3.10 or 3.12 with `torch`, and `pip install ttnn==0.83.0` (wheels for Linux x86_64 with glibc 2.34 or later).
 - A Tenstorrent card, or [ttsim](https://github.com/tenstorrent/ttsim), Tenstorrent's simulator (v1.16.0).
-- SFPI 7.89.0 in ttnn's `runtime` directory (below); the ttnn wheel does not include it.
-- tt-metal v0.81.x. The kernels use its compute API and a few internals that [AGENTS.md](AGENTS.md) lists.
+- SFPI 7.96.0 in ttnn's `runtime` directory (below); the ttnn wheel does not include it.
+- tt-metal v0.83.x. The kernels use its compute API and a few internals that [AGENTS.md](AGENTS.md) lists.
 
 ## Setup
 
 ```
-# ttsim, in place of a card; soc_descriptor.yaml must sit beside the library for tt-metal older than v0.83
+# ttsim, in place of a card
 curl -LO https://github.com/tenstorrent/ttsim/releases/download/v1.16.0/libttsim_bh.so
-curl -L -o soc_descriptor.yaml https://raw.githubusercontent.com/tenstorrent/tt-metal/v0.81.1/tt_metal/soc_descriptors/blackhole_140_arch.yaml
+curl -L -o soc_descriptor.yaml https://raw.githubusercontent.com/tenstorrent/tt-metal/v0.83.0/tt_metal/soc_descriptors/blackhole_140_arch.yaml
 export TT_METAL_SIMULATOR=$PWD/libttsim_bh.so TT_METAL_SLOW_DISPATCH_MODE=1
 # SFPI, into ttnn's runtime directory
-curl -LO https://github.com/tenstorrent/sfpi/releases/download/7.89.0/sfpi_7.89.0_x86_64_debian.txz
-tar -xJf sfpi_7.89.0_x86_64_debian.txz -C "$(python -c 'import os, ttnn; print(os.path.dirname(ttnn.__file__))')/runtime"
+curl -LO https://github.com/tenstorrent/sfpi/releases/download/7.96.0/sfpi_7.96.0_x86_64_debian.txz
+echo 'e66f4452a3cb50ed1477e690e5af1e2dbdc06894c2472e11dc91c8038a9d1d9e  sfpi_7.96.0_x86_64_debian.txz' | sha256sum -c -
+tar -xJf sfpi_7.96.0_x86_64_debian.txz -C "$(python -c 'import os, ttnn; print(os.path.dirname(ttnn.__file__))')/runtime"
 ```
+
+For tt-metal older than v0.83, `soc_descriptor.yaml` must sit beside the simulator library.
 
 [RUNNING.md](RUNNING.md) gives the same setup as a script (`scripts/setup_ttsim.sh`).
 

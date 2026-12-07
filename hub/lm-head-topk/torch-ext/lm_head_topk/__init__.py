@@ -8,7 +8,7 @@ from the bf16 head rows and the best is picked (the largest logit, the lowest to
 largest), on the host or on the device.
 
 The functions take and return torch tensors and convert to and from ttnn tensors on the device inside; a ttnn tensor
-given as x is used as it is. ttnn (0.81.1) is imported at the first call. The device kernels
+given as x is used as it is. ttnn (0.83.0) is imported at the first call. The device kernels
 (`_tensix_kernels/*/kernels/`) are compiled by tt-metal's JIT at their first call.
 """
 

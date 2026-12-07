@@ -17,14 +17,14 @@ weights from DRAM, from the `moe` package of [tensix-kernels](https://github.com
 - Linux x86_64, Python 3.10 or 3.12, and torch.
 - A Tenstorrent Blackhole card, or the Blackhole library (`libttsim_bh.so`) of
   [ttsim](https://github.com/tenstorrent/ttsim) v1.16.0.
-- SFPI 7.89.0 in ttnn's `runtime` directory, installed as
+- SFPI 7.96.0 in ttnn's `runtime` directory, installed as
   [RUNNING.md](https://github.com/XylolabsInc/tensix-kernels/blob/main/RUNNING.md) describes.
 - H, I and E (the router's logit columns) multiples of 32; k at most 16.
 
 ## Usage
 
 ```
-pip install kernels ttnn==0.81.1
+pip install kernels ttnn==0.83.0
 ```
 
 ```python

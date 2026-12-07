@@ -7,7 +7,7 @@
 // models/demos/gpt_oss/tt/fused_decode/kernels/stream_gate_up_compute.cpp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// dense_ops.h: compute-kernel helpers shared by the kernels of this repository, for tt-metal's compute API (v0.81).
+// dense_ops.h: compute-kernel helpers shared by the kernels of this repository, for tt-metal's compute API (v0.83.x).
 //
 // - Init wrappers for the matmul, the eltwise ops and the row-broadcast multiply.
 // - SFPU functions in the form of tt-metal's calculate_silu (tt_metal/hw/ckernels/blackhole/metal/llk_api/llk_sfpu/

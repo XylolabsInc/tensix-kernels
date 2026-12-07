@@ -23,12 +23,12 @@ Device kernels for the linear-attention layers of hybrid language models on Tens
 
 ## Requirements
 
-- ttnn 0.81.1 from PyPI (wheels for Python 3.10 and 3.12, Linux x86_64 with glibc 2.34 or later), and PyTorch.
+- ttnn 0.83.0 from PyPI (wheels for Python 3.10 and 3.12, Linux x86_64 with glibc 2.34 or later), and PyTorch.
 - A Tenstorrent device, or ttsim, Tenstorrent's simulator.
 - For `check_pconv.py` and `check_pgates.py`, a tt-metal checkout in `TT_METAL_MODELS` or `TT_METAL_HOME`, or on
   `PYTHONPATH`; for `check.py --native`, a tt-metal checkout on `PYTHONPATH`. The runner runs the first two only
   when `TT_METAL_MODELS` is set.
-- tt-metal v0.81.x: the compute kernels call a few tt-llk internals that `AGENTS.md` lists.
+- tt-metal v0.83.x: the compute kernels call a few tt-llk internals that `AGENTS.md` lists.
 - `gdn_scan.L1_BUDGET` caps the circular buffers a core may use; set it to your device's worker L1.
 
 ## Tests
@@ -51,17 +51,20 @@ Each test exits 1 on a miss.
 ### Running them on ttsim
 
 ```
-pip install ttnn==0.81.1 torch
-# ttsim, Tenstorrent's simulator; soc_descriptor.yaml must sit beside the .so for tt-metal before v0.83
+pip install ttnn==0.83.0 torch
+# ttsim, Tenstorrent's simulator
 curl -LO https://github.com/tenstorrent/ttsim/releases/download/v1.16.0/libttsim_bh.so
-curl -L -o soc_descriptor.yaml https://raw.githubusercontent.com/tenstorrent/tt-metal/v0.81.1/tt_metal/soc_descriptors/blackhole_140_arch.yaml
+curl -L -o soc_descriptor.yaml https://raw.githubusercontent.com/tenstorrent/tt-metal/v0.83.0/tt_metal/soc_descriptors/blackhole_140_arch.yaml
 export TT_METAL_SIMULATOR=$PWD/libttsim_bh.so TT_METAL_SLOW_DISPATCH_MODE=1
 # the SFPI compiler, which the ttnn wheel leaves out
-curl -LO https://github.com/tenstorrent/sfpi/releases/download/7.89.0/sfpi_7.89.0_x86_64_debian.txz
-tar -xJf sfpi_7.89.0_x86_64_debian.txz -C "$(python -c 'import os, ttnn; print(os.path.dirname(ttnn.__file__))')/runtime"
+curl -LO https://github.com/tenstorrent/sfpi/releases/download/7.96.0/sfpi_7.96.0_x86_64_debian.txz
+echo 'e66f4452a3cb50ed1477e690e5af1e2dbdc06894c2472e11dc91c8038a9d1d9e  sfpi_7.96.0_x86_64_debian.txz' | sha256sum -c -
+tar -xJf sfpi_7.96.0_x86_64_debian.txz -C "$(python -c 'import os, ttnn; print(os.path.dirname(ttnn.__file__))')/runtime"
 cd gated_delta                   # this package
 ./run_tests.sh                   # every check, then the examples; TT_METAL_MODELS=/path/to/tt-metal adds the two stock-path checks
 ```
+
+For tt-metal older than v0.83, `soc_descriptor.yaml` must sit beside the simulator library.
 
 `run_tests.sh` prints one line per run and a verdict (`run_tests: N passed, 0 failed, ...`), and keeps each run's
 output in `logs/`. Single checks run on their own, with their default cases or the cases you name:

@@ -5,7 +5,7 @@ Instructions for AI coding agents (Codex, Claude Code and others) working in thi
 
 ## What this is
 
-Device kernels for LLM inference on Tenstorrent Tensix NPUs. They are written against stock tt-metal / ttnn 0.81.1,
+Device kernels for LLM inference on Tenstorrent Tensix NPUs. They are written against stock tt-metal / ttnn 0.83.0,
 launched from Python through `ttnn.generic_op`, and compiled by tt-metal's JIT at their first call; nothing in
 tt-metal is rebuilt or patched. The README covers each package; each package's README gives its API, formats and
 test.
@@ -34,7 +34,7 @@ Each package has `kernels/`, its tests (`tests/test_*.py`; `gated_delta/tests/ch
 Without a card, on ttsim, as [RUNNING.md](RUNNING.md) gives step by step:
 
 ```
-scripts/setup_ttsim.sh DIR        # a Python 3.12 venv with ttnn 0.81.1 and torch, ttsim, the soc descriptor, SFPI 7.89.0
+scripts/setup_ttsim.sh DIR        # a Python 3.12 venv with ttnn 0.83.0 and torch, ttsim, the soc descriptor, SFPI 7.96.0
 . DIR/env.sh
 scripts/run_checks.sh             # 8 package test files and 7 examples, ending "run_checks.sh: all passed"
 gated_delta/run_tests.sh          # gated_delta's 11 checks and 4 examples, ending "run_tests: 15 passed, 0 failed, 0 skipped"
@@ -58,7 +58,7 @@ gated_delta/run_tests.sh          # gated_delta's 11 checks and 4 examples, endi
   reference. A change that moves a bit-for-bit pair apart is a bug until explained.
 - **Stock tt-metal only.** No patched tt-metal, and no API or tensor format that exists only outside upstream. The
   internals used beyond the documented kernel API are listed under "tt-metal internals" below and work on
-  tt-metal v0.81.x; re-check them on any version bump, and a new one needs its line there.
+  tt-metal v0.83.x; re-check them on any version bump, and a new one needs its line there.
 - **Origins and headers.** Every source file starts with SPDX `Apache-2.0` and Xylolabs' copyright. Nothing is copied
   from tt-metal or any other code base, except the seven `gated_delta/` kernel files adapted from tt-metal v0.81.1's
   `chunk_gated_delta_rule` op (`gdn_compute.cpp`, `gdn_ops.h`, `gdn_reader.cpp`, `gdn_writer.cpp`,
@@ -154,7 +154,7 @@ in place; prefill allocates its final state unless `out_state` is supplied):
 
 ## tt-metal internals
 
-Used beyond the documented kernel API; they work on tt-metal v0.81.x:
+Used beyond the documented kernel API; they work on tt-metal v0.83.x:
 
 - `_llk_unpack_reconfig_data_format_srca_impl_` with `get_local_cb_interface(get_operand_id(cb)).fifo_page_size`,
   `p_dim_stride_target` and `DataFormat::Bfp2_b` (the BFP2_b srcA switch of `ternary_matmul/kernels/t2_compute.cpp`

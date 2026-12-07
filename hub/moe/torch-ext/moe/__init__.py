@@ -9,7 +9,7 @@ distinct expert read once for the rows), or for a longer chunk (each chosen expe
 to it). The expert ids are never read back to the host.
 
 The functions take and return torch tensors and convert to and from ttnn tensors on the device inside; ttnn tensors
-given as x and logits are used as they are, and a ttnn tensor is returned. ttnn (0.81.1) is imported at the first call.
+given as x and logits are used as they are, and a ttnn tensor is returned. ttnn (0.83.0) is imported at the first call.
 The device kernels (`_tensix_kernels/moe/kernels/`) are compiled by tt-metal's JIT at their first call.
 """
 

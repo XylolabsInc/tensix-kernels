@@ -38,7 +38,7 @@ constexpr uint32_t cb_xb = 8, cb_z = 10, cb_y = 11, cb_h = 12, cb_out = 16;
 // srcA's unpacker reads BFP2_b from now on, into srcA as BFP2_b (a block-float CB unpacks to its
 // own format; Blackhole's ALU infers the format), with cb's page size
 // (tt-llk's internal unpacker reconfiguration: the compute API has no BFP2_b CB format to reconfigure to; not a
-// documented kernel API, so it may change between releases: validated on tt-metal v0.81.x)
+// documented kernel API, so it may change between releases: validated on tt-metal v0.83.x)
 ALWI void srca_bfp2(uint32_t cb) {
     UNPACK((_llk_unpack_reconfig_data_format_srca_impl_<DST_ACCUM_MODE, p_dim_stride_target::IGNORE>(
         (uint32_t)DataFormat::Bfp2_b,

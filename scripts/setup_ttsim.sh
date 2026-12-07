@@ -3,10 +3,10 @@
 # Copyright 2026 Xylolabs
 #
 # setup_ttsim.sh DIR: everything the checks need without a Tenstorrent card, in DIR (made if absent):
-#   DIR/venv   a Python venv with ttnn 0.81.1 and torch 2.15.0 from PyPI
-#   DIR/sim    ttsim's Blackhole library and tt-metal v0.81.1's soc descriptor beside it
-#   SFPI 7.89.0 (tt-metal v0.81.1's SFPI compiler), unpacked into the venv's ttnn/runtime, its archive checked against
-#              the sha256 the ttnn wheel names
+#   DIR/venv   a Python venv with ttnn 0.83.0 and torch 2.15.0 from PyPI
+#   DIR/sim    ttsim's Blackhole library and tt-metal v0.83.0's soc descriptor beside it
+#   SFPI 7.96.0 (tt-metal v0.83.0's SFPI compiler), unpacked into the venv's ttnn/runtime, with its version and
+#              archive sha256 checked against the wheel and the pinned sha256
 #   DIR/env.sh the environment to source before running anything: the simulator, slow dispatch, and every cache and
 #              temporary directory of tt-metal and ttnn inside DIR
 # Settings: PYTHON (python3.12), TTSIM_VERSION (v1.16.0). Downloads come from PyPI and tenstorrent's GitHub only.
@@ -14,20 +14,21 @@ set -euo pipefail
 DIR=${1:?usage: setup_ttsim.sh DIR}
 PYTHON=${PYTHON:-python3.12}
 TTSIM_VERSION=${TTSIM_VERSION:-v1.16.0}
-SFPI_VERSION=7.89.0
+SFPI_VERSION=7.96.0
+SFPI_SHA256=e66f4452a3cb50ed1477e690e5af1e2dbdc06894c2472e11dc91c8038a9d1d9e
 mkdir -p "$DIR/sim" "$DIR/cache" "$DIR/tmp"
 DIR=$(cd "$DIR" && pwd)
 export PIP_CACHE_DIR="$DIR/pip-cache"
 
-echo "== venv ($("$PYTHON" -V 2>&1)), ttnn 0.81.1 and torch 2.15.0 from PyPI"
+echo "== venv ($("$PYTHON" -V 2>&1)), ttnn 0.83.0 and torch 2.15.0 from PyPI"
 [ -x "$DIR/venv/bin/python" ] || "$PYTHON" -m venv "$DIR/venv"
-"$DIR/venv/bin/python" -m pip install --quiet ttnn==0.81.1 torch==2.15.0
+"$DIR/venv/bin/python" -m pip install --quiet ttnn==0.83.0 torch==2.15.0
 
-echo "== ttsim $TTSIM_VERSION and tt-metal v0.81.1's soc descriptor"
+echo "== ttsim $TTSIM_VERSION and tt-metal v0.83.0's soc descriptor"
 cd "$DIR/sim"
 curl -fsSL -o libttsim_bh.so "https://github.com/tenstorrent/ttsim/releases/download/$TTSIM_VERSION/libttsim_bh.so"
 curl -fsSL -o soc_descriptor.yaml \
-	https://raw.githubusercontent.com/tenstorrent/tt-metal/v0.81.1/tt_metal/soc_descriptors/blackhole_140_arch.yaml
+	https://raw.githubusercontent.com/tenstorrent/tt-metal/v0.83.0/tt_metal/soc_descriptors/blackhole_140_arch.yaml
 
 echo "== SFPI $SFPI_VERSION into ttnn/runtime"
 TTNN=$("$DIR/venv/bin/python" -c 'import importlib.util, os; print(os.path.dirname(importlib.util.find_spec("ttnn").origin))')
@@ -35,10 +36,10 @@ TTNN=$("$DIR/venv/bin/python" -c 'import importlib.util, os; print(os.path.dirna
 # shellcheck disable=SC1091
 . "$TTNN/tt_metal/sfpi-version"
 [ "${sfpi_version:-}" = "$SFPI_VERSION" ] || { echo "the wheel names SFPI ${sfpi_version:-?}, not $SFPI_VERSION" >&2; exit 1; }
+[ "${sfpi_x86_64_debian_txz_hash:-}" = "$SFPI_SHA256" ] || { echo "the wheel names a different SFPI archive sha256" >&2; exit 1; }
 TXZ="sfpi_${SFPI_VERSION}_x86_64_debian.txz"
 curl -fsSLO "https://github.com/tenstorrent/sfpi/releases/download/$SFPI_VERSION/$TXZ"
-# shellcheck disable=SC2154
-echo "$sfpi_x86_64_debian_txz_hash  $TXZ" | sha256sum -c --quiet
+echo "$SFPI_SHA256  $TXZ" | sha256sum -c --quiet
 tar -xJf "$TXZ" -C "$TTNN/runtime"
 
 cat >"$DIR/env.sh" <<EOF

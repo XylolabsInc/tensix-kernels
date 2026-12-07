@@ -3,7 +3,7 @@
 # dependencies = [
 #     "kernels",
 #     "torch",
-#     "ttnn==0.81.1",
+#     "ttnn==0.83.0",
 # ]
 # ///
 # SPDX-License-Identifier: Apache-2.0

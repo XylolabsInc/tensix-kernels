@@ -40,7 +40,7 @@ plan(x, gate, up, out, col0=0, *, ...) -> dict                                  
 
 - One matrix per call (leading dimensions 1); K, Nb, col0 and wcol0 multiples of 32.
 - A pass of width-sharded weights may span at most `SEG_MAX` (4) shard segments.
-- Exact mode is bit for bit only against the stock chain of the pinned tt-metal / TT-NN version (0.81.1).
+- Exact mode is bit for bit only against the stock chain of the pinned tt-metal / TT-NN version (0.83.0).
 - Every refusal is a ValueError before any device work.
 
 ## Test

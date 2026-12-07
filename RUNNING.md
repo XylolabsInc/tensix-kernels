@@ -7,11 +7,11 @@ The setup and checks below run on ttsim, Tenstorrent's simulator, on Linux x86_6
 | Step | Version |
 |---|---|
 | Python venv | Python 3.12.3 (`python3 -m venv`) |
-| `ttnn` | 0.81.1, the PyPI wheel |
+| `ttnn` | 0.83.0, the PyPI wheel |
 | `torch` | 2.15.0, the PyPI wheel |
 | Simulator | ttsim v1.16.0 (`libttsim_bh.so` from tenstorrent/ttsim's GitHub release) |
-| Soc descriptor | tt-metal v0.81.1's `tt_metal/soc_descriptors/blackhole_140_arch.yaml`, beside the simulator library |
-| SFPI | 7.89.0 (`sfpi_7.89.0_x86_64_debian.txz` from tenstorrent/sfpi's GitHub release) |
+| Soc descriptor | tt-metal v0.83.0's `tt_metal/soc_descriptors/blackhole_140_arch.yaml`, beside the simulator library |
+| SFPI | 7.96.0 (`sfpi_7.96.0_x86_64_debian.txz` from tenstorrent/sfpi's GitHub release) |
 
 ## 1. Install
 
@@ -22,19 +22,21 @@ scripts/setup_ttsim.sh DIR        # PYTHON=python3.12 and TTSIM_VERSION=v1.16.0 
 `PYTHON` must be a Python 3.12 whose `venv` module works (on Debian and Ubuntu, the `python3.12-venv` package). A
 uv-managed CPython 3.12 first on `PATH` fails in `ensurepip`; then give `PYTHON=/usr/bin/python3.12`.
 
-`DIR` gets a venv with `ttnn==0.81.1` and `torch==2.15.0` from PyPI, ttsim and the soc descriptor in `DIR/sim`, SFPI
-7.89.0 unpacked into the venv's `ttnn/runtime`, and `DIR/env.sh`. By hand:
+`DIR` gets a venv with `ttnn==0.83.0` and `torch==2.15.0` from PyPI, ttsim and the soc descriptor in `DIR/sim`, SFPI
+7.96.0 unpacked into the venv's `ttnn/runtime`, and `DIR/env.sh`. By hand:
 
 ```
 python3.12 -m venv DIR/venv
-DIR/venv/bin/python -m pip install ttnn==0.81.1 torch==2.15.0
-curl -LO https://github.com/tenstorrent/ttsim/releases/download/v1.16.0/libttsim_bh.so
-curl -L -o soc_descriptor.yaml https://raw.githubusercontent.com/tenstorrent/tt-metal/v0.81.1/tt_metal/soc_descriptors/blackhole_140_arch.yaml
-curl -LO https://github.com/tenstorrent/sfpi/releases/download/7.89.0/sfpi_7.89.0_x86_64_debian.txz
-tar -xJf sfpi_7.89.0_x86_64_debian.txz -C DIR/venv/lib/python3.12/site-packages/ttnn/runtime
+DIR/venv/bin/python -m pip install ttnn==0.83.0 torch==2.15.0
+mkdir -p DIR/sim
+curl -L -o DIR/sim/libttsim_bh.so https://github.com/tenstorrent/ttsim/releases/download/v1.16.0/libttsim_bh.so
+curl -L -o DIR/sim/soc_descriptor.yaml https://raw.githubusercontent.com/tenstorrent/tt-metal/v0.83.0/tt_metal/soc_descriptors/blackhole_140_arch.yaml
+curl -L -o DIR/sim/sfpi_7.96.0_x86_64_debian.txz https://github.com/tenstorrent/sfpi/releases/download/7.96.0/sfpi_7.96.0_x86_64_debian.txz
+echo 'e66f4452a3cb50ed1477e690e5af1e2dbdc06894c2472e11dc91c8038a9d1d9e  DIR/sim/sfpi_7.96.0_x86_64_debian.txz' | sha256sum -c -
+tar -xJf DIR/sim/sfpi_7.96.0_x86_64_debian.txz -C DIR/venv/lib/python3.12/site-packages/ttnn/runtime
 ```
 
-`soc_descriptor.yaml` must sit beside the simulator library for tt-metal older than v0.83.
+For tt-metal older than v0.83, `soc_descriptor.yaml` must sit beside the simulator library.
 
 ## 2. Environment
 
@@ -44,7 +46,9 @@ tar -xJf sfpi_7.89.0_x86_64_debian.txz -C DIR/venv/lib/python3.12/site-packages/
 
 It puts the venv first on `PATH` and sets `TT_METAL_SIMULATOR`, `TT_METAL_SLOW_DISPATCH_MODE=1`, `TT_METAL_CACHE` and
 `TTNN_CONFIG_OVERRIDES` (caches and temporary directories inside `DIR`). Unset `PYTHONPATH`, `PYTHONHOME` and
-`LD_LIBRARY_PATH` if they point at another Python or torch installation.
+`LD_LIBRARY_PATH` if they point at another Python or torch installation. For a manual install, put `DIR/venv/bin`
+first on `PATH`, set `TT_METAL_SIMULATOR` to the absolute path of `DIR/sim/libttsim_bh.so`, and set
+`TT_METAL_SLOW_DISPATCH_MODE=1`; the script writes `DIR/env.sh`, but the manual install does not.
 
 ## 3. Checks
 

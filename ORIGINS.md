@@ -26,10 +26,10 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 |---|---|---|---|---|---|
 | `.gitignore` | ours |  | 0 | 0 | ignore patterns |
 | `AGENTS.md` | ours |  | 122 | 0 | instructions for coding agents |
-| `CHANGELOG.md` | ours |  | 43 | 0 | release notes |
+| `CHANGELOG.md` | ours |  | 44 | 0 | release notes |
 | `CLAUDE.md` | ours |  | 0 | 0 | symbolic link to AGENTS.md |
-| `README.md` | ours |  | 49 | 1 | documentation |
-| `RUNNING.md` | ours |  | 52 | 0 | documentation |
+| `README.md` | ours |  | 50 | 1 | documentation |
+| `RUNNING.md` | ours |  | 55 | 0 | documentation |
 | `attention/README.md` | ours |  | 56 | 0 | documentation |
 | `attention/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
 | `attention/kernels/join_compute.cpp` | ours |  | 13 | 5 | written from the specification attention-prep.md |
@@ -64,7 +64,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `examples/prefill_glu_example.py` | ours |  | 27 | 4 | a runnable example |
 | `examples/ternary_matmul_example.py` | ours |  | 18 | 3 | a runnable example |
 | `gated_delta/ORIGINS.md` | ours |  | n/a | n/a | documentation added to the inventory after the original comparison |
-| `gated_delta/README.md` | ours |  | 75 | 0 | documentation |
+| `gated_delta/README.md` | ours |  | 77 | 0 | documentation |
 | `gated_delta/examples/conv.py` | ours |  | 50 | 5 | a runnable example |
 | `gated_delta/examples/gated_deltanet.py` | ours |  | 47 | 4 | a runnable example |
 | `gated_delta/examples/mamba2_mixer.py` | ours |  | 46 | 3 | a runnable example |
@@ -262,7 +262,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `prefill_glu/kernels/glu_x.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/dataflow/reader_bmm_tile_layout_in0_sender_padding.cpp`; `ttnn/cpp/ttnn/operations/matmul/device/kernels/dataflow/reader_bmm_tile_layout_in0_receiver.cpp` | 53 | 4 | the multicast handshake follows those files; written from the specification glu-prefill-matmul.md |
 | `prefill_glu/tests/test_glu_matmul.py` | ours |  | 188 | 10 | its references are the ones glu-prefill-matmul.md gives |
 | `scripts/run_checks.sh` | ours |  | 23 | 1 | the package suites and seven examples (RUNNING.md) |
-| `scripts/setup_ttsim.sh` | ours |  | 34 | 1 | the install for running on ttsim (RUNNING.md) |
+| `scripts/setup_ttsim.sh` | ours |  | 36 | 1 | the install for running on ttsim (RUNNING.md) |
 | `ternary_matmul/README.md` | ours |  | 26 | 0 | documentation |
 | `ternary_matmul/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
 | `ternary_matmul/kernels/had_compute.cpp` | ours |  | 14 | 2 |  |
