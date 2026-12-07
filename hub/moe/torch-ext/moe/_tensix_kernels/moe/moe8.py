@@ -476,6 +476,83 @@ def pack_host(gate_up, down, banks, cores_per_bank=3, cache=None, gu_bias=None, 
     }
 
 
+def append_shared_expert(host_pack, gate_up, down):
+    """Append a shared expert (gate_up [H, 2I] as [up | gate], down [I, H]) at index E to a plain BFP4 host pack
+    dict from pack_host. Bytes and table rows of experts 0..E-1 stay bit-for-bit identical; returns a new dict with
+    E + 1 experts. Refuses gu_bias=True or kblock=True with ValueError."""
+    if host_pack.get("gu_bias"):
+        raise ValueError("moe8.append_shared_expert: gu_bias=True is not supported")
+    if host_pack.get("kblock"):
+        raise ValueError("moe8.append_shared_expert: kblock=True is not supported")
+    if host_pack.get("version") != PACK_VERSION:
+        raise ValueError(
+            f"moe8.append_shared_expert: pack version {host_pack.get('version')}, expected {PACK_VERSION}"
+        )
+    E, H, I = int(host_pack["E"]), int(host_pack["H"]), int(host_pack["I"])
+    banks, cpb = int(host_pack["banks"]), int(host_pack["cpb"])
+    if tuple(gate_up.shape) != (H, 2 * I):
+        raise ValueError(f"moe8.append_shared_expert: gate_up shape {tuple(gate_up.shape)}, expected {(H, 2 * I)}")
+    if tuple(down.shape) != (I, H):
+        raise ValueError(f"moe8.append_shared_expert: down shape {tuple(down.shape)}, expected {(I, H)}")
+    kt, it, ht = H // TILE, I // TILE, H // TILE
+    G, GW = gu_groups(it, banks)
+
+    # Exact byte fill per bank for existing experts 0..E-1
+    old_gu = np.asarray(host_pack["gu_data"], dtype=np.uint8)
+    old_dn = np.asarray(host_pack["dn_data"], dtype=np.uint8)
+    old_table = np.asarray(host_pack["table"], dtype=np.uint32)
+    fill = [sum(2 * gu_pairs(e, b, banks, it)[1] * kt * TB for e in range(E)) for b in range(banks)]
+
+    t = bfp4_tiles(gate_up, kblock=False).reshape(kt, 2, it, TB)
+    t = t[:, ::-1].transpose(0, 2, 1, 3).reshape(kt, 2 * it, TB)  # (gate j, up j)
+    blks = []
+    for b in range(banks):
+        p0, pc = gu_pairs(E, b, banks, it)
+        blk = t[:, 2 * p0 : 2 * (p0 + pc)]
+        if G > 1:
+            blk = np.concatenate([blk[:, c : c + GW].reshape(-1) for c in range(0, 2 * pc, GW)])
+        blks.append(blk.reshape(-1))
+    new_size = -(-max(fill[b] + blks[b].size for b in range(banks)) // 64) * 64
+    new_gu = np.zeros((banks, new_size), dtype=np.uint8)
+    new_table = np.zeros((E + 1, 16), dtype=np.uint32)
+    new_table[:E] = old_table
+    for b in range(banks):
+        new_gu[b, : fill[b]] = old_gu[b, : fill[b]]
+        new_table[E, b] = fill[b]
+        new_gu[b, fill[b] : fill[b] + blks[b].size] = blks[b]
+
+    cols = host_pack["dn_cols"]
+    per_core = host_pack["dn_core"]
+    width = int(host_pack["dn_width"])
+    estride = it * width * TB
+    new_dn = np.zeros((banks, (E + 1) * estride), dtype=np.uint8)
+    new_dn[:, : E * estride] = old_dn[:, : E * estride]
+    d = bfp4_tiles(down, kblock=False).reshape(it, ht, TB)
+    base = E * estride
+    for b, (c0, _) in enumerate(cols):
+        for j0, jc in per_core[b]:
+            blk = d[:, c0 + j0 : c0 + j0 + jc].reshape(-1)
+            off = base + it * j0 * TB
+            new_dn[b, off : off + blk.size] = blk
+
+    return {
+        "version": PACK_VERSION,
+        "E": E + 1,
+        "H": H,
+        "I": I,
+        "banks": banks,
+        "cpb": cpb,
+        "gu_data": new_gu,
+        "dn_data": new_dn,
+        "table": new_table,
+        "dn_cols": cols,
+        "dn_core": per_core,
+        "dn_width": width,
+        "gu_bias": False,
+        "kblock": False,
+    }
+
+
 def pack_upload(device, host):
     """pack_host's dict on the device: the dict the ops take. The device must have at least the host dict's banks
     (dram_banks, which honors common.device.MAX_BANKS) and room for its cores per bank."""
