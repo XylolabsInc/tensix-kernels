@@ -26,9 +26,9 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 |---|---|---|---|---|---|
 | `.gitignore` | ours |  | 0 | 0 | ignore patterns |
 | `AGENTS.md` | ours |  | 122 | 0 | instructions for coding agents |
-| `CHANGELOG.md` | ours |  | 44 | 0 | release notes |
+| `CHANGELOG.md` | ours |  | 59 | 0 | release notes |
 | `CLAUDE.md` | ours |  | 0 | 0 | symbolic link to AGENTS.md |
-| `README.md` | ours |  | 50 | 1 | documentation |
+| `README.md` | ours |  | 55 | 1 | documentation |
 | `RUNNING.md` | ours |  | 55 | 0 | documentation |
 | `attention/README.md` | ours |  | 56 | 0 | documentation |
 | `attention/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
@@ -53,9 +53,9 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `dense_reader/kernels/dense_compute.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp` | 190 | 10 | the matmul loop follows tt-metal's `bmm_large_block_zm_fused_bias_activation.cpp` |
 | `dense_reader/kernels/dense_reader.cpp` | ours |  | 119 | 5 |  |
 | `dense_reader/kernels/dense_wload.h` | ours |  | 54 | 2 |  |
-| `dense_reader/kernels/dense_writer.cpp` | ours |  | 153 | 3 |  |
-| `dense_reader/linear.py` | ours |  | 494 | 8 |  |
-| `dense_reader/tests/test_dense_reader.py` | ours |  | 146 | 6 |  |
+| `dense_reader/kernels/dense_writer.cpp` | ours |  | 174 | 5 |  |
+| `dense_reader/linear.py` | ours |  | 501 | 8 |  |
+| `dense_reader/tests/test_dense_reader.py` | ours |  | 190 | 8 |  |
 | `examples/attention_example.py` | ours |  | 62 | 8 | a runnable example |
 | `examples/dense_reader_example.py` | ours |  | 16 | 3 | a runnable example |
 | `examples/int4_example.py` | ours |  | 17 | 3 | a runnable example |
@@ -71,10 +71,10 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `gated_delta/examples/verify.py` | ours |  | 66 | 4 | a runnable example |
 | `gated_delta/gdn_commit.py` | ours |  | 61 | 5 | Commit speculative state with page-for-page copies in one device launch |
 | `gated_delta/gdn_conv.py` | ours |  | 93 | 7 | Run causal conv1d with four taps and SiLU for T Gated DeltaNet tokens |
-| `gated_delta/gdn_decode.py` | ours |  | 17 | 1 | Run one Gated DeltaNet decode step in a single device launch |
+| `gated_delta/gdn_decode.py` | ours |  | 19 | 1 | Run one Gated DeltaNet decode step in a single device launch |
 | `gated_delta/gdn_pconv.py` | ours |  | 157 | 19 | `gdn_pconv.stock` calls upstream's model code, which is not included here |
-| `gated_delta/gdn_scan.py` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/chunk_gdn_mono_program_factory.cpp` | 224 | 11 | its program layout follows that file; `chunk_gated_delta_rule_seq_adapter` has the interface of upstream's adapter of the same name |
-| `gated_delta/gdn_verify.py` | ours |  | 405 | 12 | Run R Gated DeltaNet decode steps in order in one device launch |
+| `gated_delta/gdn_scan.py` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/chunk_gdn_mono_program_factory.cpp` | 242 | 11 | its program layout follows that file; `chunk_gated_delta_rule_seq_adapter` has the interface of upstream's adapter of the same name |
+| `gated_delta/gdn_verify.py` | ours |  | 407 | 12 | Run R Gated DeltaNet decode steps in order in one device launch |
 | `gated_delta/kernels/gdn_commit_reader.cpp` | ours |  | 29 | 3 | the commit kernels |
 | `gated_delta/kernels/gdn_commit_writer.cpp` | ours |  | 25 | 3 | the commit kernels |
 | `gated_delta/kernels/gdn_compat.h` | ours |  | 67 | 15 | one name for each compute-API call the kernels make, and partial-tile SFPU helpers on tt-metal's LLK entry points |
@@ -92,7 +92,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `gated_delta/kernels/gdn_pgates_reader.cpp` | ours |  | 33 | 3 | bit for bit with upstream's `_causal_conv1d_fir` and the gate ops of its prefill, by using the same SFPU operations in the same order |
 | `gated_delta/kernels/gdn_pgates_writer.cpp` | ours |  | 21 | 5 | bit for bit with upstream's `_causal_conv1d_fir` and the gate ops of its prefill, by using the same SFPU operations in the same order |
 | `gated_delta/kernels/gdn_reader.cpp` | adapted | tt-metal v0.81.1, `ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/kernels/dataflow/reader_chunk_gated_delta_rule.cpp` and `chunk_gdn_gate_read.hpp`, Apache-2.0 | 187 | 27 | flat token-major or head-major inputs with a column offset; several heads per core |
-| `gated_delta/kernels/gdn_verify_compute.cpp` | adapted | the tile helpers of `gdn_ops.h` and `gdn_compute.cpp` (above); tt-metal v0.81.1, Apache-2.0 | 555 | 14 | R decode steps of the gated delta rule in order on one state, as a speculative verify runs them |
+| `gated_delta/kernels/gdn_verify_compute.cpp` | adapted | the tile helpers of `gdn_ops.h` and `gdn_compute.cpp` (above); tt-metal v0.81.1, Apache-2.0 | 557 | 15 | R decode steps of the gated delta rule in order on one state, as a speculative verify runs them |
 | `gated_delta/kernels/gdn_verify_reader.cpp` | adapted | the tile helpers of `gdn_reader.cpp` (above); tt-metal v0.81.1, Apache-2.0 | 399 | 19 | R rows of the decode step a call, the gates packed per group, and q, k and output-gate rows gathered for the grouped normalization |
 | `gated_delta/kernels/gdn_verify_writer.cpp` | adapted | tt-metal v0.81.1, `ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/kernels/dataflow/writer_chunk_gated_delta_rule.cpp`, Apache-2.0 | 158 | 13 | multi-row recurrent states and slots, output row gathering, gated normalization and folded convolution |
 | `gated_delta/kernels/gdn_writer.cpp` | adapted | tt-metal v0.81.1, `ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/kernels/dataflow/writer_chunk_gated_delta_rule.cpp`, Apache-2.0 | 40 | 11 | flat or head-major output; several heads per core |
@@ -109,6 +109,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `gated_delta/tests/check_pconv.py` | ours |  | 65 | 10 | Check prompt convolution and state outputs against upstream ops, bit for bit |
 | `gated_delta/tests/check_pgates.py` | ours |  | 39 | 7 | Check prompt gates against stock ttnn ops, bit for bit over logical columns |
 | `gated_delta/tests/check_rows.py` | ours |  | 106 | 5 | Compare multi-row verification with chained decode steps and an fp64 recurrence |
+| `gated_delta/tests/check_sigmoid_gate.py` | ours |  | 101 | 5 | compare Gated DeltaNet sigmoid output gate mode with a float64 reference |
 | `gated_delta/tests/check_ssm.py` | ours |  | 85 | 5 | Compare Mamba-2 decode and verification with an fp64 SSM recurrence |
 | `hub/README.md` | ours |  | 17 | 0 | documentation |
 | `hub/dense-reader/CARD.md` | ours |  | 27 | 0 | the kernel card (documentation) |
@@ -129,8 +130,8 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/dense_compute.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp` | 190 | 10 | a copy of `dense_reader/kernels/dense_compute.cpp` (`hub/sync.py`) |
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/dense_reader.cpp` | ours |  | 119 | 5 | a copy of `dense_reader/kernels/dense_reader.cpp` (`hub/sync.py`) |
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/dense_wload.h` | ours |  | 54 | 2 | a copy of `dense_reader/kernels/dense_wload.h` (`hub/sync.py`) |
-| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/dense_writer.cpp` | ours |  | 153 | 3 | a copy of `dense_reader/kernels/dense_writer.cpp` (`hub/sync.py`) |
-| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/linear.py` | ours |  | 497 | 8 | a copy of `dense_reader/linear.py`, its imports made relative (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/dense_writer.cpp` | ours |  | 174 | 5 | a copy of `dense_reader/kernels/dense_writer.cpp` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/linear.py` | ours |  | 500 | 8 | a copy of `dense_reader/linear.py`, its imports made relative (`hub/sync.py`) |
 | `hub/lm-head-topk/CARD.md` | ours |  | 27 | 0 | the kernel card (documentation) |
 | `hub/lm-head-topk/build.toml` | ours |  | 3 | 0 | kernel-builder's build configuration |
 | `hub/lm-head-topk/example.py` | ours |  | 18 | 2 | a runnable example |
@@ -149,8 +150,8 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/dense_compute.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp` | 190 | 10 | a copy of `dense_reader/kernels/dense_compute.cpp` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/dense_reader.cpp` | ours |  | 119 | 5 | a copy of `dense_reader/kernels/dense_reader.cpp` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/dense_wload.h` | ours |  | 54 | 2 | a copy of `dense_reader/kernels/dense_wload.h` (`hub/sync.py`) |
-| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/dense_writer.cpp` | ours |  | 153 | 3 | a copy of `dense_reader/kernels/dense_writer.cpp` (`hub/sync.py`) |
-| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/linear.py` | ours |  | 497 | 8 | a copy of `dense_reader/linear.py`, its imports made relative (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/dense_writer.cpp` | ours |  | 174 | 5 | a copy of `dense_reader/kernels/dense_writer.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/linear.py` | ours |  | 500 | 8 | a copy of `dense_reader/linear.py`, its imports made relative (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/__init__.py` | ours |  | 1 | 1 | a copy of `lm_head_topk/__init__.py` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/head_pick.py` | ours |  | 148 | 8 | a copy of `lm_head_topk/head_pick.py`, its imports made relative (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/kernels/head_pick_compute.cpp` | ours |  | 27 | 3 | a copy of `lm_head_topk/kernels/head_pick_compute.cpp` (`hub/sync.py`) |
@@ -198,8 +199,12 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_gur_reader.cpp` | ours |  | 126 | 9 | a copy of `moe/kernels/moe_gur_reader.cpp` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_gur_writer.cpp` | ours |  | 42 | 3 | a copy of `moe/kernels/moe_gur_writer.cpp` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_route.cpp` | ours |  | 246 | 19 | a copy of `moe/kernels/moe_route.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_router_fused_compute.cpp` | ours |  | 45 | 4 | a copy of `moe/kernels/moe_router_fused_compute.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_router_fused_reader.cpp` | ours |  | 37 | 2 | a copy of `moe/kernels/moe_router_fused_reader.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_router_fused_writer.cpp` | ours |  | 124 | 7 | a copy of `moe/kernels/moe_router_fused_writer.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_router_math.h` | ours |  | 49 | 1 | a copy of `moe/kernels/moe_router_math.h` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_sigmoid_q30.h` | ours |  | 69 | 1 | a copy of `moe/kernels/moe_sigmoid_q30.h` (`hub/sync.py`) |
-| `hub/moe/torch-ext/moe/_tensix_kernels/moe/moe8.py` | ours |  | 670 | 18 | a copy of `moe/moe8.py`, its imports made relative (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/moe8.py` | ours |  | 708 | 18 | a copy of `moe/moe8.py`, its imports made relative (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/moe_grouped.py` | ours |  | 383 | 7 | a copy of `moe/moe_grouped.py`, its imports made relative (`hub/sync.py`) |
 | `hub/sync.py` | ours |  | 47 | 2 | writes the Hub projects' copies of the packages |
 | `int4/README.md` | ours |  | 15 | 0 | documentation |
@@ -220,8 +225,18 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `lm_head_topk/kernels/head_pick_reader.cpp` | ours |  | 76 | 4 |  |
 | `lm_head_topk/kernels/head_pick_records.cpp` | ours |  | 75 | 4 |  |
 | `lm_head_topk/kernels/head_pick_writer.cpp` | ours |  | 44 | 3 |  |
-| `lm_head_topk/lmhead.py` | ours |  | 124 | 2 |  |
-| `lm_head_topk/tests/test_lm_head.py` | ours |  | 91 | 4 |  |
+| `lm_head_topk/lmhead.py` | ours |  | 125 | 2 |  |
+| `lm_head_topk/tests/test_lm_head.py` | ours |  | 96 | 4 |  |
+| `mhc/__init__.py` | ours |  | 2 | 1 | 4-stream mHC package exports |
+| `mhc/kernels/mhc_down_up_compute.cpp` | ours |  | 72 | 7 | fused down-projection and 4-stream residual merge compute kernel |
+| `mhc/kernels/mhc_down_up_reader.cpp` | ours |  | 105 | 8 | fused down-projection and 4-stream residual merge reader kernel |
+| `mhc/kernels/mhc_down_up_writer.cpp` | ours |  | 147 | 6 | fused down-projection and 4-stream residual merge writer kernel |
+| `mhc/kernels/mhc_pre_compute.cpp` | ours |  | 66 | 4 | 4-stream mHC RMSNorm, gate projection, Sinkhorn-Knopp, and pre-mix compute kernel |
+| `mhc/kernels/mhc_pre_reader.cpp` | ours |  | 74 | 7 | 4-stream mHC pre-mix reader kernel |
+| `mhc/kernels/mhc_pre_writer.cpp` | ours |  | 38 | 2 | 4-stream mHC pre-mix writer kernel |
+| `mhc/kernels/mhc_sfpu.h` | ours |  | 71 | 15 | SFPU helpers for 4-stream mHC kernels |
+| `mhc/mhc4.py` | ours |  | 300 | 16 | 4-stream manifold Hyper-Connections host launchers and planners |
+| `mhc/tests/test_mhc.py` | ours |  | 79 | 4 | device tests for 4-stream mHC kernels against float64 references |
 | `moe/README.md` | ours |  | 53 | 0 | documentation |
 | `moe/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
 | `moe/kernels/moe8_rows.h` | ours |  | 30 | 2 |  |
@@ -249,11 +264,31 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `moe/kernels/moe_gur_reader.cpp` | ours |  | 126 | 9 |  |
 | `moe/kernels/moe_gur_writer.cpp` | ours |  | 42 | 3 |  |
 | `moe/kernels/moe_route.cpp` | ours |  | 246 | 19 |  |
+| `moe/kernels/moe_router_fused_compute.cpp` | ours |  | 45 | 4 | fused Split-K MoE router compute kernel |
+| `moe/kernels/moe_router_fused_reader.cpp` | ours |  | 37 | 2 | fused Split-K MoE router reader kernel |
+| `moe/kernels/moe_router_fused_writer.cpp` | ours |  | 124 | 7 | fused Split-K MoE router writer and top-k selector kernel |
+| `moe/kernels/moe_router_math.h` | ours |  | 49 | 1 | shared math helpers for fused Split-K MoE routing |
 | `moe/kernels/moe_sigmoid_q30.h` | ours |  | 69 | 1 | a fixed-point sigmoid table; `moe8.sigmoid_table()` regenerates it exactly (the test checks it) |
-| `moe/moe8.py` | ours |  | 671 | 18 |  |
+| `moe/moe8.py` | ours |  | 709 | 18 |  |
 | `moe/moe_grouped.py` | ours |  | 384 | 7 | written from the specification moe-grouped-prefill.md |
+| `moe/router_fused.py` | ours |  | 138 | 6 | fused Split-K MoE router host launcher and planner |
 | `moe/tests/test_moe.py` | ours |  | 189 | 7 |  |
 | `moe/tests/test_moe_grouped.py` | ours |  | 204 | 6 | its references are the ones moe-grouped-prefill.md gives |
+| `moe/tests/test_router_fused.py` | ours |  | 73 | 4 | device tests for fused Split-K MoE routing and shared-expert packing |
+| `ple/__init__.py` | ours |  | 4 | 1 | Per-Layer Embedding package exports |
+| `ple/fused.py` | ours |  | 211 | 22 | fused PLE gate and dilated-conv ring decode host launchers |
+| `ple/gather.py` | ours |  | 215 | 7 | INT2-b32 PLE packing, n-gram hashing, and device gather launcher |
+| `ple/kernels/ple_conv_ring_compute.cpp` | ours |  | 73 | 4 | fused PLE dilated-conv ring decode compute kernel |
+| `ple/kernels/ple_conv_ring_reader.cpp` | ours |  | 78 | 6 | fused PLE dilated-conv ring decode reader kernel |
+| `ple/kernels/ple_conv_ring_writer.cpp` | ours |  | 90 | 5 | fused PLE dilated-conv ring decode writer kernel |
+| `ple/kernels/ple_gate_compute.cpp` | ours |  | 78 | 5 | fused PLE gate compute kernel |
+| `ple/kernels/ple_gate_reader.cpp` | ours |  | 70 | 9 | fused PLE gate reader kernel |
+| `ple/kernels/ple_gate_writer.cpp` | ours |  | 98 | 8 | fused PLE gate writer kernel |
+| `ple/kernels/ple_gather_int2.cpp` | ours |  | 149 | 7 | INT2-b32 symmetric 128-dim PLE gather and RNE BF16 unpack kernel |
+| `ple/kernels/ple_sfpu.h` | ours |  | 88 | 18 | SFPU helpers for fused PLE decode kernels |
+| `ple/kernels/tok_advance_ring.cpp` | ours |  | 48 | 4 | single-core device token-ring advance kernel |
+| `ple/tests/test_ple.py` | ours |  | 175 | 11 | device tests for INT2-b32 PLE gather, fused gate/conv ring, and token ring |
+| `ple/tok_ring.py` | ours |  | 50 | 4 | device-side token-ring advance launcher |
 | `prefill_glu/README.md` | ours |  | 31 | 0 | documentation |
 | `prefill_glu/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
 | `prefill_glu/glu_matmul.py` | ours |  | 203 | 6 | written from the specification glu-prefill-matmul.md |
@@ -277,9 +312,8 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `ternary_matmul/kernels/t2m_writer.cpp` | ours |  | 40 | 2 |  |
 | `ternary_matmul/t2.py` | ours |  | 347 | 18 |  |
 | `ternary_matmul/tests/test_ternary.py` | ours |  | 127 | 8 |  |
-| `tests/test_host_guards.py` | ours |  | 260 | 7 | argument and cache guards run on the host with a stand-in ttnn |
+| `tests/test_host_guards.py` | ours |  | 524 | 7 | argument and cache guards run on the host with a stand-in ttnn |
 | `tests/test_origins.py` | ours |  | 23 | 4 | every tracked file is listed in ORIGINS.md exactly once |
-
 ## Method
 
 All counts are from a run on 2026-11-24 over the files of this tree (on `d600eca` with this change), against the version
@@ -301,6 +335,7 @@ UTF-8, `.git` left out); over eight files of the tree (`common/device.py`, `moe/
 gives the "Lines in tt-metal" their rows hold. A copy under `hub/*/torch-ext/*/_tensix_kernels/` keeps its source's
 class and "Source"; its Python files differ from their sources only in the dropped sys.path line and the relative
 imports. The token comparison below was not rerun for them.
+The files the 2026-12-07 changes add or update (35 new files across `mhc/`, `ple/`, `moe/`, `gated_delta/`, and `hub/moe/`, plus 18 updated files, `README.md`, and `CHANGELOG.md`) were counted on 2026-12-07 (both columns) against the same `tt-metal` v0.81.1 and `ttnn` 0.81.1 line index; the lines found there are license headers, include lines, calls of public APIs and loop idioms. The token comparison below was not rerun for them.
 For the 0.1.3 fixes, the "Lines compared" column of every row was recounted on 2026-11-28 (`git ls-files`, lines of
 30 or more characters after whitespace normalization) and `tests/test_host_guards.py` was added. The "Lines in
 tt-metal" column and the token comparison below were not rerun: they still describe the earlier runs, and the new

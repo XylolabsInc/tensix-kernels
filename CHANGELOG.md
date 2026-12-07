@@ -2,6 +2,21 @@
 
 ## Unreleased
 ### Added
+- `dense_reader` and `lm_head_topk`: NaN-safe 32-bit SWAR row pre-filter (`topk_swar=True`) in `dense_writer.cpp`
+  that skips scalar top-k updates when a packed tile row cannot beat the running floor.
+- `gated_delta`: sigmoid output gate mode (`output_gate_mode="sigmoid"`, `GATE_MODE_SIGMOID=1`) in `gdn_scan.py`,
+  `gdn_verify.py`, `gdn_decode.py`, `gdn_compute.cpp`, and `gdn_verify_compute.cpp`, with
+  `gated_delta/tests/check_sigmoid_gate.py`.
+- `moe`: fused Split-K router (`moe/router_fused.py`, `moe/kernels/moe_router_fused_*.cpp`, `moe_router_math.h`) and
+  shared-expert slot packing (`append_shared_expert` in `moe/moe8.py`), with `moe/tests/test_router_fused.py`.
+- `mhc/`: 4-stream manifold Hyper-Connections kernels (`mhc/mhc4.py`, `mhc/kernels/mhc_*.cpp`, `mhc_sfpu.h`):
+  `mhc_pre_fused` (FP32 RMSNorm, dynamic gate projection, Sinkhorn-Knopp projection, and pre-mix) and
+  `mhc_down_up_fused` (fused `down_proj` with `H_res`/`H_post` stream residual merge), with `mhc/tests/test_mhc.py`.
+- `ple/`: Per-Layer Embedding kernels (`ple/gather.py`, `ple/fused.py`, `ple/tok_ring.py`, `ple/kernels/*.cpp`,
+  `ple_sfpu.h`): symmetric INT2-b32 gather with n-gram hashing, `ple_gate_fused`, `ple_conv_ring_add_fused`, and
+  single-core `tok_advance_ring`, with `ple/tests/test_ple.py`.
+- `tests/test_host_guards.py`: host guard and numerical oracle tests for `topk_swar`, sigmoid GDN gating,
+  `moe/router_fused.py`, `mhc/mhc4.py`, and `ple/`.
 - `hub/`: projects for the Hugging Face Kernel Hub, built with kernel-builder (`torch-noarch`, backend `cpu`), for
   `dense_reader` (`Xylolabs/dense-reader`), `lm_head_topk` (`Xylolabs/lm-head-topk`) and `moe` (`Xylolabs/moe`):
   entry points that take and return torch tensors, a copy of the packages each runs (`hub/sync.py`), a card, an

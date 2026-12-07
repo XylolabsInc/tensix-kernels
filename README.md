@@ -18,14 +18,16 @@ tt-metal and ttnn.
 
 | Package | Contents |
 |---|---|
-| [`dense_reader/`](dense_reader/README.md) | A matmul for decode with `bfloat8_b`, `bfloat4_b` or `bfloat16` weights and fused output stages (per-column scales, SwiGLU / GeGLU, a residual add, fp32 output), top-k records, and block lists (one call over several weights) |
+| [`dense_reader/`](dense_reader/README.md) | A matmul for decode with `bfloat8_b`, `bfloat4_b` or `bfloat16` weights and fused output stages (per-column scales, SwiGLU / GeGLU, a residual add, fp32 output), top-k records (with an optional NaN-safe 32-bit SWAR row pre-filter), and block lists (one call over several weights) |
 | [`lm_head_topk/`](lm_head_topk/README.md) | An LM head that returns token ids: top-k candidates over vocabulary blocks, then an exact bf16 rescore and pick on the host or on the device, and a records-only pick for draft heads |
-| [`moe/`](moe/README.md) | A mixture-of-experts layer that reads only the chosen experts: routing on the device (softmax or sigmoid, top-k), gate/up and down for one token and for up to 32 rows, the grouped-expert layer for longer chunks (each chosen expert read once a chunk), `bfloat4_b` expert packing |
+| [`moe/`](moe/README.md) | A mixture-of-experts layer that reads only the chosen experts: routing on the device (softmax or sigmoid, top-k, and a fused Split-K router), gate/up and down for one token and for up to 32 rows, the grouped-expert layer for longer chunks (each chosen expert read once a chunk), `bfloat4_b` expert packing and shared-expert slot packing |
 | [`int4/`](int4/README.md) | An int4-weight matmul for one token with a scale per 32 inputs, and the dequantize to `bfloat8_b` for many rows |
 | [`ternary_matmul/`](ternary_matmul/README.md) | A ternary-weight matmul (BFP2_b tiles) with group scales and an optional fused block Hadamard rotation, for one token and for many rows |
 | [`attention/`](attention/README.md) | An attention layer's decode-step head preparation in one dispatch (per-head q / k / v RMSNorm, rotate-half RoPE over a full or partial width, the output gate's split, an optional bf16 KV-cache write) and the gated head join after the decode SDPA, for 1 to 4 token rows |
 | [`prefill_glu/`](prefill_glu/README.md) | A GLU MLP's gate and up projections for prompt rows in one 2-D multicast matmul program per column block, with the activation (SwiGLU or GeGLU) and the product fused, written into the joined product's columns; an exact mode equal to the stock TT-NN chain, a float32 mode and a raw check mode |
-| [`gated_delta/`](gated_delta/README.md) | The linear-attention layers of hybrid models: the gated delta rule (Gated DeltaNet), Kimi Delta Attention and the Mamba-2 state update, as a chunked prefill, a recurrent step of 1 to 32 rows a call with state slots for speculative verify, the causal conv with its rolling state, and a whole Mamba-2 mixer |
+| [`gated_delta/`](gated_delta/README.md) | The linear-attention layers of hybrid models: the gated delta rule (Gated DeltaNet, with SiLU or sigmoid output gates), Kimi Delta Attention and the Mamba-2 state update, as a chunked prefill, a recurrent step of 1 to 32 rows a call with state slots for speculative verify, the causal conv with its rolling state, and a whole Mamba-2 mixer |
+| `mhc/` | 4-stream manifold Hyper-Connections (mHC) fused kernels: Sinkhorn-projected stream mixing (`mhc_pre_fused`) and fused `down_proj` + stream residual merge (`mhc_down_up_fused`) |
+| `ple/` | Per-Layer Embedding (PLE) kernels: symmetric INT2-b32 gather with n-gram hashing, fused PLE gate and dilated-conv ring decode (`ple_gate_fused`, `ple_conv_ring_add_fused`), and device-side token-ring advance (`tok_advance_ring`) |
 | `common/` | The kernel source loader, device helpers, compute helpers (`kernels/dense_ops.h`, `kernels/split.h`) and the test runner |
 | `examples/` | One example per package outside `gated_delta/` (which has its own) |
 | `scripts/` | `setup_ttsim.sh` (the install for running on ttsim) and `run_checks.sh` (the package suites and seven examples) |
@@ -77,10 +79,13 @@ python -s dense_reader/tests/test_dense_reader.py
 python -s lm_head_topk/tests/test_lm_head.py
 python -s moe/tests/test_moe.py
 python -s moe/tests/test_moe_grouped.py
+python -s moe/tests/test_router_fused.py
 python -s int4/tests/test_int4.py
 python -s ternary_matmul/tests/test_ternary.py
 python -s attention/tests/test_attention.py
 python -s prefill_glu/tests/test_glu_matmul.py
+python -s mhc/tests/test_mhc.py
+python -s ple/tests/test_ple.py
 pytest -s .                       # the package suites, the origin tests and the host guard tests
 scripts/run_checks.sh             # the package suites, then seven examples (RUNNING.md)
 gated_delta/run_tests.sh          # gated_delta's checks and its four examples (gated_delta/README.md)
