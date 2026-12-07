@@ -16,7 +16,9 @@
 import torch
 from kernels import get_kernel
 
-dense_reader = get_kernel("Xylolabs/dense-reader", version=1, backend="cpu")
+REPO = "Xylolabs/dense-reader"
+# kernels 0.19 and later load a kernel of an untrusted Hub publisher only when trust_remote_code names it
+dense_reader = get_kernel(REPO, version=1, backend="cpu", trust_remote_code=[REPO])
 
 device = dense_reader.open_device(0)
 try:

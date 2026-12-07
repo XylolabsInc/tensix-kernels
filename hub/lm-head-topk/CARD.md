@@ -30,11 +30,14 @@ pip install kernels ttnn==0.81.1
 ```python
 from kernels import get_kernel
 
-lm_head_topk = get_kernel("{{ repo_id }}", version={{ version }}, backend="cpu")
+lm_head_topk = get_kernel("{{ repo_id }}", version={{ version }}, backend="cpu", trust_remote_code=["{{ repo_id }}"])
 device = lm_head_topk.open_device(0)
 head = lm_head_topk.prepare_head(device, lm_head_weight, fmt="bfloat4_b", device_pick=True)  # [vocab, dim]
 tokens = lm_head_topk.lm_head(hidden, head)                                                 # [rows] int64
 ```
+
+The Hub does not mark Xylolabs as a trusted kernel publisher, so kernels 0.19 and later load this kernel only
+when `trust_remote_code` names it, as above.
 
 ## API
 

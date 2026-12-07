@@ -31,11 +31,14 @@ pip install kernels ttnn==0.81.1
 import torch
 from kernels import get_kernel
 
-dense_reader = get_kernel("{{ repo_id }}", version={{ version }}, backend="cpu")
+dense_reader = get_kernel("{{ repo_id }}", version={{ version }}, backend="cpu", trust_remote_code=["{{ repo_id }}"])
 device = dense_reader.open_device(0)
 w = dense_reader.prepare_weight(device, torch.randn(4096, 2048) * 0.02, "bfloat8_b")  # [out, in]
 y = dense_reader.linear(torch.randn(1, 2048), w)                                      # [1, 4096] bf16
 ```
+
+The Hub does not mark Xylolabs as a trusted kernel publisher, so kernels 0.19 and later load this kernel only
+when `trust_remote_code` names it, as above.
 
 ## API
 

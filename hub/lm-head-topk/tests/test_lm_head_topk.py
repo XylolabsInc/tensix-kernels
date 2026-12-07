@@ -18,7 +18,9 @@ import kernels
 import pytest
 import torch
 
-lm_head_topk = kernels.get_kernel("Xylolabs/lm-head-topk", version=1, backend="cpu")
+REPO = "Xylolabs/lm-head-topk"
+# kernels 0.19 and later load a kernel of an untrusted Hub publisher only when trust_remote_code names it
+lm_head_topk = kernels.get_kernel(REPO, version=1, backend="cpu", trust_remote_code=[REPO])
 
 VOCAB, DIM, CHUNKS = 8192, 1024, 4
 

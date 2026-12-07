@@ -30,11 +30,14 @@ pip install kernels ttnn==0.81.1
 ```python
 from kernels import get_kernel
 
-moe = get_kernel("{{ repo_id }}", version={{ version }}, backend="cpu")
+moe = get_kernel("{{ repo_id }}", version={{ version }}, backend="cpu", trust_remote_code=["{{ repo_id }}"])
 device = moe.open_device(0)
 experts = moe.pack(device, gate_up, down)      # gate_up [E, H, 2I] as [up | gate], down [E, I, H]
 y = moe.moe(x, experts, router_logits, k=4)    # x [R, H], router_logits [R, E] -> y [R, H] bf16
 ```
+
+The Hub does not mark Xylolabs as a trusted kernel publisher, so kernels 0.19 and later load this kernel only
+when `trust_remote_code` names it, as above.
 
 ## API
 

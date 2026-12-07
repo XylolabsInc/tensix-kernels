@@ -17,7 +17,9 @@ float64 reference in torch.
 import torch
 from kernels import get_kernel
 
-moe = get_kernel("Xylolabs/moe", version=1, backend="cpu")
+REPO = "Xylolabs/moe"
+# kernels 0.19 and later load a kernel of an untrusted Hub publisher only when trust_remote_code names it
+moe = get_kernel(REPO, version=1, backend="cpu", trust_remote_code=[REPO])
 
 E, H, I, K = 32, 1024, 512, 4
 device = moe.open_device(0)

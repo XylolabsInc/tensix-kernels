@@ -26,6 +26,8 @@
   states read into a ring by the writer; bit for bit with the existing path, which still runs any other call.
 
 ### Fixed
+- The Hub cards, examples and tests pass `trust_remote_code=[repo]` to `get_kernel`: kernels 0.19 refuses a kernel
+  of a publisher the Hub does not mark trusted, which Xylolabs is not.
 - `lm_head_topk` clears the record slots a call with a smaller plan no longer writes, so an earlier call's logits cannot win.
 - `moe_route.cpp` saturates the routing bounds and the softmax difference instead of overflowing, and compares group
   sums without saturating distinct sums into ties.

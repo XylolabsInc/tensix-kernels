@@ -17,7 +17,9 @@ the device, against a bf16 head in torch.
 import torch
 from kernels import get_kernel
 
-lm_head_topk = get_kernel("Xylolabs/lm-head-topk", version=1, backend="cpu")
+REPO = "Xylolabs/lm-head-topk"
+# kernels 0.19 and later load a kernel of an untrusted Hub publisher only when trust_remote_code names it
+lm_head_topk = get_kernel(REPO, version=1, backend="cpu", trust_remote_code=[REPO])
 
 VOCAB, DIM, ROWS = 4096, 1024, 2
 device = lm_head_topk.open_device(0)
