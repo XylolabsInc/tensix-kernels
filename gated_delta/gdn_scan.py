@@ -246,6 +246,12 @@ def _rows(t):
     return math.prod(s[:-2]), s[-2], p[-2], p[-1]
 
 
+def _check_output_gate_type(output_gate_type):
+    if output_gate_type not in ("silu", "sigmoid"):
+        raise ValueError(f"gdn_scan: output_gate_type must be 'silu' or 'sigmoid', got {output_gate_type!r}")
+    return output_gate_type == "sigmoid"
+
+
 def gated_delta_rule(
     q,
     k,
@@ -275,6 +281,7 @@ def gated_delta_rule(
     g_col=0,
     beta_col=0,
     raw_gates=None,
+    output_gate_type="silu",
 ):
     """The chunked gated delta rule on the device; returns (o, final_state).
 
@@ -295,7 +302,9 @@ def gated_delta_rule(
     at 1e4), computed in the kernel.
     raw_gates = (a_neg, dt_bias), HV floats each: g and beta are the raw a and b of upstream's
     projection (flat [B, T, W], head hv at column g_col + hv / beta_col + hv; e.g. both in the fused
-    projection output), and the kernel makes g = a_neg * softplus(a + dt_bias) and beta = sigmoid(b) itself."""
+    projection output), and the kernel makes g = a_neg * softplus(a + dt_bias) and beta = sigmoid(b) itself.
+    output_gate_type: "silu" (default) or "sigmoid" for the gated RMSNorm output stage."""
+    gate_sigmoid = _check_output_gate_type(output_gate_type)
     device = q.device()
     H, HV, K, V = num_heads, num_v_heads, head_k_dim, head_v_dim
     assert HV % H == 0 and K % TILE == 0 and V % TILE == 0 and chunk % TILE == 0
@@ -504,7 +513,8 @@ def gated_delta_rule(
                 compute_config(),
                 # O2: Os can break the LLK's immediate-operand assembly.
                 _opt_level(OPT),
-                "#define INP_FLOAT32 1\n" if (f32s and DN_INP32) else "",
+                f"#define GATE_SIGMOID {int(gate_sigmoid)}\n"
+                + ("#define INP_FLOAT32 1\n" if (f32s and DN_INP32) else ""),
             ),
         ],
         semaphores=[],
@@ -552,12 +562,14 @@ def chunk_gated_delta_rule_seq_adapter(
     valid_len=None,
     qkv_head_dims=None,
     return_o_bh=False,
+    output_gate_type="silu",
 ):
     """Upstream's ttnn_delta_rule_seq.chunk_gated_delta_rule_seq_adapter on this kernel: q, k
     [B, T, Hq, K] (raw; L2-normalized in the kernel), v [B, T, H, V], beta and g [B, T, H] (or flat
     q/k/v with qkv_head_dims = (Hq, K, H, V)); returns o [B, T, H, V] ([B*H, T, V] with return_o_bh)
     and the new state [B, H, K, V] in bf16 (fp32 with QWEN_GDN_FP32_STATE=1). chunk_size, device and
     cached_masks are upstream's and unused (the kernel's chunk is CHUNK)."""
+    _check_output_gate_type(output_gate_type)
     B, T = q.shape[0], q.shape[1]
     flat = True
     if qkv_head_dims is not None:
@@ -594,6 +606,7 @@ def chunk_gated_delta_rule_seq_adapter(
         out_flat=not return_o_bh and flat,
         out_dtype=ttnn.bfloat16,
         state_dtype=ttnn.float32 if fp32_state else ttnn.bfloat16,
+        output_gate_type=output_gate_type,
     )
     if not return_o_bh:
         if flat:
@@ -607,11 +620,28 @@ def l2norm(x, eps=EPS):
     return x * torch.rsqrt((x * x).sum(-1, keepdim=True) + eps)
 
 
-def torch_recurrent(q, k, v, g, beta, state=None, scale=None, normalize=True):
+def torch_recurrent(
+    q,
+    k,
+    v,
+    g,
+    beta,
+    state=None,
+    scale=None,
+    normalize=True,
+    *,
+    gate=None,
+    norm_weight=None,
+    norm_eps=1e-6,
+    output_gate_type="silu",
+):
     """Evaluate the gated delta rule token by token in fp64 as a reference.
 
     q, k [B, T, H, K]; v [B, T, HV, V]; g, beta [B, T, HV]; state [B, HV, K, V] or None.
+    When gate ([B, T, HV*V] or [B, T, HV, V]) and norm_weight ([V]) are provided, applies
+    RMSNorm(o, norm_weight, norm_eps) * act(gate) where act is silu or sigmoid (output_gate_type).
     Returns o [B, T, HV, V] and the final state [B, HV, K, V], fp64."""
+    gate_sigmoid = _check_output_gate_type(output_gate_type)
     q, k, v, g, beta = (t.double() for t in (q, k, v, g, beta))
     B, T, H, K = q.shape
     HV, V = v.shape[2], v.shape[3]
@@ -630,6 +660,12 @@ def torch_recurrent(q, k, v, g, beta, state=None, scale=None, normalize=True):
         delta = (vt - pred) * beta[:, t][..., None]
         S = S + torch.einsum("bhk,bhv->bhkv", kt, delta)
         o[:, t] = torch.einsum("bhk,bhkv->bhv", q[:, t], S)
+    if gate is not None:
+        if norm_weight is None:
+            raise ValueError("gdn_scan.torch_recurrent: norm_weight is required when gate is supplied")
+        o = o / torch.sqrt((o * o).mean(-1, keepdim=True) + norm_eps) * norm_weight.double()
+        gd = gate.double().reshape(B, T, HV, V)
+        o = o * (torch.sigmoid(gd) if gate_sigmoid else torch.nn.functional.silu(gd))
     return o, S
 
 

@@ -19,6 +19,7 @@ The multi-row kernel in gdn_verify.py handles decode with R = 1. It computes nor
 packed group of up to 32 heads. The multi-row and single-row paths use the same arithmetic.
 """
 
+import gdn_scan
 import gdn_verify
 import ttnn
 from gdn_verify import CB, DST, UNPACK_TO_DEST, _ones, _pitch  # noqa: F401 (re-exported helpers)
@@ -47,7 +48,9 @@ def gated_delta_decode(
     memory_config=None,
     clip=None,
     conv=None,
+    output_gate_type="silu",
 ):
+    gdn_scan._check_output_gate_type(output_gate_type)
     assert list(x.shape)[-2] == 1, f"gdn_decode: one token, got {x.shape}"
     return gdn_verify.gated_delta_verify(
         x,
@@ -72,4 +75,5 @@ def gated_delta_decode(
         memory_config=memory_config,
         clip=clip,
         conv=conv,
+        output_gate_type=output_gate_type,
     )

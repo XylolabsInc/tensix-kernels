@@ -471,6 +471,7 @@ def gated_delta_verify(
     fast=None,
     state_ring=4,
     head_batch=None,
+    output_gate_type="silu",
 ):
     """Run DeltaNet, KDA, or Mamba-2 updates with optional fused convolution.
 
@@ -492,6 +493,7 @@ def gated_delta_verify(
     32 channel tiles per core, so each conv-state page has a single writer. Otherwise
     the call raises ValueError and the caller must run gdn_conv separately.
     """
+    gate_sigmoid = gdn_scan._check_output_gate_type(output_gate_type)
     device = x.device()
     H, HV, K, V = num_heads, num_v_heads, head_k_dim, head_v_dim
     kt, vt = K // TILE, V // TILE
@@ -792,7 +794,8 @@ def gated_delta_verify(
         f32s,
     ]
     compute_defines = (
-        (fx["compute"] if fold else "")
+        f"#define GATE_SIGMOID {int(gate_sigmoid)}\n"
+        + (fx["compute"] if fold else "")
         + ("#define GDN_KDA 1\n" if kda is not None else "")
         + (SSM_DEFINES if (ssm or (f32s and DN_INP32)) else "")
         + (F32S_DEFINES if f32s else "")

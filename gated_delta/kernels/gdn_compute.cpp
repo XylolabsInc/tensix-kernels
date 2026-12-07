@@ -46,6 +46,10 @@
 // Built at O2: Os can break the LLK's immediate-operand assembly.
 #pragma GCC optimize("O2")
 
+#ifndef GATE_SIGMOID
+#define GATE_SIGMOID 0
+#endif
+
 #include <cstdint>
 #include "gdn_compat.h"
 #include "api/compute/eltwise_binary_sfpu.h"
@@ -603,15 +607,20 @@ __attribute__((noinline)) void gnorm(uint32_t o, uint32_t Ct, uint32_t Vt, uint3
     DONE(cb_s2, n);
     WAIT(cb_s1, n);
     WAIT(cb_gt, n);
-    cb_reserve_back(cb_s2, n);  // silu(gate)
+    cb_reserve_back(cb_s2, n);  // silu(gate) or sigmoid(gate)
     pack_reconfig_data_format(cb_s2);
     reconfig_data_format_srca(cb_gt);
     for (uint32_t i = 0; i < n; i++) {
         gdn::copy_init(cb_gt);
         tile_regs_acquire();
         copy_tile(cb_gt, i, 0);
+#if GATE_SIGMOID
+        sigmoid_tile_init();
+        sigmoid_tile(0);
+#else
         silu_tile_init();
         silu_tile(0);
+#endif
         tile_regs_commit();
         tile_regs_wait();
         pack_tile(0, cb_s2);

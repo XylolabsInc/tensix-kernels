@@ -93,6 +93,10 @@
 // Built at O2.
 #pragma GCC optimize("O2")
 
+#ifndef GATE_SIGMOID
+#define GATE_SIGMOID 0
+#endif
+
 #include <cstdint>
 // DeviceZoneScopedN marks device profiler zones.
 #include "api/debug/kernel_profiler.hpp"
@@ -333,7 +337,7 @@ __attribute__((noinline)) void gnorm_group(uint32_t Vt, uint32_t eps, uint32_t i
         for (uint32_t d = 0; d < m; d++) {
             copy_tile(cb_gg, t0 + d, d);
         }
-        if constexpr (KDA) {  // KDA: sigmoid(gate)
+        if constexpr (KDA || GATE_SIGMOID != 0) {  // KDA or output_gate_type="sigmoid": sigmoid(gate)
             sigmoid_tile_init();
             for (uint32_t d = 0; d < m; d++) {
                 if constexpr (ITEM_ITER == 0) {
