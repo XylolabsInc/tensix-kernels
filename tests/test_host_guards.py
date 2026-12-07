@@ -14,6 +14,7 @@ import pytest
 ROOT = __import__("pathlib").Path(__file__).resolve().parents[1]
 PACKAGES = (
     "common",
+    "dense_reader",
     "lm_head_topk",
     "moe",
     "int4",
@@ -22,6 +23,8 @@ PACKAGES = (
     "gdn_scan",
     "gdn_commit",
     "prefill_glu",
+    "mhc",
+    "ple",
 )
 
 
@@ -453,4 +456,502 @@ def test_glu_refuses_circular_buffers_beyond_l1(load, monkeypatch):
     with pytest.raises(ValueError, match="free L1"):
         gm.glu_matmul(t((1, 1, 128, 512)), t((512, 1024), ttnn.bfloat8_b), t((512, 1024), ttnn.bfloat8_b),
                       t((1, 1, 128, 1088)), 0, program_config=pc(), compute_kernel_config=cc())
+    assert ttnn.generic_op.call_count == 0
+
+
+# dense_reader: bit-exact NaN-safe 32-bit SWAR top-k pre-filter oracle -----------------------------------------------
+
+
+def _bf16_order_key(u16):
+    """Exact mirror of dense_writer.cpp lines 242-247: -0 -> +0 (0x8000), all NaNs -> 0xFFFF."""
+    b = u16
+    if (b & 0x7FFF) == 0:
+        b = 0
+    elif (b & 0x7F80) == 0x7F80 and (b & 0x007F) != 0:
+        b = 0x7FFF
+    return b ^ (0x8000 | (0x7FFF & ((0 - (b >> 15)) & 0xFFFF)))
+
+
+def _swar_any_hit(w32, floor):
+    """Exact mirror of dense_writer.cpp's branchless 32-bit SWAR row pre-filter (strict k > floor)."""
+    mag = w32 & 0x7FFF7FFF
+    nan_term = (mag + 0x007F007F) & 0xFFFFFFFF
+    if floor >= 0x8000:
+        c2 = (0x7FFF - (floor - 0x8000)) * 0x00010001
+        acc = ((((mag + c2) & 0xFFFFFFFF) & (~w32 & 0xFFFFFFFF)) | nan_term) & 0xFFFFFFFF
+    else:
+        f3 = floor if floor < 0x7FFF else 0x7FFE
+        c3 = (f3 + 1) * 0x00010001
+        acc = ((~(w32 & ((mag + c3) & 0xFFFFFFFF)) & 0xFFFFFFFF) | nan_term) & 0xFFFFFFFF
+    return acc & 0x80008000
+
+
+@pytest.mark.parametrize("floor", [0x0000, 0x3F80, 0x7FFF, 0x8000, 0xBFFF, 0xFF7F, 0xFF80, 0xFFFF])
+def test_topk_swar_exhaustive_65536_oracle(floor):
+    """Exhaustive check across all 65,536 16-bit BF16 patterns in both halves of a 32-bit word: zero false rejects."""
+    # Pair every u16 with -inf (0xFF80, key 0x007F) so lane isolation is tested in both low and high halves.
+    below = 0xFF80
+    for u in range(65536):
+        is_nan = (u & 0x7FFF) > 0x7F80
+        key = _bf16_order_key(u)
+        must_keep = (key > floor) or (is_nan and floor < 0xFFFF)
+
+        # Low half = u, high half = -inf (0xFF80)
+        w_lo = u | (below << 16)
+        hit_lo = _swar_any_hit(w_lo, floor) != 0
+        if must_keep:
+            assert hit_lo, f"false reject (lo): u={u:#06x} key={key:#06x} floor={floor:#06x}"
+        elif floor >= 0x007F and not is_nan:
+            assert not hit_lo, f"unexpected false keep (lo): u={u:#06x} key={key:#06x} floor={floor:#06x}"
+
+        # High half = u, low half = -inf (0xFF80)
+        w_hi = below | (u << 16)
+        hit_hi = _swar_any_hit(w_hi, floor) != 0
+        if must_keep:
+            assert hit_hi, f"false reject (hi): u={u:#06x} key={key:#06x} floor={floor:#06x}"
+        elif floor >= 0x007F and not is_nan:
+            assert not hit_hi, f"unexpected false keep (hi): u={u:#06x} key={key:#06x} floor={floor:#06x}"
+
+
+def test_device_head_forwards_topk_swar(load, monkeypatch):
+    import torch
+
+    lmhead = load("lm_head_topk.lmhead")
+    ttnn = lmhead.ttnn
+    device = SimpleNamespace(
+        compute_with_storage_grid_size=lambda: SimpleNamespace(x=8, y=8),
+        dram_grid_size=lambda: SimpleNamespace(x=8, y=1),
+    )
+    called = {}
+    monkeypatch.setattr(
+        lmhead.linear,
+        "native_weight",
+        lambda dev, w, fmt, **kw: (
+            tensor(ttnn, (32, 32), ttnn.bfloat8_b, ttnn.TILE_LAYOUT),
+            tensor(ttnn, (1, 32), ttnn.bfloat16, ttnn.TILE_LAYOUT),
+        ),
+    )
+    monkeypatch.setattr(
+        lmhead.linear,
+        "topk_result",
+        lambda dev, *a, **kw: tensor(ttnn, (1, 1, 2, 16), ttnn.uint32, ttnn.ROW_MAJOR_LAYOUT),
+    )
+    ttnn.allocate_tensor_on_device.side_effect = lambda shape, dtype, layout, d, mc=None: tensor(
+        ttnn, (1, 1, 32, 32), dtype, layout
+    )
+
+    def fake_mm(x, w, *a, **kw):
+        called.update(kw)
+        return x
+
+    monkeypatch.setattr(lmhead.linear, "matmul", fake_mm)
+    head = lmhead.DeviceHead(device, torch.zeros(32, 32), chunks=1, k=4, topk_swar=True)
+    assert head.topk_swar is True
+    x = tensor(ttnn, (1, 1, 32, 32), ttnn.bfloat16, ttnn.TILE_LAYOUT)
+    x.device = lambda: device
+    head.logits_topk(x, rows=1)
+    assert called["topk_swar"] is True
+
+
+# mhc: packing round-trip across arbitrary bank counts & argument refusals -------------------------------------------
+
+
+@pytest.mark.parametrize("banks", [1, 2, 4, 8])
+def test_mhc_pack_down_and_up_tile_roundtrip(load, banks):
+    import torch
+
+    mhc4 = load("mhc.mhc4")
+    torch.manual_seed(banks + 100)
+    h, n = 256, 128
+    wt, nt = h // 32, n // 32
+    cpb = 2 if wt >= 2 * banks else 1
+
+    # Pack w_down_t [4 * H, N] across `banks` banks and reconstruct every 32x32 tile bit-for-bit.
+    w_down = torch.randn(4 * h, n, dtype=torch.bfloat16)
+    packed_dn, t_bank_dn = mhc4._pack_w_down_tiles(w_down, banks, cpb)
+    assert tuple(packed_dn.shape) == (1, 1, t_bank_dn * 32, banks * 32)
+    sbw = mhc4._pick_sbw(nt)
+    ns = nt // sbw
+    dn_tiles = packed_dn.reshape(t_bank_dn, 32, banks, 32).permute(0, 2, 1, 3)  # [t_bank, banks, 32, 32]
+    rebuilt_dn = torch.zeros(4, wt, nt, 32, 32, dtype=torch.bfloat16)
+    for b, (j0_b, nj_b) in enumerate(mhc4._split(wt, banks)):
+        pos = 0
+        for c_j0, nj_c in mhc4._split(nj_b, cpb):
+            if nj_c == 0:
+                continue
+            cnt = 4 * nj_c * nt
+            sub = dn_tiles[pos : pos + cnt, b].reshape(ns, 4 * nj_c, sbw, 32, 32)
+            sub = sub.permute(1, 0, 2, 3, 4).reshape(nj_c, 4, nt, 32, 32).permute(1, 0, 2, 3, 4)
+            rebuilt_dn[:, j0_b + c_j0 : j0_b + c_j0 + nj_c] = sub
+            pos += cnt
+    src_dn = w_down.reshape(4, wt, 32, nt, 32).permute(0, 1, 3, 2, 4)
+    assert torch.equal(rebuilt_dn, src_dn)
+
+    # Pack w_up_t [lowrank, 4 * H] across `banks` banks and reconstruct every 32x32 tile bit-for-bit.
+    lr = 64
+    lr_t = lr // 32
+    w_up = torch.randn(lr, 4 * h, dtype=torch.bfloat16)
+    packed_up, t_bank_up = mhc4._pack_w_up_tiles(w_up, banks)
+    assert tuple(packed_up.shape) == (1, 1, t_bank_up * 32, banks * 32)
+    up_tiles = packed_up.reshape(t_bank_up, 32, banks, 32).permute(0, 2, 1, 3)
+    rebuilt_up = torch.zeros(wt, 4, lr_t, 32, 32, dtype=torch.bfloat16)
+    for b, (j0_b, nj_b) in enumerate(mhc4._split(wt, banks)):
+        if nj_b == 0:
+            continue
+        cnt = nj_b * 4 * lr_t
+        rebuilt_up[j0_b : j0_b + nj_b] = up_tiles[:cnt, b].reshape(nj_b, 4, lr_t, 32, 32)
+    src_up = w_up.reshape(lr_t, 32, 4, wt, 32).permute(3, 2, 0, 1, 4)
+    assert torch.equal(rebuilt_up, src_up)
+
+
+def test_mhc_refusals(load):
+    import torch
+
+    mhc4 = load("mhc.mhc4")
+    ttnn = mhc4.ttnn
+    device = SimpleNamespace(
+        compute_with_storage_grid_size=lambda: SimpleNamespace(x=8, y=8),
+        dram_grid_size=lambda: SimpleNamespace(x=8, y=1),
+    )
+
+    # banks > max_banks refusal
+    w_dn = torch.zeros(4 * 256, 64, dtype=torch.bfloat16)
+    w_up = torch.zeros(64, 4 * 256, dtype=torch.bfloat16)
+    with pytest.raises(ValueError, match="banks is 8"):
+        mhc4.pack_w_down_splitk(device, w_dn, ttnn.bfloat8_b, banks=8, max_banks=4)
+    with pytest.raises(ValueError, match="banks is 8"):
+        mhc4.pack_w_up_grouped(device, w_up, ttnn.bfloat8_b, banks=8, max_banks=4)
+
+    # Bad shapes
+    with pytest.raises(ValueError, match="rows %"):
+        mhc4.pack_w_down_splitk(device, torch.zeros(100, 64), ttnn.bfloat8_b, banks=2)
+    with pytest.raises(ValueError, match="cols %"):
+        mhc4.pack_w_up_grouped(device, torch.zeros(64, 100), ttnn.bfloat8_b, banks=2)
+
+    # mhc_pre bad hc_count / dtype
+    h_bad = tensor(ttnn, (1, 1, 8, 256), ttnn.bfloat16, ttnn.TILE_LAYOUT)
+    h_bad.device = lambda: device
+    g_ok = tensor(ttnn, (1, 1, 4, 256), ttnn.bfloat16, ttnn.TILE_LAYOUT)
+    g_ok.device = lambda: device
+    with pytest.raises(ValueError, match="4"):
+        mhc4.mhc_pre(h_bad, g_ok)
+    h_f32 = tensor(ttnn, (1, 1, 4, 256), ttnn.float32, ttnn.TILE_LAYOUT)
+    h_f32.device = lambda: device
+    with pytest.raises(ValueError, match="bfloat16"):
+        mhc4.mhc_pre(h_f32, g_ok)
+    assert ttnn.generic_op.call_count == 0
+
+
+# moe: append_shared_expert & router_fused host checks ---------------------------------------------------------------
+
+
+def test_moe_append_shared_expert_bit_identity_and_refusals(load):
+    import numpy as np
+    import torch
+
+    moe8 = load("moe.moe8")
+    torch.manual_seed(7)
+    e, h, inter, banks = 4, 128, 64, 2
+    gu = torch.randn(e, h, 2 * inter)
+    dn = torch.randn(e, inter, h)
+    host_pack = moe8.pack_host(gu, dn, banks=banks)
+
+    sh_gu = torch.randn(h, 2 * inter)
+    sh_dn = torch.randn(inter, h)
+    merged = moe8.append_shared_expert(host_pack, sh_gu, sh_dn)
+
+    assert merged["E"] == e + 1
+    assert merged["table"].shape == (e + 1, 16)
+    # Experts 0..E-1 table rows and DRAM byte prefixes stay bit-for-bit identical.
+    assert np.array_equal(merged["table"][:e], host_pack["table"])
+    kt, it, tb = h // 32, inter // 32, moe8.TB
+    for b in range(banks):
+        fill_b = sum(2 * moe8.gu_pairs(ex, b, banks, it)[1] * kt * tb for ex in range(e))
+        assert np.array_equal(merged["gu_data"][b, :fill_b], host_pack["gu_data"][b, :fill_b])
+        assert int(merged["table"][e, b]) == fill_b
+    # Down bytes for experts 0..E-1 at every bank match bit-for-bit.
+    old_dn_len = host_pack["dn_data"].shape[1]
+    assert np.array_equal(merged["dn_data"][:, :old_dn_len], host_pack["dn_data"])
+
+    # Verify expert E matches exact moe8.bfp4_tiles encoding on gu and down.
+    exp_gu = moe8.bfp4_tiles(sh_gu, kblock=False).reshape(kt, 2, it, tb)
+    exp_gu = exp_gu[:, ::-1].transpose(0, 2, 1, 3).reshape(kt, 2 * it, tb)
+    exp_dn = moe8.bfp4_tiles(sh_dn, kblock=False).reshape(it, kt, tb)
+    for b in range(banks):
+        p0, pc = moe8.gu_pairs(e, b, banks, it)
+        fill_b = int(merged["table"][e, b])
+        want_gu = exp_gu[:, 2 * p0 : 2 * (p0 + pc)].reshape(-1)
+        assert np.array_equal(merged["gu_data"][b, fill_b : fill_b + want_gu.size], want_gu)
+        c0, _ = merged["dn_cols"][b]
+        for j0, jc in merged["dn_core"][b]:
+            want_dn = exp_dn[:, c0 + j0 : c0 + j0 + jc].reshape(-1)
+            off = old_dn_len + it * j0 * tb
+            assert np.array_equal(merged["dn_data"][b, off : off + want_dn.size], want_dn)
+
+    # Refusals: gu_bias=True, kblock=True, wrong shapes
+    hp_bias = dict(host_pack, gu_bias=True)
+    with pytest.raises(ValueError, match="gu_bias"):
+        moe8.append_shared_expert(hp_bias, sh_gu, sh_dn)
+    hp_kb = dict(host_pack, kblock=True)
+    with pytest.raises(ValueError, match="kblock"):
+        moe8.append_shared_expert(hp_kb, sh_gu, sh_dn)
+    with pytest.raises(ValueError, match="gate_up"):
+        moe8.append_shared_expert(host_pack, torch.zeros(h, inter), sh_dn)
+    with pytest.raises(ValueError, match="down"):
+        moe8.append_shared_expert(host_pack, sh_gu, torch.zeros(inter, h + 32))
+
+
+@pytest.mark.parametrize("banks", [1, 2, 4, 8])
+@pytest.mark.parametrize("with_shared", [False, True])
+def test_moe_router_fused_pack_roundtrip_and_refusals(load, banks, with_shared):
+    import torch
+
+    rf = load("moe.router_fused")
+    torch.manual_seed(banks * 13 + int(with_shared))
+    e, h = 64, 256
+    kt = h // 32
+    cpb = 2 if kt >= 2 * banks else 1
+    rw = torch.randn(e, h, dtype=torch.bfloat16)
+    sg = torch.randn(1, h, dtype=torch.bfloat16) if with_shared else None
+    packed, t_bank = rf._pack_router_tiles(rw, sg, banks, cpb)
+    nt = (e + (1 if with_shared else 0) + 31) // 32
+    assert tuple(packed.shape) == (1, 1, t_bank * 32, banks * 32)
+    sbw = rf._pick_sbw(nt)
+    ns = nt // sbw
+    p_tiles = packed.reshape(t_bank, 32, banks, 32).permute(0, 2, 1, 3)  # [t_bank, banks, 32, 32]
+    rebuilt = torch.zeros(kt, nt, 32, 32, dtype=torch.bfloat16)
+    for b, (k0_b, nk_b) in enumerate(rf._split(kt, banks)):
+        pos = 0
+        for c_k0, nk_c in rf._split(nk_b, cpb):
+            if nk_c == 0:
+                continue
+            cnt = nk_c * nt
+            sub = p_tiles[pos : pos + cnt, b].reshape(ns, nk_c, sbw, 32, 32)
+            sub = sub.permute(1, 0, 2, 3, 4).reshape(nk_c, nt, 32, 32)
+            rebuilt[k0_b + c_k0 : k0_b + c_k0 + nk_c] = sub
+            pos += cnt
+    full = torch.zeros(h, nt * 32, dtype=torch.bfloat16)
+    full[:, :e] = rw.t()
+    if with_shared:
+        full[:, e] = sg.reshape(h)
+    src = full.reshape(kt, 32, nt, 32).permute(0, 2, 1, 3)
+    assert torch.equal(rebuilt, src)
+
+
+def test_moe_router_fused_refusals(load):
+    import torch
+
+    rf = load("moe.router_fused")
+    device = SimpleNamespace(
+        compute_with_storage_grid_size=lambda: SimpleNamespace(x=8, y=8),
+        dram_grid_size=lambda: SimpleNamespace(x=8, y=1),
+    )
+    with pytest.raises(ValueError, match="multiple of 32"):
+        rf.pack_router_splitk(device, torch.zeros(40, 256, dtype=torch.bfloat16), banks=2)
+    with pytest.raises(ValueError, match="banks is 8"):
+        rf.pack_router_splitk(device, torch.zeros(64, 256, dtype=torch.bfloat16), banks=8, max_banks=4)
+    with pytest.raises(ValueError, match="512"):
+        rf.pack_router_splitk(device, torch.zeros(544, 256, dtype=torch.bfloat16), banks=2)
+
+
+# gated_delta: output_gate_type="sigmoid" vs "silu" & upfront validation ---------------------------------------------
+
+
+def test_gated_delta_sigmoid_vs_silu_and_refusals(load):
+    import torch
+
+    gdn_scan = load("gated_delta.gdn_scan")
+    gdn_verify = load("gated_delta.gdn_verify")
+    gdn_decode = load("gated_delta.gdn_decode")
+
+    torch.manual_seed(42)
+    b, h, t, d = 1, 2, 6, 32
+    q = torch.randn(b, h, t, d) * 0.3
+    k = torch.randn(b, h, t, d) * 0.3
+    v = torch.randn(b, h, t, d) * 0.3
+    g = -0.2 - torch.rand(b, h, t) * 0.5
+    beta = torch.sigmoid(torch.randn(b, h, t))
+    gate = torch.randn(b, h, t, d)
+    nw = 0.8 + 0.4 * torch.rand(d)
+
+    o_raw, s_raw = gdn_scan.torch_recurrent(q, k, v, g, beta)
+    o_silu, s_silu = gdn_scan.torch_recurrent(
+        q, k, v, g, beta, gate=gate, norm_weight=nw, output_gate_type="silu"
+    )
+    o_sig, s_sig = gdn_scan.torch_recurrent(
+        q, k, v, g, beta, gate=gate, norm_weight=nw, output_gate_type="sigmoid"
+    )
+    assert torch.allclose(s_silu, s_raw, atol=1e-12)
+    assert torch.allclose(s_sig, s_raw, atol=1e-12)
+    assert not torch.allclose(o_silu, o_sig, atol=1e-2)
+
+    # Exact float64 formula check
+    r64 = o_raw.to(torch.float64)
+    inv = torch.rsqrt((r64 * r64).mean(dim=-1, keepdim=True) + 1e-6)
+    normed = r64 * inv * nw.to(torch.float64)
+    want_silu = normed * torch.nn.functional.silu(gate.to(torch.float64))
+    want_sig = normed * torch.sigmoid(gate.to(torch.float64))
+    assert (o_silu.to(torch.float64) - want_silu).abs().max().item() < 1e-12
+    assert (o_sig.to(torch.float64) - want_sig).abs().max().item() < 1e-12
+
+    # Unknown output_gate_type raises ValueError before any device allocation
+    with pytest.raises(ValueError, match="output_gate_type"):
+        gdn_scan.torch_recurrent(q, k, v, g, beta, output_gate_type="gelu")
+    with pytest.raises(ValueError, match="output_gate_type"):
+        gdn_scan.gated_delta_rule(None, None, None, None, None, num_heads=2, num_v_heads=2, output_gate_type="gelu")
+    with pytest.raises(ValueError, match="output_gate_type"):
+        gdn_scan.chunk_gated_delta_rule_seq_adapter(None, None, None, None, None, output_gate_type="gelu")
+    with pytest.raises(ValueError, match="output_gate_type"):
+        gdn_verify.gated_delta_verify(None, None, None, None, None, num_heads=2, num_v_heads=2, output_gate_type="gelu")
+    with pytest.raises(ValueError, match="output_gate_type"):
+        gdn_decode.gated_delta_decode(None, None, None, None, num_heads=2, num_v_heads=2, output_gate_type="gelu")
+    assert gdn_scan.ttnn.generic_op.call_count == 0
+    assert gdn_scan.ttnn.allocate_tensor_on_device.call_count == 0
+
+
+# ple: INT2-b32 MSE, 640 B page layout, exhaustive BF16 integer unpack oracle, ngram EOS continuity & refusals -------
+
+
+def test_ple_int2_pack_dequant_mse_and_pages(load):
+    import torch
+
+    pg = load("ple.gather")
+    torch.manual_seed(99)
+    n = 37  # non-multiple of 16 -> 3 pages (48 rows, last 11 zero-padded)
+    w = torch.randn(n, 128).to(torch.bfloat16)
+    packed, scales = pg.pack_ple_int2_b32_sym(w)
+    assert packed.shape == (n, 8) and packed.dtype == torch.int32
+    assert scales.shape == (n, 4) and scales.dtype == torch.bfloat16
+
+    dq = pg.dequant_ple_int2_b32_sym(packed, scales)
+    assert dq.shape == (n, 128) and dq.dtype == torch.bfloat16
+    mse = float(((dq.float() - w.float()) ** 2).mean())
+    # 2-bit symmetric Gaussian Lloyd-Max optimum is ~0.118; 3-iter ALS with block-32 scales beats 0.14 easily.
+    assert mse < 0.14, f"INT2-b32 MSE too high: {mse:.6f}"
+
+    pages = pg.pack_ple_int2_pages(packed, scales)
+    assert pages.shape == (3, 160) and pages.dtype == torch.int32
+    assert pages.element_size() * pages.shape[1] == 640
+    flat_rows = pages.reshape(48, 10)
+    assert torch.equal(flat_rows[:n, :8], packed)
+    assert torch.equal(flat_rows[:n, 8:10], scales.view(torch.int32))
+    assert (flat_rows[n:] == 0).all()
+
+
+def test_ple_int2_integer_bf16_unpack_exhaustive_65536():
+    """Verify ple_gather_int2.cpp's integer RNE mul_half_bf16 / mul_1p5_bf16 matches torch BF16 bit-for-bit."""
+    import torch
+
+    def mul_half_bf16(s):
+        sign = s & 0x8000
+        exp = (s >> 7) & 0xFF
+        mant = s & 0x7F
+        if exp == 0xFF:
+            return (s | 0x0040) if mant else s
+        if exp > 1:
+            return sign | ((exp - 1) << 7) | mant
+        m = (0x80 | mant) if exp == 1 else mant
+        h = m >> 1
+        if (m & 3) == 3:
+            h += 1
+        return sign | h
+
+    def mul_1p5_bf16(s):
+        sign = s & 0x8000
+        exp = (s >> 7) & 0xFF
+        mant = s & 0x7F
+        if exp == 0xFF:
+            return (s | 0x0040) if mant else s
+        if exp == 0:
+            v = 3 * mant
+            q = v >> 1
+            if (v & 1) and (q & 1):
+                q += 1
+            return sign | q
+        m = 0x80 | mant
+        v = 3 * m
+        if v < 512:
+            q = v >> 1
+            if (v & 1) and (q & 1):
+                q += 1
+            return sign | (exp << 7) | (q & 0x7F)
+        if exp == 254:
+            return sign | 0x7F80
+        q = v >> 2
+        rem = v & 3
+        if rem > 2 or (rem == 2 and (q & 1)):
+            q += 1
+        return sign | ((exp + 1) << 7) | (q & 0x7F)
+
+    all_u16 = torch.arange(65536, dtype=torch.int32).to(torch.uint16)
+    bf16_vals = all_u16.view(torch.bfloat16)
+    ref_half = (bf16_vals.float() * 0.5).to(torch.bfloat16).view(torch.uint16).to(torch.int32).tolist()
+    ref_1p5 = (bf16_vals.float() * 1.5).to(torch.bfloat16).view(torch.uint16).to(torch.int32).tolist()
+
+    for u in range(65536):
+        is_nan = (u & 0x7FFF) > 0x7F80
+        gh = mul_half_bf16(u)
+        gt = mul_1p5_bf16(u)
+        if is_nan:
+            assert (gh & 0x7FFF) > 0x7F80 and (gt & 0x7FFF) > 0x7F80
+        else:
+            assert gh == ref_half[u], f"mul_half mismatch at {u:#06x}: got {gh:#06x}, want {ref_half[u]:#06x}"
+            assert gt == ref_1p5[u], f"mul_1p5 mismatch at {u:#06x}: got {gt:#06x}, want {ref_1p5[u]:#06x}"
+
+
+def test_ple_ngram_row_ids_eos_continuity(load):
+    import torch
+
+    pg = load("ple.gather")
+    mults = [2654435761, -7046029254386353131, 6364136223846793005]
+    vocabs = [101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179]
+    offsets = [i * 200 for i in range(16)]
+    eos = 2
+    tokens = [10, 20, 30, eos, 40, 50, eos, eos, 60, 70]
+
+    full_ids, full_ctx = pg.ngram_row_ids(tokens, mults, vocabs, offsets, eos_token_id=eos)
+    assert full_ids.shape == (len(tokens), 16) and full_ids.dtype == torch.int64
+    assert full_ctx == (60, 70)
+
+    # Multi-token prefill split into [0:5] + step-by-step decode [5:10] must be bit-for-bit identical.
+    pre_ids, ctx = pg.ngram_row_ids(tokens[:5], mults, vocabs, offsets, eos_token_id=eos)
+    dec_rows = [pre_ids]
+    for tok in tokens[5:]:
+        step_ids, ctx = pg.ngram_row_ids([tok], mults, vocabs, offsets, eos_token_id=eos, prev_context=ctx)
+        dec_rows.append(step_ids)
+    assert torch.equal(torch.cat(dec_rows, dim=0), full_ids)
+    assert ctx == full_ctx
+
+    # Token immediately after EOS must get identical 3-gram heads to a fresh sequence starting with that token.
+    fresh_40, _ = pg.ngram_row_ids([40], mults, vocabs, offsets, eos_token_id=eos)
+    assert torch.equal(full_ids[4], fresh_40[0])
+    # And all IDs fall in [offset[h], offset[h] + vocab[h]).
+    for h in range(16):
+        col = full_ids[:, h]
+        assert (col >= offsets[h]).all() and (col < offsets[h] + vocabs[h]).all()
+
+
+def test_ple_refusals(load):
+    pg = load("ple.gather")
+    tr = load("ple.tok_ring")
+    ttnn = pg.ttnn
+    device = SimpleNamespace(
+        compute_with_storage_grid_size=lambda: SimpleNamespace(x=8, y=8),
+        dram_grid_size=lambda: SimpleNamespace(x=8, y=1),
+    )
+    dp = tensor(ttnn, (8, 160), ttnn.uint32, ttnn.ROW_MAJOR_LAYOUT)
+    with pytest.raises(ValueError, match="divisible by 16"):
+        pg.PleTable(device, dp, 128, sharded_pages=dp, sharded_rows=10)
+    with pytest.raises(ValueError, match="sharded_bank_id"):
+        pg.PleTable(device, dp, 128, sharded_pages=dp, sharded_rows=16, sharded_bank_id=8)
+    tbl = pg.PleTable(device, dp, 128)
+    tok = tensor(ttnn, (1, 1), ttnn.uint32, ttnn.ROW_MAJOR_LAYOUT)
+    with pytest.raises(ValueError, match="meta"):
+        pg.ple_gather_int2(tbl, tok, seq_len=1, hash_mode=True)
+    with pytest.raises(ValueError, match="seq_len=1"):
+        pg.ple_gather_int2(tbl, tok, seq_len=2, hash_mode=True)
+    with pytest.raises(ValueError, match="rows"):
+        tr.history(device, 0)
+    with pytest.raises(ValueError, match="limit"):
+        tr.advance(dp, dp, dp, dp, -1)
     assert ttnn.generic_op.call_count == 0
