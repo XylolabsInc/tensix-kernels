@@ -26,7 +26,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 |---|---|---|---|---|---|
 | `.gitignore` | ours |  | 0 | 0 | ignore patterns |
 | `AGENTS.md` | ours |  | 122 | 0 | instructions for coding agents |
-| `CHANGELOG.md` | ours |  | 39 | 0 | release notes |
+| `CHANGELOG.md` | ours |  | 43 | 0 | release notes |
 | `CLAUDE.md` | ours |  | 0 | 0 | symbolic link to AGENTS.md |
 | `README.md` | ours |  | 49 | 1 | documentation |
 | `RUNNING.md` | ours |  | 52 | 0 | documentation |
@@ -47,7 +47,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `common/kernels/split.h` | ours |  | 19 | 1 | the split loaders' chunk pattern |
 | `common/source.py` | ours |  | 18 | 1 | kernel source loader (header inlining) |
 | `common/testing.py` | ours |  | 21 | 2 |  |
-| `conftest.py` | ours |  | 5 | 4 |  |
+| `conftest.py` | ours |  | 7 | 4 |  |
 | `dense_reader/README.md` | ours |  | 28 | 0 | documentation |
 | `dense_reader/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
 | `dense_reader/kernels/dense_compute.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp` | 190 | 10 | the matmul loop follows tt-metal's `bmm_large_block_zm_fused_bias_activation.cpp` |
@@ -111,13 +111,13 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `gated_delta/tests/check_rows.py` | ours |  | 106 | 5 | Compare multi-row verification with chained decode steps and an fp64 recurrence |
 | `gated_delta/tests/check_ssm.py` | ours |  | 85 | 5 | Compare Mamba-2 decode and verification with an fp64 SSM recurrence |
 | `hub/README.md` | ours |  | 17 | 0 | documentation |
-| `hub/dense-reader/CARD.md` | ours |  | 25 | 0 | the kernel card (documentation) |
+| `hub/dense-reader/CARD.md` | ours |  | 27 | 0 | the kernel card (documentation) |
 | `hub/dense-reader/build.toml` | ours |  | 3 | 0 | kernel-builder's build configuration |
-| `hub/dense-reader/example.py` | ours |  | 15 | 2 | a runnable example |
+| `hub/dense-reader/example.py` | ours |  | 17 | 2 | a runnable example |
 | `hub/dense-reader/flake.lock` | ours |  | 16 | 0 | written by Nix: the pinned revisions of kernel-builder and its inputs |
 | `hub/dense-reader/flake.nix` | ours |  | 4 | 0 | the Nix flake kernel-builder builds, in the form of kernel-builder's template |
 | `hub/dense-reader/tests/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
-| `hub/dense-reader/tests/test_dense_reader.py` | ours |  | 61 | 8 | loads the kernel with `kernels.get_kernel`; its references are the repository tests' |
+| `hub/dense-reader/tests/test_dense_reader.py` | ours |  | 63 | 8 | loads the kernel with `kernels.get_kernel`; its references are the repository tests' |
 | `hub/dense-reader/torch-ext/dense_reader/__init__.py` | ours |  | 73 | 4 | the kernel's entry points (torch tensors in and out) |
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/__init__.py` | ours |  | 2 | 1 | package marker of the copy (written by `hub/sync.py`) |
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/common/__init__.py` | ours |  | 2 | 1 | a copy of `common/__init__.py` (`hub/sync.py`) |
@@ -131,13 +131,13 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/dense_wload.h` | ours |  | 54 | 2 | a copy of `dense_reader/kernels/dense_wload.h` (`hub/sync.py`) |
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/dense_writer.cpp` | ours |  | 153 | 3 | a copy of `dense_reader/kernels/dense_writer.cpp` (`hub/sync.py`) |
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/linear.py` | ours |  | 497 | 8 | a copy of `dense_reader/linear.py`, its imports made relative (`hub/sync.py`) |
-| `hub/lm-head-topk/CARD.md` | ours |  | 25 | 0 | the kernel card (documentation) |
+| `hub/lm-head-topk/CARD.md` | ours |  | 27 | 0 | the kernel card (documentation) |
 | `hub/lm-head-topk/build.toml` | ours |  | 3 | 0 | kernel-builder's build configuration |
-| `hub/lm-head-topk/example.py` | ours |  | 16 | 2 | a runnable example |
+| `hub/lm-head-topk/example.py` | ours |  | 18 | 2 | a runnable example |
 | `hub/lm-head-topk/flake.lock` | ours |  | 16 | 0 | written by Nix: the pinned revisions of kernel-builder and its inputs |
 | `hub/lm-head-topk/flake.nix` | ours |  | 4 | 0 | the Nix flake kernel-builder builds, in the form of kernel-builder's template |
 | `hub/lm-head-topk/tests/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
-| `hub/lm-head-topk/tests/test_lm_head_topk.py` | ours |  | 51 | 6 | loads the kernel with `kernels.get_kernel`; its references are the repository tests' |
+| `hub/lm-head-topk/tests/test_lm_head_topk.py` | ours |  | 53 | 6 | loads the kernel with `kernels.get_kernel`; its references are the repository tests' |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/__init__.py` | ours |  | 63 | 2 | the kernel's entry points (torch tensors in and out) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/__init__.py` | ours |  | 2 | 1 | package marker of the copy (written by `hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/common/__init__.py` | ours |  | 2 | 1 | a copy of `common/__init__.py` (`hub/sync.py`) |
@@ -158,13 +158,13 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/kernels/head_pick_records.cpp` | ours |  | 75 | 4 | a copy of `lm_head_topk/kernels/head_pick_records.cpp` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/kernels/head_pick_writer.cpp` | ours |  | 44 | 3 | a copy of `lm_head_topk/kernels/head_pick_writer.cpp` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/lmhead.py` | ours |  | 124 | 2 | a copy of `lm_head_topk/lmhead.py`, its imports made relative (`hub/sync.py`) |
-| `hub/moe/CARD.md` | ours |  | 25 | 0 | the kernel card (documentation) |
+| `hub/moe/CARD.md` | ours |  | 27 | 0 | the kernel card (documentation) |
 | `hub/moe/build.toml` | ours |  | 2 | 0 | kernel-builder's build configuration |
-| `hub/moe/example.py` | ours |  | 18 | 2 | a runnable example |
+| `hub/moe/example.py` | ours |  | 19 | 2 | a runnable example |
 | `hub/moe/flake.lock` | ours |  | 16 | 0 | written by Nix: the pinned revisions of kernel-builder and its inputs |
 | `hub/moe/flake.nix` | ours |  | 4 | 0 | the Nix flake kernel-builder builds, in the form of kernel-builder's template |
 | `hub/moe/tests/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
-| `hub/moe/tests/test_moe.py` | ours |  | 74 | 8 | loads the kernel with `kernels.get_kernel`; its references are the repository tests' |
+| `hub/moe/tests/test_moe.py` | ours |  | 75 | 8 | loads the kernel with `kernels.get_kernel`; its references are the repository tests' |
 | `hub/moe/torch-ext/moe/__init__.py` | ours |  | 114 | 8 | the kernel's entry points (torch tensors in and out) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/__init__.py` | ours |  | 2 | 1 | package marker of the copy (written by `hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/common/__init__.py` | ours |  | 2 | 1 | a copy of `common/__init__.py` (`hub/sync.py`) |
