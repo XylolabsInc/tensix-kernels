@@ -26,6 +26,8 @@
   states read into a ring by the writer; bit for bit with the existing path, which still runs any other call.
 
 ### Fixed
+- `pytest -s .` at the root leaves `hub/` out: the Hub projects' `tests` packages collided there and stopped the
+  collection, so none of the package suites ran.
 - The Hub cards, examples and tests pass `trust_remote_code=[repo]` to `get_kernel`: kernels 0.19 refuses a kernel
   of a publisher the Hub does not mark trusted, which Xylolabs is not.
 - `lm_head_topk` clears the record slots a call with a smaller plan no longer writes, so an earlier call's logits cannot win.

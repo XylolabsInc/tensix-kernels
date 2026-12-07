@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Xylolabs
-"""pytest: the repository root on sys.path and one device for the session (the tests' `device` argument)."""
+"""pytest: the repository root on sys.path, hub/ left out, and one device for the session (the tests' `device`
+argument)."""
 
 import sys
 from pathlib import Path
@@ -8,6 +9,10 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+# hub/ holds the Kernel Hub projects: their tests load a kernel-builder build through kernels.get_kernel and run from
+# their own directories (hub/README.md), and their `tests` packages would collide here
+collect_ignore = ["hub"]
 
 
 @pytest.fixture(scope="session")
