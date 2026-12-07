@@ -65,6 +65,7 @@ class DeviceHead:
         valid=None,
         token_map=None,
         l1x=True,
+        topk_swar=None,
         **opts,
     ):
         """weight: the head [vocab, dim] (torch; kept on the host in bf16 for a host rescore). chunks: vocabulary
@@ -102,6 +103,7 @@ class DeviceHead:
         grid = device.compute_with_storage_grid_size()
         self.slots = grid.x * grid.y  # records per block: at least the cores of any plan
         self.device, self.fmt, self.step, self.k, self.opts = device, fmt, step, k, opts
+        self.topk_swar = topk_swar
         self.vocab, self.dim, self.top = vocab, dim, top
         self.results = {}  # rows -> the top-k result tensor
         self.y = None  # the matmuls' placeholder output
@@ -162,7 +164,7 @@ class DeviceHead:
         for b, (tw, ts) in enumerate(self.blocks):
             spec = {"r": r, "k": self.k, "rows": rows, "slot0": b * self.slots}
             spec |= {"base": b * self.step, "n": self.step, "write_y": False}
-            linear.matmul(xb, tw, ts, topk=spec, out=self.y, **self.opts)
+            linear.matmul(xb, tw, ts, topk=spec, topk_swar=self.topk_swar, out=self.y, **self.opts)
         if self.rows_t is not None:
             # the rescore and the pick on the device: one output page a row, the same tensor every step
             self.picks[rows] = head_pick.pick(

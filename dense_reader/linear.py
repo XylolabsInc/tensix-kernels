@@ -77,6 +77,8 @@ REQ_TILES = 0
 GLU_ROWS = True
 # the top-k result tensor as bfloat16 (the same bytes as the uint32 words the writers write; False: uint32)
 RECORDS_BF16 = False
+# branchless 32-bit SWAR whole-row pre-filter in the top-k writer (bit-for-bit identical to the scalar scan)
+TOPK_SWAR = False
 # programs cached by everything that shapes them (a hit only rewrites the tensors' addresses)
 CACHE = True
 # a line per planned shape on stdout
@@ -580,6 +582,7 @@ def matmul(
     fidelity="hifi2",
     full_sync=False,
     topk=None,
+    topk_swar=None,
     out=None,
     col0=0,
     w_up=None,
@@ -736,6 +739,7 @@ def matmul(
                     full_sync,
                     p["split"],
                     topk,
+                    topk_swar=TOPK_SWAR if topk_swar is None else bool(topk_swar),
                     ycol0=col0,
                     w2=w_up,
                     act=act,
@@ -847,6 +851,7 @@ def _launch(
     full_sync,
     split,
     topk=None,
+    topk_swar=False,
     ycol0=0,
     w2=None,
     act=0,
@@ -872,6 +877,7 @@ def _launch(
             topk["slot0"],
             topk["base"],
             topk["n"],
+            bool(topk_swar),
         )
     key = (
         (
@@ -971,6 +977,7 @@ def _launch(
     for t in (y, w, topk["r"] if tk else y, res if res is not None else y):  # (y's accessor in the unused slots)
         writer_ct.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
     writer_ct.append(p["SEGS"])
+    writer_ct.append(int(bool(topk_swar)) if tk else 0)
     if tk:
         cbs.append(cb(7, ttnn.bfloat16, max(64, 8 * tk[0] * tk[1]), 1))
     gmode = 2 if p["glu2"] else glu

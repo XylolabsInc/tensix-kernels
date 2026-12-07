@@ -251,5 +251,80 @@ def test_plan_counts_the_residual_cb(device):
     )
 
 
+def test_topk_swar_bitwise(device):
+    """topk_swar=True against topk_swar=False bit-for-bit across rows and edge input regimes."""
+    k, n, kk = 256, 2048, 8
+    grid = device.compute_with_storage_grid_size()
+    tw, _ = linear.native_weight(device, matrix(n, k, 41), ttnn.bfloat16)
+    g = torch.Generator().manual_seed(42)
+
+    # Regimes: random, all-negative, all-zero, overflow +/-inf, ties, NaN-injected
+    def make_x_regime(rows, regime):
+        if regime == "random":
+            x = torch.randn(rows, k, generator=g).to(torch.bfloat16)
+        elif regime == "all_negative":
+            w_neg = -torch.ones(n, k, dtype=torch.bfloat16) * 0.05
+            tw_loc, _ = linear.native_weight(device, w_neg, ttnn.bfloat16)
+            x = (torch.rand(rows, k, generator=g) + 0.5).to(torch.bfloat16)
+            return x, tw_loc
+        elif regime == "all_zero":
+            x = torch.zeros(rows, k, dtype=torch.bfloat16)
+        elif regime == "overflow_inf":
+            x = torch.randn(rows, k, generator=g) * 1e37
+            x = x.to(torch.bfloat16)
+        elif regime == "ties":
+            w_tie = matrix(n, k, 43)
+            w_tie[1::2] = w_tie[0::2]
+            tw_loc, _ = linear.native_weight(device, w_tie, ttnn.bfloat16)
+            x = torch.randn(rows, k, generator=g).to(torch.bfloat16)
+            return x, tw_loc
+        elif regime == "nan_injected":
+            x = torch.randn(rows, k, generator=g).to(torch.bfloat16)
+            x[0, 0] = float("nan")
+            if rows > 1:
+                x[rows - 1, 1] = float("-inf")
+        else:
+            raise ValueError(regime)
+        return x, None
+
+    for rows in (1, 3, 4, 8):
+        x = torch.randn(rows, k, generator=g).to(torch.bfloat16)
+        tx = ttnn.from_torch(
+            x.reshape(1, 1, rows, k), dtype=ttnn.bfloat16, layout=ttnn.TILE_LAYOUT, device=device
+        )
+        r0 = linear.topk_result(device, grid.x * grid.y, rows, kk)
+        r1 = linear.topk_result(device, grid.x * grid.y, rows, kk)
+        s0 = {"r": r0, "k": kk, "rows": rows, "slot0": 0, "base": 0, "n": n, "write_y": False}
+        s1 = {"r": r1, "k": kk, "rows": rows, "slot0": 0, "base": 0, "n": n, "write_y": False}
+        linear.matmul(tx, tw, None, topk=s0, topk_swar=False)
+        linear.matmul(tx, tw, None, topk=s1, topk_swar=True)
+        h0 = ttnn.to_torch(r0).contiguous().view(torch.int16)
+        h1 = ttnn.to_torch(r1).contiguous().view(torch.int16)
+        same(f"topk_swar rows {rows} random: raw records", h1, h0)
+        ttnn.deallocate(r0)
+        ttnn.deallocate(r1)
+
+    rows = 4
+    for regime in ("all_negative", "all_zero", "overflow_inf", "ties", "nan_injected"):
+        x, tw_loc = make_x_regime(rows, regime)
+        w_use = tw_loc if tw_loc is not None else tw
+        tx = ttnn.from_torch(
+            x.reshape(1, 1, rows, k), dtype=ttnn.bfloat16, layout=ttnn.TILE_LAYOUT, device=device
+        )
+        r0 = linear.topk_result(device, grid.x * grid.y, rows, kk)
+        r1 = linear.topk_result(device, grid.x * grid.y, rows, kk)
+        s0 = {"r": r0, "k": kk, "rows": rows, "slot0": 0, "base": 0, "n": n, "write_y": False}
+        s1 = {"r": r1, "k": kk, "rows": rows, "slot0": 0, "base": 0, "n": n, "write_y": False}
+        linear.matmul(tx, w_use, None, topk=s0, topk_swar=False)
+        linear.matmul(tx, w_use, None, topk=s1, topk_swar=True)
+        h0 = ttnn.to_torch(r0).contiguous().view(torch.int16)
+        h1 = ttnn.to_torch(r1).contiguous().view(torch.int16)
+        same(f"topk_swar regime {regime}: raw records", h1, h0)
+        ttnn.deallocate(r0)
+        ttnn.deallocate(r1)
+        if tw_loc is not None:
+            ttnn.deallocate(tw_loc)
+
+
 if __name__ == "__main__":
     sys.exit(main(globals()))

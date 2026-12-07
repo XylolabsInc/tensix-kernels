@@ -48,6 +48,8 @@ void kernel_main() {
     // SEGS (> 1, a block list): the core's columns of SEGS blocks as segments in sequence (dense_reader.cpp): this RISC
     // loads its chunks of each in turn, and writes each segment's output columns at that block's place in y
     constexpr uint32_t SEGS = get_compile_time_arg_val(res_args.next_compile_time_args_offset());
+    // TOPK_SWAR: branchless 32-bit SWAR whole-row pre-filter before the scalar top-k scan (bit-identical output)
+    constexpr bool TOPK_SWAR = get_compile_time_arg_val(res_args.next_compile_time_args_offset() + 1) != 0;
     static_assert(TOPK == 0 || (MT == 1 && TROWS >= 1 && TROWS <= 16), "dense: top-k scans tile row 0");
     static_assert(TROWS * TOPK <= 64, "dense: the top-k state lives on the writer's stack");
     // at function scope: inside the GLU branch it would fire for every top-k build (a static_assert in a discarded
@@ -192,6 +194,42 @@ void kernel_main() {
                     const uint32_t cn = g0 >= n_elems ? 0 : (n_elems - g0 < 32 ? n_elems - g0 : 32);
                     for (uint32_t t = 0; t < TROWS; ++t) {
                         uint32_t floor = key[t][low[t]];
+                        if constexpr (TOPK_SWAR) {
+                            if (cn == 0u) {
+                                continue;
+                            }
+                            uint32_t acc = 0u;
+                            if (floor >= 0x8000u) {
+                                const uint32_t c2 = (0x7FFFu - (floor - 0x8000u)) * 0x00010001u;
+                                for (uint32_t h = 0; h < 2; ++h) {
+                                    const uint32_t w0 = h * 128 + t * 8;
+#pragma GCC unroll 8
+                                    for (uint32_t q2 = 0; q2 < 8; ++q2) {
+                                        const uint32_t w = e[w0 + q2];
+                                        const uint32_t mag = w & 0x7FFF7FFFu;
+                                        acc |= (((mag + c2) & ~w) | (mag + 0x007F007Fu));
+                                    }
+                                }
+                            } else {
+                                // No bf16 maps to key 0x7FFF (-0.0 maps to 0x8000, -min_subnormal to 0x7FFE),
+                                // so clamping floor at 0x7FFE avoids 0 + 0x8000 falsely rejecting -0.0 when
+                                // floor == 0x7FFF while keeping zero cross-lane carry (max sum 0xFFFE).
+                                const uint32_t f3 = floor < 0x7FFFu ? floor : 0x7FFEu;
+                                const uint32_t c3 = (f3 + 1u) * 0x00010001u;
+                                for (uint32_t h = 0; h < 2; ++h) {
+                                    const uint32_t w0 = h * 128 + t * 8;
+#pragma GCC unroll 8
+                                    for (uint32_t q2 = 0; q2 < 8; ++q2) {
+                                        const uint32_t w = e[w0 + q2];
+                                        const uint32_t mag = w & 0x7FFF7FFFu;
+                                        acc |= (~(w & (mag + c3)) | (mag + 0x007F007Fu));
+                                    }
+                                }
+                            }
+                            if ((acc & 0x80008000u) == 0u) {
+                                continue;
+                            }
+                        }
                         for (uint32_t h = 0; h < 2; ++h) {        // face 0 then face 1
                             const uint32_t w0 = h * 128 + t * 8;  // the row's first word in the face
                             for (uint32_t q2 = 0; q2 < 8; ++q2) {

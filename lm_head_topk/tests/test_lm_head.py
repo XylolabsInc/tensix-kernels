@@ -163,5 +163,16 @@ def test_records_pick(device):
         h.deallocate()
 
 
+def test_topk_swar_device_head(device):
+    w = head(16)
+    rows = 4
+    x, tx = x_rows(device, rows, 17)
+    base = lmhead.DeviceHead(device, w, fmt="bfp4", chunks=CHUNKS, device_pick=True, topk_swar=False)
+    swar = lmhead.DeviceHead(device, w, fmt="bfp4", chunks=CHUNKS, device_pick=True, topk_swar=True)
+    same("DeviceHead topk_swar=True against False: tokens", swar(tx, rows), base(tx, rows))
+    base.deallocate()
+    swar.deallocate()
+
+
 if __name__ == "__main__":
     sys.exit(main(globals()))
