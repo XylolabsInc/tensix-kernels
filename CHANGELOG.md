@@ -2,6 +2,9 @@
 
 ## Unreleased
 ### Added
+- `flung/`: semi-autoregressive FLUX-style Text-DiT kernels (`flung/ops.py`, `flung/kernels/flung_*.cpp`):
+  persistent KV tail writer (`flung_kv_write`), FP32-dest fused SwiGLU split (`flung_swiglu_split`), and 6-way
+  direct `ROW_MAJOR` modulation LUT unpacker (`flung_mod_split6`), with `flung/tests/test_flung.py` and host guards.
 - `dense_reader` and `lm_head_topk`: NaN-safe 32-bit SWAR row pre-filter (`topk_swar=True`) in `dense_writer.cpp`
   that skips scalar top-k updates when a packed tile row cannot beat the running floor.
 - `gated_delta`: sigmoid output gate mode (`output_gate_type="sigmoid"`, `GATE_SIGMOID=1`) in `gdn_scan.py`,

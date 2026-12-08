@@ -159,7 +159,7 @@ Used beyond the documented kernel API; they work on tt-metal v0.83.x:
 - `_llk_unpack_reconfig_data_format_srca_impl_` with `get_local_cb_interface(get_operand_id(cb)).fifo_page_size`,
   `p_dim_stride_target` and `DataFormat::Bfp2_b` (the BFP2_b srcA switch of `ternary_matmul/kernels/t2_compute.cpp`
   and `t2m_compute.cpp`);
-- `MEM_ZEROS_BASE` and `MEM_ZEROS_SIZE` (`lm_head_topk`, `moe`, `ternary_matmul` and `attention` readers and writers);
+- `MEM_ZEROS_BASE` and `MEM_ZEROS_SIZE` (`lm_head_topk`, `moe`, `ternary_matmul`, `attention` and `flung` readers and writers);
 - the `SFPU_UNARY_CALL` and `SFPU_BINARY_CALL` macros with `ckernel::sfpu::calculate_*` functions
   (`calculate_silu`, `calculate_sfpu_binary_mul`) and `_sfpu_sigmoid_` in `common/kernels/dense_ops.h`;
 - in `gated_delta/`: `_llk_math_eltwise_unary_sfpu_params_` and `_llk_math_eltwise_binary_sfpu_params_` (the

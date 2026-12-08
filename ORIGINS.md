@@ -26,9 +26,9 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 |---|---|---|---|---|---|
 | `.gitignore` | ours |  | 0 | 0 | ignore patterns |
 | `AGENTS.md` | ours |  | 122 | 0 | instructions for coding agents |
-| `CHANGELOG.md` | ours |  | 59 | 0 | release notes |
+| `CHANGELOG.md` | ours |  | 62 | 0 | release notes |
 | `CLAUDE.md` | ours |  | 0 | 0 | symbolic link to AGENTS.md |
-| `README.md` | ours |  | 55 | 1 | documentation |
+| `README.md` | ours |  | 57 | 1 | documentation |
 | `RUNNING.md` | ours |  | 55 | 0 | documentation |
 | `attention/README.md` | ours |  | 56 | 0 | documentation |
 | `attention/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
@@ -63,6 +63,16 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `examples/moe_example.py` | ours |  | 28 | 3 | a runnable example |
 | `examples/prefill_glu_example.py` | ours |  | 27 | 4 | a runnable example |
 | `examples/ternary_matmul_example.py` | ours |  | 18 | 3 | a runnable example |
+| `flung/README.md` | ours |  | 8 | 0 | documentation |
+| `flung/__init__.py` | ours |  | 4 | 1 | FLUNG-8B kernel package exports |
+| `flung/kernels/flung_kv_write_reader.cpp` | ours |  | 24 | 4 | persistent KV tail writer reader kernel |
+| `flung/kernels/flung_kv_write_writer.cpp` | ours |  | 34 | 4 | persistent KV tail writer writer kernel |
+| `flung/kernels/flung_mod_split6_reader.cpp` | ours |  | 52 | 2 | 6-way ROW_MAJOR modulation LUT to TILE unpacker kernel |
+| `flung/kernels/flung_swiglu_split_compute.cpp` | ours |  | 23 | 7 | fused FP32-dest SwiGLU split compute kernel |
+| `flung/kernels/flung_swiglu_split_reader.cpp` | ours |  | 25 | 3 | fused SwiGLU split reader kernel |
+| `flung/kernels/flung_swiglu_split_writer.cpp` | ours |  | 17 | 5 | fused SwiGLU split writer kernel |
+| `flung/ops.py` | ours |  | 171 | 18 | host launchers for FLUNG-8B persistent KV write, fused SwiGLU split, and modulation LUT unpack |
+| `flung/tests/test_flung.py` | ours |  | 58 | 7 | device tests for FLUNG-8B kernels against bit-exact and float64 references |
 | `gated_delta/ORIGINS.md` | ours |  | n/a | n/a | documentation added to the inventory after the original comparison |
 | `gated_delta/README.md` | ours |  | 77 | 0 | documentation |
 | `gated_delta/examples/conv.py` | ours |  | 50 | 5 | a runnable example |
@@ -312,7 +322,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `ternary_matmul/kernels/t2m_writer.cpp` | ours |  | 40 | 2 |  |
 | `ternary_matmul/t2.py` | ours |  | 347 | 18 |  |
 | `ternary_matmul/tests/test_ternary.py` | ours |  | 127 | 8 |  |
-| `tests/test_host_guards.py` | ours |  | 524 | 7 | argument and cache guards run on the host with a stand-in ttnn |
+| `tests/test_host_guards.py` | ours |  | 584 | 7 | argument and cache guards run on the host with a stand-in ttnn |
 | `tests/test_origins.py` | ours |  | 23 | 4 | every tracked file is listed in ORIGINS.md exactly once |
 ## Method
 

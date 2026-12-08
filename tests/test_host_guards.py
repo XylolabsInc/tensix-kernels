@@ -25,6 +25,7 @@ PACKAGES = (
     "prefill_glu",
     "mhc",
     "ple",
+    "flung",
 )
 
 
@@ -955,3 +956,109 @@ def test_ple_refusals(load):
     with pytest.raises(ValueError, match="limit"):
         tr.advance(dp, dp, dp, dp, -1)
     assert ttnn.generic_op.call_count == 0
+
+
+# flung: persistent KV tail write, fused SwiGLU split, and 6-way modulation LUT unpack --------------------------------
+
+
+def test_flung_kv_write_guards_and_dispatch(load):
+    fl = load("flung.ops")
+    ttnn = fl.ttnn
+    ttnn.CoreCoord = lambda x, y: SimpleNamespace(x=x, y=y)
+    ttnn.TensorAccessorArgs.return_value.get_compile_time_args.return_value = [1]
+    device = SimpleNamespace(
+        compute_with_storage_grid_size=lambda: SimpleNamespace(x=8, y=8),
+    )
+
+    def mk(shape, dtype=None, layout=None):
+        t = tensor(ttnn, shape, ttnn.bfloat16 if dtype is None else dtype, ttnn.TILE_LAYOUT if layout is None else layout)
+        t.device = lambda: device
+        return t
+
+    kr = mk((1, 8, 64, 64))
+    v = mk((1, 8, 64, 64))
+    kw = mk((1, 8, 192, 64))
+    vw = mk((1, 8, 192, 64))
+
+    with pytest.raises(ValueError, match="past_len"):
+        fl.flung_kv_write(kr, v, kw, vw, past_len=-32)
+    with pytest.raises(ValueError, match="past_len"):
+        fl.flung_kv_write(kr, v, kw, vw, past_len=16)
+    with pytest.raises(ValueError, match="exceeds"):
+        fl.flung_kv_write(kr, v, kw, vw, past_len=160)
+    with pytest.raises(ValueError, match="v shape"):
+        fl.flung_kv_write(kr, mk((1, 4, 64, 64)), kw, vw, past_len=64)
+    with pytest.raises(ValueError, match="bfloat16 TILE"):
+        fl.flung_kv_write(mk((1, 8, 64, 64), dtype=ttnn.float32), v, kw, vw, past_len=64)
+    assert ttnn.generic_op.call_count == 0
+
+    fl.flung_kv_write(kr, v, kw, vw, past_len=64)
+    fl.flung_kv_write(kr, v, kw, vw, past_len=128)
+    assert ttnn.generic_op.call_count == 2
+    assert len(fl._KV_PROGRAMS) == 1
+
+
+def test_flung_swiglu_split_guards_and_dispatch(load):
+    fl = load("flung.ops")
+    ttnn = fl.ttnn
+    ttnn.CoreCoord = lambda x, y: SimpleNamespace(x=x, y=y)
+    ttnn.TensorAccessorArgs.return_value.get_compile_time_args.return_value = [1]
+    device = SimpleNamespace(
+        compute_with_storage_grid_size=lambda: SimpleNamespace(x=8, y=8),
+    )
+
+    def mk(shape, dtype=None, layout=None):
+        t = tensor(ttnn, shape, ttnn.bfloat16 if dtype is None else dtype, ttnn.TILE_LAYOUT if layout is None else layout)
+        t.device = lambda: device
+        return t
+
+    with pytest.raises(ValueError, match="width % 64"):
+        fl.flung_swiglu_split(mk((1, 1, 64, 96)))
+    with pytest.raises(ValueError, match="out shape"):
+        fl.flung_swiglu_split(mk((1, 1, 64, 256)), out=mk((1, 1, 64, 64)))
+    assert ttnn.generic_op.call_count == 0
+
+    m_gu = mk((1, 1, 64, 256))
+    out = mk((1, 1, 64, 128))
+    got = fl.flung_swiglu_split(m_gu, out=out)
+    assert got is out
+    assert ttnn.generic_op.call_count == 1
+
+
+def test_flung_mod_split6_guards_and_grid_fallback(load):
+    fl = load("flung.ops")
+    ttnn = fl.ttnn
+    ttnn.CoreCoord = lambda x, y: SimpleNamespace(x=x, y=y)
+    ttnn.TensorAccessorArgs.return_value.get_compile_time_args.return_value = [1]
+    ttnn.get_memory_view.return_value = SimpleNamespace(largest_contiguous_bytes_free_per_bank=1024 * 1024)
+
+    for gx, gy in ((8, 8), (2, 2)):
+        device = SimpleNamespace(
+            compute_with_storage_grid_size=lambda gx=gx, gy=gy: SimpleNamespace(x=gx, y=gy),
+        )
+        step = tensor(ttnn, (1, 1), ttnn.uint32, ttnn.ROW_MAJOR_LAYOUT)
+        step.device = lambda device=device: device
+        lut = tensor(ttnn, (65 * 6, 128), ttnn.bfloat16, ttnn.ROW_MAJOR_LAYOUT)
+        outs = tuple(tensor(ttnn, (1, 1, 1, 128), ttnn.bfloat16, ttnn.TILE_LAYOUT) for _ in range(6))
+
+        with pytest.raises(ValueError, match="expected 6"):
+            fl.flung_mod_split6(step, lut, outs[:5])
+        with pytest.raises(ValueError, match="uint32 ROW_MAJOR"):
+            fl.flung_mod_split6(tensor(ttnn, (1, 1), ttnn.bfloat16, ttnn.ROW_MAJOR_LAYOUT), lut, outs)
+        with pytest.raises(ValueError, match="rows % 6"):
+            fl.flung_mod_split6(step, tensor(ttnn, (7, 128), ttnn.bfloat16, ttnn.ROW_MAJOR_LAYOUT), outs)
+        with pytest.raises(ValueError, match="outs\\[0\\] shape"):
+            fl.flung_mod_split6(
+                step,
+                lut,
+                (tensor(ttnn, (1, 1, 1, 64), ttnn.bfloat16, ttnn.TILE_LAYOUT), *outs[1:]),
+            )
+
+        before = ttnn.generic_op.call_count
+        fl.flung_mod_split6(step, lut, outs)
+        fl.flung_mod_split6(step, lut, outs)
+        assert ttnn.generic_op.call_count == before + 2
+
+    ttnn.get_memory_view.return_value = SimpleNamespace(largest_contiguous_bytes_free_per_bank=4096)
+    with pytest.raises(ValueError, match="exceed free L1"):
+        fl.flung_mod_split6(step, lut, outs)

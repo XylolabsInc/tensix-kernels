@@ -28,6 +28,7 @@ tt-metal and ttnn.
 | [`gated_delta/`](gated_delta/README.md) | The linear-attention layers of hybrid models: the gated delta rule (Gated DeltaNet, with SiLU or sigmoid output gates), Kimi Delta Attention and the Mamba-2 state update, as a chunked prefill, a recurrent step of 1 to 32 rows a call with state slots for speculative verify, the causal conv with its rolling state, and a whole Mamba-2 mixer |
 | `mhc/` | 4-stream manifold Hyper-Connections (mHC) fused kernels: Sinkhorn-projected stream mixing (`mhc_pre`, `mhc_inject_pre`) and fused `down_proj` + stream residual merge (`mhc_down_up`, `mhc_down_mid`, `mhc_up_combine`) |
 | `ple/` | Per-Layer Embedding (PLE) kernels: symmetric INT2-b32 gather with n-gram hashing, fused PLE gate and dilated-conv ring decode (`ple_gate_fused`, `ple_conv_ring_add_fused`), and device-side token-ring advance (`tok_advance_ring`) |
+| [`flung/`](flung/README.md) | FLUNG-8B semi-autoregressive denoising kernels: persistent KV tail writer (`flung_kv_write`), FP32-dest fused SwiGLU split (`flung_swiglu_split`), and 6-way direct `ROW_MAJOR` modulation LUT unpacker (`flung_mod_split6`) |
 | `common/` | The kernel source loader, device helpers, compute helpers (`kernels/dense_ops.h`, `kernels/split.h`) and the test runner |
 | `examples/` | One example per package outside `gated_delta/` (which has its own) |
 | `scripts/` | `setup_ttsim.sh` (the install for running on ttsim) and `run_checks.sh` (the package suites and seven examples) |
@@ -86,6 +87,7 @@ python -s attention/tests/test_attention.py
 python -s prefill_glu/tests/test_glu_matmul.py
 python -s mhc/tests/test_mhc.py
 python -s ple/tests/test_ple.py
+python -s flung/tests/test_flung.py
 pytest -s .                       # the package suites, the origin tests and the host guard tests
 scripts/run_checks.sh             # the package suites, then seven examples (RUNNING.md)
 gated_delta/run_tests.sh          # gated_delta's checks and its four examples (gated_delta/README.md)
