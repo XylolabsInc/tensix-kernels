@@ -113,6 +113,16 @@ assert F32S in (0, 1, 2), "GDN_F32S: 0, 1 or 2"
 DN_INP32 = os.environ.get("GDN_DN_INP32", "1") != "0"
 # GDN_F32S_FULL=1 compares full-tile exp and mul_binary_tile with the narrow decay path.
 F32S_DEFINES = "#define GDN_FULL_EXP 1\n" if os.environ.get("GDN_F32S_FULL", "0") == "1" else ""
+# GDN_VF_COLD_OS compiles the compute kernel's once-a-call helpers (gates, norms, conv fold) with -Os
+# while leaving the hot per-row state-update loops at -O2 (bit-exact output, smaller TRISC code size).
+# GDN_VF_COLD_ITEMS enables -Os automatically whenever a core's item count (nh_max * R) reaches N (0: off).
+VF_COLD_OS = os.environ.get("GDN_VF_COLD_OS", "0") != "0"
+VF_COLD_ITEMS = int(os.environ.get("GDN_VF_COLD_ITEMS", "6"))
+
+
+def cold_os_enabled(R, nh_max):
+    """Whether GDN_VF_COLD_OS is active by default for a core group of nh_max * R items."""
+    return VF_COLD_OS or (VF_COLD_ITEMS > 0 and nh_max * R >= VF_COLD_ITEMS)
 
 
 # The fast path (kernels/gdn_fast_*.cpp): bytes of L1 it leaves free besides its circular buffers (a plain setting),
@@ -472,6 +482,7 @@ def gated_delta_verify(
     state_ring=4,
     head_batch=None,
     output_gate_type="silu",
+    cold_os=None,
 ):
     """Run DeltaNet, KDA, or Mamba-2 updates with optional fused convolution.
 
@@ -793,8 +804,10 @@ def gated_delta_verify(
         f32_bits(ssm_floor) if ssm_floor else 0,
         f32s,
     ]
+    use_cold_os = cold_os_enabled(R, nh_max) if cold_os is None else bool(cold_os)
     compute_defines = (
         f"#define GATE_SIGMOID {int(gate_sigmoid)}\n"
+        + ("#define GDN_VF_COLD_OS 1\n" if use_cold_os else "")
         + (fx["compute"] if fold else "")
         + ("#define GDN_KDA 1\n" if kda is not None else "")
         + (SSM_DEFINES if (ssm or (f32s and DN_INP32)) else "")

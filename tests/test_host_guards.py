@@ -1062,3 +1062,121 @@ def test_flung_mod_split6_guards_and_grid_fallback(load):
     ttnn.get_memory_view.return_value = SimpleNamespace(largest_contiguous_bytes_free_per_bank=4096)
     with pytest.raises(ValueError, match="exceed free L1"):
         fl.flung_mod_split6(step, lut, outs)
+
+
+# lm_head_topk.fast_head, moe.moe_fast, attention.prep_kv, mhc.mega, gated_delta cold_os -----------------------------
+
+
+def test_fast_head_split_encoding_and_guards(load):
+    import torch
+
+    fh = load("lm_head_topk.fast_head")
+    ttnn = fh.ttnn
+    assert fh.extended_split_arg(1.0) == 0
+    assert fh.extended_split_arg(0.0) == ((1 << 24) | 1)
+    assert fh.extended_split_arg(0.5) == 1
+    assert fh.extended_split_arg(0.60) != 0
+    assert fh.extended_split_arg(0.40) != 0
+    with pytest.raises(ValueError, match="share"):
+        fh.extended_split_arg(1.2)
+    with pytest.raises(ValueError, match="unsupported share"):
+        fh.extended_split_arg(0.98)
+
+    dev8 = banks_device(8)
+    with pytest.raises(ValueError, match="sbw"):
+        fh.pack_lmhead_subblock(dev8, torch.zeros(64, 64), sbw=2)
+    with pytest.raises(ValueError, match="banks is 9"):
+        fh.pack_lmhead_subblock(dev8, torch.zeros(64, 64), banks=9)
+    with pytest.raises(ValueError, match="dim"):
+        fh.pack_lmhead_subblock(dev8, torch.zeros(64, 48))
+    assert ttnn.generic_op.call_count == 0
+
+
+def test_moe_fast_guards_and_split(load):
+    mf = load("moe.moe_fast")
+    ttnn = mf.ttnn
+    assert mf.split_arg(1.0) == 0
+    assert mf.split_arg(0.5) == 1
+    assert mf.split_arg(0.60) != 0
+    with pytest.raises(ValueError, match="share"):
+        mf.split_arg(0.2)
+
+    dev = SimpleNamespace(
+        compute_with_storage_grid_size=lambda: SimpleNamespace(x=8, y=8),
+        dram_grid_size=lambda: SimpleNamespace(x=8, y=1),
+    )
+    x = tensor(ttnn, (1, 1, 1, 256), ttnn.bfloat16, ttnn.TILE_LAYOUT)
+    x.device = lambda: dev
+    ids = tensor(ttnn, (1, 1, 1, 32), ttnn.uint16, ttnn.TILE_LAYOUT)
+    w = tensor(ttnn, (1, 1, 1, 32), ttnn.bfloat16, ttnn.TILE_LAYOUT)
+    P_bad = {"H": 256, "I": 256, "banks": 8, "cpb": 2, "gu_bias": True, "kblock": False,
+             "dn8": False, "dn_width": 4, "dn_core": [[(0, 2), (2, 2)]] * 8}
+    with pytest.raises(ValueError, match="gu_bias"):
+        mf.gate_up_fast(x, P_bad, ids, w, 4)
+    P_dn8 = dict(P_bad, gu_bias=False, dn8=True)
+    with pytest.raises(ValueError, match="BFP4"):
+        mf.down_fast(x, P_dn8, ids, 4)
+    assert ttnn.generic_op.call_count == 0
+
+
+def test_attn_prep_kv_guards_and_dispatch(load):
+    pkv = load("attention.prep_kv")
+    ttnn = pkv.ttnn
+    ttnn.CoreCoord = lambda x, y: SimpleNamespace(x=x, y=y)
+    ttnn.TensorAccessorArgs.return_value.get_compile_time_args.return_value = [1]
+    device = SimpleNamespace(
+        compute_with_storage_grid_size=lambda: SimpleNamespace(x=8, y=8),
+    )
+
+    def mk(shape, dtype=None, layout=None):
+        t = tensor(ttnn, shape, ttnn.bfloat16 if dtype is None else dtype, ttnn.TILE_LAYOUT if layout is None else layout)
+        t.device = lambda: device
+        return t
+
+    q_src = mk((1, 1, 1, (2 * 8 + 2 * 2) * 128))
+    qw = mk((1, 1, 1, 128))
+    kw = mk((1, 1, 1, 128))
+    cos = mk((1, 1, 1, 64))
+    sin = mk((1, 1, 1, 64))
+    ck = mk((4, 2, 64, 128), dtype=ttnn.bfloat8_b)
+    cv = mk((4, 2, 64, 128), dtype=ttnn.bfloat8_b)
+    pos = mk((1,), dtype=ttnn.int32, layout=ttnn.ROW_MAJOR_LAYOUT)
+    pt = mk((1, 4), dtype=ttnn.int32, layout=ttnn.ROW_MAJOR_LAYOUT)
+
+    with pytest.raises(ValueError, match="rotary_dim"):
+        pkv.attn_prep_kv(q_src, qw, kw, cos, sin, ck, cv, pos, pt, heads=8, kv_heads=2, head_dim=128, rotary_dim=32)
+    with pytest.raises(ValueError, match="bfloat8_b"):
+        pkv.attn_prep_kv(q_src, qw, kw, cos, sin, mk((4, 2, 64, 128)), cv, pos, pt, heads=8, kv_heads=2, head_dim=128)
+    with pytest.raises(ValueError, match="fused q_src width"):
+        pkv.attn_prep_kv(mk((1, 1, 1, 512)), qw, kw, cos, sin, ck, cv, pos, pt, heads=8, kv_heads=2, head_dim=128)
+    assert ttnn.generic_op.call_count == 0
+
+    q_out, g_out = pkv.attn_prep_kv(
+        q_src, qw, kw, cos, sin, ck, cv, pos, pt, heads=8, kv_heads=2, head_dim=128, rotary_dim=64, gate_cores=4
+    )
+    assert q_out is not None and g_out is not None
+    assert ttnn.generic_op.call_count == 1
+    assert len(pkv._PROGRAMS) == 1
+
+
+def test_mhc_mega_guards_and_cold_os(load):
+    import torch
+
+    mg = load("mhc.mega")
+    ttnn = mg.ttnn
+    dev8 = banks_device(8)
+    with pytest.raises(ValueError, match="banks is 9"):
+        mg.pack_w_down_mega(dev8, torch.zeros(1024, 256), dtype=ttnn.bfloat16, banks=9)
+    with pytest.raises(ValueError, match="w_combine_2d"):
+        mg.pack_w_down_mega(dev8, torch.zeros(1024, 256), torch.zeros(1024, 2), dtype=ttnn.bfloat16, banks=8)
+    with pytest.raises(ValueError, match="router shape"):
+        mg.pack_router_mega(dev8, torch.zeros(512, 1024), torch.zeros(1, 1024), banks=8)
+    with pytest.raises(ValueError, match="H % 32"):
+        mg.pack_gamma_mega(dev8, torch.zeros(1, 1, 4, 48), banks=8)
+
+    # gated_delta cold_os helper
+    sys.path.insert(0, str(ROOT / "gated_delta"))
+    gv = load("gdn_verify")
+    assert gv.cold_os_enabled(1, 6) is True
+    assert gv.cold_os_enabled(1, 2) is (gv.VF_COLD_OS or False)
+    assert ttnn.generic_op.call_count == 0

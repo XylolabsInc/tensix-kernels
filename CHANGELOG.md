@@ -2,6 +2,21 @@
 
 ## Unreleased
 ### Added
+- `mhc/mega.py` (`mhc/kernels/mhc_mega_*.cpp`, `mhc/tests/test_mhc_mega.py`): single-dispatch 4-stream manifold
+  Hyper-Connections mega-kernel (`mhc_mega_op`, `pack_w_down_mega`, `pack_w_up_mega`, `pack_gamma_mega`,
+  `pack_router_mega`) with live-face reads, compact 256 B/tile gamma packing, local constant generation,
+  128 B Face-0 dual-NOC all-reduce, optional live-row outputs, and fused MoE router with parallel Top-K
+  (`fast_topk=2`).
+- `lm_head_topk/fast_head.py` (`lm_head_topk/kernels/fast_head_*.cpp`, `lm_head_topk/tests/test_fast_head.py`):
+  single-dispatch K-innermost TRID-ring BFP4 LM head (`pack_lmhead_subblock`, `lmhead_topk_op`, `FastDeviceHead`)
+  with NaN-safe SWAR top-k scan feeding `head_pick.pick`.
+- `moe/moe_fast.py` (`moe/kernels/moe_fast_*.cpp`, `moe/tests/test_moe_fast.py`): TRID-ring + XROWS + `split_last`
+  + compact exact-width decode ops (`gate_up_fast`, `down_fast`) consuming `moe8.pack()` tensors without repacking.
+- `attention/prep_kv.py` (`attention/kernels/prep_kv_*.cpp`, `attention/tests/test_prep_kv.py`): single-dispatch
+  decode head prep (`attn_prep_kv`) fusing Q/K RMSNorm, partial RoPE, direct DRAM Q output, direct BFP8 paged
+  KV cache update, and optional gate copy for fused or split QKV inputs.
+- `gated_delta`: `GDN_VF_COLD_OS` (`cold_os` parameter in `gdn_verify.py` and `gdn_decode.py`) compiling once-a-call
+  helpers in `gdn_verify_compute.cpp` with `-Os` while preserving bit-exact outputs.
 - `flung/`: semi-autoregressive FLUX-style Text-DiT kernels (`flung/ops.py`, `flung/kernels/flung_*.cpp`):
   persistent KV tail writer (`flung_kv_write`), FP32-dest fused SwiGLU split (`flung_swiglu_split`), and 6-way
   direct `ROW_MAJOR` modulation LUT unpacker (`flung_mod_split6`), with `flung/tests/test_flung.py` and host guards.

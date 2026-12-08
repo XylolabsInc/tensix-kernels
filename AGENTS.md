@@ -16,11 +16,11 @@ test.
 |---|---|
 | `common/` | `source.py` (kernel loader, header inlining), `device.py` (device helpers), `testing.py`, `kernels/dense_ops.h`, `kernels/split.h` |
 | `dense_reader/` | `linear.py`: `matmul`, `linear`, `native_weight`, top-k records, block lists |
-| `lm_head_topk/` | `lmhead.DeviceHead`, `head_pick` |
-| `moe/` | `moe8`: `pack`, `pack_cached`, `route`, `gate_up`, `down` and the `*_rows` forms; `moe_grouped`: chunks of more than 32 rows, each chosen expert read once |
+| `lm_head_topk/` | `lmhead.DeviceHead`, `fast_head.FastDeviceHead`, `head_pick` |
+| `moe/` | `moe8`: `pack`, `pack_cached`, `route`, `gate_up`, `down` and the `*_rows` forms; `moe_fast`: TRID-ring `gate_up_fast` and `down_fast`; `moe_grouped`: chunks of more than 32 rows, each chosen expert read once; `router_fused`: fused Split-K router |
 | `int4/` | `w4a16` |
 | `ternary_matmul/` | `t2` |
-| `attention/` | `prep`: `attention_prep` and `gated_join` (decode-step head preparation and the gated head join) |
+| `attention/` | `prep`: `attention_prep` and `gated_join`; `prep_kv`: `attn_prep_kv` (fused Q/K prep + direct DRAM Q + direct BFP8 paged KV cache update) |
 | `prefill_glu/` | `glu_matmul`: a GLU MLP's gate and up projections for prompt rows with the activation and the product fused |
 | `gated_delta/` | the gated delta rule, KDA and Mamba-2: `gdn_scan` (prefill), `gdn_verify` and `gdn_decode`, `gdn_conv`, `gdn_pconv`, `gdn_commit`, `mamba2` |
 | `examples/`, `scripts/` | one example per package outside `gated_delta/` (which has its own); `setup_ttsim.sh` and `run_checks.sh` |
@@ -159,9 +159,11 @@ Used beyond the documented kernel API; they work on tt-metal v0.83.x:
 - `_llk_unpack_reconfig_data_format_srca_impl_` with `get_local_cb_interface(get_operand_id(cb)).fifo_page_size`,
   `p_dim_stride_target` and `DataFormat::Bfp2_b` (the BFP2_b srcA switch of `ternary_matmul/kernels/t2_compute.cpp`
   and `t2m_compute.cpp`);
-- `MEM_ZEROS_BASE` and `MEM_ZEROS_SIZE` (`lm_head_topk`, `moe`, `ternary_matmul`, `attention` and `flung` readers and writers);
+- `MEM_ZEROS_BASE` and `MEM_ZEROS_SIZE` (`lm_head_topk`, `moe`, `ternary_matmul`, `attention`, `mhc`, and `flung` readers and writers);
 - the `SFPU_UNARY_CALL` and `SFPU_BINARY_CALL` macros with `ckernel::sfpu::calculate_*` functions
-  (`calculate_silu`, `calculate_sfpu_binary_mul`) and `_sfpu_sigmoid_` in `common/kernels/dense_ops.h`;
+  (`calculate_silu`, `calculate_sfpu_binary_mul`) and `_sfpu_sigmoid_` in `common/kernels/dense_ops.h`, plus
+  `llk_unpack_AB_matmul_init`, `llk_unpack_AB_matmul`, `llk_math_matmul_init`, and `llk_math_matmul` in
+  `mhc/kernels/mhc_mega_compute.cpp`;
 - in `gated_delta/`: `_llk_math_eltwise_unary_sfpu_params_` and `_llk_math_eltwise_binary_sfpu_params_` (the
   partial-tile SFPU helpers in `kernels/gdn_compat.h`), `ckernel::sfpu::calculate_softplus`, `calculate_sigmoid`,
   `calculate_silu`, `calculate_sfpu_binary`, `calculate_sfpu_binary_mul`, `calculate_rsqrt` and `calculate_clamp`,

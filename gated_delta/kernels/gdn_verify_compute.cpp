@@ -97,6 +97,14 @@
 #define GATE_SIGMOID 0
 #endif
 
+// GDN_VF_COLD_OS: build the once-a-call helpers (gates, norms, conv fold, output clamp) for size (-Os)
+// while keeping the hot per-row state-update loops at -O2. Output is bit-exact with the default build.
+#ifdef GDN_VF_COLD_OS
+#define GDN_COLD __attribute__((noinline, optimize("Os")))
+#else
+#define GDN_COLD __attribute__((noinline))
+#endif
+
 #include <cstdint>
 // DeviceZoneScopedN marks device profiler zones.
 #include "api/debug/kernel_profiler.hpp"
@@ -175,7 +183,7 @@ ALWI void norm_rsqrt(uint32_t idst) {
 
 // The kernel's output: o = A (op) B over n tiles (ew), clamped to [-c, c] in Dst before the pack
 // when CLIP is set. The binary op's init again for each group, after the previous group's clamp.
-__attribute__((noinline)) void ew_out(uint32_t a, uint32_t b, uint32_t o, uint32_t n, int op) {
+GDN_COLD void ew_out(uint32_t a, uint32_t b, uint32_t o, uint32_t n, int op) {
     if constexpr (CLIP == 0) {
         ew(a, b, o, n, op);
     } else {
@@ -213,7 +221,7 @@ __attribute__((noinline)) void ew_out(uint32_t a, uint32_t b, uint32_t o, uint32
 }
 
 // One tile: sum over each row of the Nt tiles of `sq` (matmul with the ones tile) -> o.
-__attribute__((noinline)) void rowsum(uint32_t sq, uint32_t o, uint32_t Nt) {
+GDN_COLD void rowsum(uint32_t sq, uint32_t o, uint32_t Nt) {
     cb_reserve_back(o, 1);
     pack_reconfig_data_format(o);
     reconfig_data_format(cb_ones, sq);
@@ -227,7 +235,7 @@ __attribute__((noinline)) void rowsum(uint32_t sq, uint32_t o, uint32_t Nt) {
 }
 
 // o1 = o2 = A + B over n tiles (o1 and o2 in one data format: each Dst group packed twice).
-__attribute__((noinline)) void add_twice(uint32_t a, uint32_t b, uint32_t o1, uint32_t o2, uint32_t n) {
+GDN_COLD void add_twice(uint32_t a, uint32_t b, uint32_t o1, uint32_t o2, uint32_t n) {
     cb_reserve_back(o1, n);
     cb_reserve_back(o2, n);
     pack_reconfig_data_format(o1);
@@ -254,7 +262,7 @@ __attribute__((noinline)) void add_twice(uint32_t a, uint32_t b, uint32_t o1, ui
 }
 
 // o = raw / sqrt(sum_k raw^2 + eps) (* scale), one row over Kt tiles (Ct = 1).
-__attribute__((noinline)) void l2norm1(uint32_t raw, uint32_t o, uint32_t Kt, uint32_t eps, uint32_t scale,
+GDN_COLD void l2norm1(uint32_t raw, uint32_t o, uint32_t Kt, uint32_t eps, uint32_t scale,
                                        bool scaled) {
     ew(raw, raw, cb_t4a, Kt, MUL);  // squares, fp32
     WAIT(cb_t4a, Kt);
@@ -285,7 +293,7 @@ __attribute__((noinline)) void l2norm1(uint32_t raw, uint32_t o, uint32_t Kt, ui
 
 // cb_oasm (the group's o rows, Vt tiles, consumed) and cb_gg (its gate rows, consumed) -> cb_out =
 // rmsnorm(o) * w * silu(gate), row by row on the gathered rows (Ct = 1).
-__attribute__((noinline)) void gnorm_group(uint32_t Vt, uint32_t eps, uint32_t inv_v) {
+GDN_COLD void gnorm_group(uint32_t Vt, uint32_t eps, uint32_t inv_v) {
     constexpr uint32_t o = cb_oasm;
     WAIT(o, Vt);
     ew(o, o, cb_t4a, Vt, MUL);
@@ -369,7 +377,7 @@ __attribute__((noinline)) void gnorm_group(uint32_t Vt, uint32_t eps, uint32_t i
 
 // exp(g) (SSM and F32S: g itself) into cb_dec and beta (SSM: dt) into cb_bt for a group of heads' rows, one
 // column of row 0 each: from the raw a and b with dt_bias and a_neg (RAW) or from g and beta.
-__attribute__((noinline)) void gates(bool raw) {
+GDN_COLD void gates(bool raw) {
     constexpr uint32_t ONE = 0x3f800000u, THRESHOLD = 0x41a00000u;  // 1.0, 20.0 (torch's softplus)
     WAIT(cb_gab, 2);  // the a (or g) page, then the b (or beta) page
     if constexpr (!KDA) {  // KDA: no scalar g (the decay is per channel, made per item: kda_decay)
@@ -480,7 +488,7 @@ __attribute__((noinline)) void gates(bool raw) {
 }
 
 // SSM: n tiles of `in` copied to `o` as they are (in place of the L2 norm)
-__attribute__((noinline)) void copy_block(uint32_t in, uint32_t o, uint32_t n) {
+GDN_COLD void copy_block(uint32_t in, uint32_t o, uint32_t n) {
     cb_reserve_back(o, n);
     pack_reconfig_data_format(o);
     reconfig_data_format_srca(in);
@@ -497,7 +505,7 @@ __attribute__((noinline)) void copy_block(uint32_t in, uint32_t o, uint32_t n) {
 }
 
 // The next row's gate to [0, 0]: the tile at the front of cb (2 tiles) @ L, the old one popped.
-__attribute__((noinline)) void shift_up(uint32_t cb, uint32_t li) {
+GDN_COLD void shift_up(uint32_t cb, uint32_t li) {
     cb_reserve_back(cb, 1);
     pack_reconfig_data_format(cb);
     reconfig_data_format(cb_ones, cb);
@@ -1353,7 +1361,7 @@ constexpr uint32_t cb_fa = cb_t1a, cb_fb = cb_t1b, cb_fc = cb_qk;
 constexpr int F_ADD = 0, F_MUL = 2;
 
 // o = a[ia] (op) b[ib], one tile (the inputs available; o pushed): gdn_conv_compute.cpp's binop.
-__attribute__((noinline)) void fold_binop(uint32_t a, uint32_t ia, uint32_t b, uint32_t ib, uint32_t o, int op) {
+GDN_COLD void fold_binop(uint32_t a, uint32_t ia, uint32_t b, uint32_t ib, uint32_t o, int op) {
     cb_reserve_back(o, 1);
     pack_reconfig_data_format(o);
     reconfig_data_format(a, b);
@@ -1376,7 +1384,7 @@ __attribute__((noinline)) void fold_binop(uint32_t a, uint32_t ia, uint32_t b, u
 }
 
 // silu(in[0]) -> cb_co: gdn_conv_compute.cpp's silu_out.
-__attribute__((noinline)) void fold_silu(uint32_t in) {
+GDN_COLD void fold_silu(uint32_t in) {
     cb_reserve_back(cb_co, 1);
     pack_reconfig_data_format(cb_co);
     reconfig_data_format_srca(in);
@@ -1396,7 +1404,7 @@ __attribute__((noinline)) void fold_silu(uint32_t in) {
 #define GDN_FOLD_SKIP 0  // Diagnostic skip bit 4 pushes output tiles without computing them; results are invalid.
 #endif
 template <uint32_t R>
-__attribute__((noinline)) void fold_conv() {
+GDN_COLD void fold_conv() {
     constexpr uint32_t cb_in = cb_qg, cb_w = cb_kg;
     cb_wait_front(cb_in, GDN_FOLD_WP);
     cb_wait_front(cb_w, GDN_FOLD_WT);

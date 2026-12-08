@@ -1,0 +1,514 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Xylolabs
+"""moe_fast.py: TRID-ring + XROWS + compact fast decode ops for moe8.pack() experts.
+
+Consumes the exact P = moe8.pack(...) tensors (P["gu"], P["gu_table"], P["dn"]) with zero
+repacking and zero extra DRAM, reusing moe_gu_compute.cpp / moe_dn_compute.cpp (and adding
+compact exact-width moe_fast_gu_compute.cpp for SiLU SwiGLU).
+"""
+
+from fractions import Fraction
+import sys
+from pathlib import Path
+
+import ttnn
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from common import device as dev_mod  # noqa: E402
+from common import source as src_mod  # noqa: E402
+from moe import moe8  # noqa: E402
+
+KERNELS = Path(__file__).resolve().parent / "kernels"
+TILE = dev_mod.TILE
+TB = 576
+BF_TILE = 2048
+
+_PROGRAMS = {}
+
+
+def _source(name):
+    return src_mod.load(KERNELS, name)
+
+
+def _cb(cores, index, dtype, page_size, pages):
+    return ttnn.CBDescriptor(
+        total_size=page_size * pages,
+        core_ranges=cores,
+        format_descriptors=[
+            ttnn.CBFormatDescriptor(buffer_index=index, data_format=dtype, page_size=page_size)
+        ],
+    )
+
+
+def split_arg(share):
+    """Encode reader weight-chunk share in [0.5, 0.95] or 1.0 (reader-only 0) for split.h."""
+    s = float(share)
+    if s >= 0.999:
+        return 0
+    if not 0.5 <= s <= 0.95:
+        raise ValueError(f"moe_fast: unsupported share={share!r} (use [0.5, 0.95] or 1.0)")
+    f = Fraction(1.0 - s).limit_denominator(24)
+    if f == Fraction(1, 2):
+        return 1
+    p, nw = f.denominator, f.numerator
+    pos = [(2 * i + 1) * p // (2 * nw) for i in range(nw)]
+    mask = sum(1 << q for q in pos)
+    if not (3 <= p <= 24 and nw >= 1 and (mask & 1) == 0 and (mask & (mask >> 1)) == 0 and mask != 0):
+        raise ValueError(f"moe_fast: invalid split encoding for share={share!r}")
+    return (p << 24) | mask
+
+
+def gate_up_fast(
+    x,
+    P,
+    ids,
+    w,
+    k,
+    *,
+    cpb=None,
+    kw=8,
+    ring=2,
+    share=0.5714285714285714,
+    contig=True,
+    max_req=16384,
+    xrows=0,
+    fidelity="lofi",
+    ids32=False,
+    memory_config=None,
+    act="silu",
+    swap_noc=False,
+    split_last=False,
+    compact=False,
+):
+    """Bit-exact TRID-ring decode gate_up consuming P = moe8.pack(...) (G == 1, no bias/kblock)."""
+    device = x.device()
+    H, I, banks = P["H"], P["I"], P["banks"]
+    kt, it = H // TILE, I // TILE
+    G, ncmax = moe8.gu_groups(it, banks)
+    if G != 1 or P.get("gu_bias", False) or P.get("kblock", False):
+        raise ValueError(
+            f"gate_up_fast requires G == 1 without gu_bias/kblock (got G={G}, "
+            f"gu_bias={P.get('gu_bias', False)}, kblock={P.get('kblock', False)})"
+        )
+    if not 1 <= k <= 16:
+        raise ValueError(f"gate_up_fast: k must be in 1..16, got {k!r}")
+    if kw < 1 or kt % kw != 0:
+        raise ValueError(f"gate_up_fast: kw={kw} must divide H//32={kt}")
+    if not 1 <= ring <= 4:
+        raise ValueError(f"gate_up_fast: ring must be in 1..4, got {ring!r}")
+    if fidelity not in dev_mod.FIDELITY:
+        raise ValueError(f"gate_up_fast: unknown fidelity {fidelity!r}")
+    if act not in moe8.ACTS:
+        raise ValueError(f"gate_up_fast: unknown act {act!r}")
+
+    eff_cpb = P["cpb"] if cpb is None else int(cpb)
+    if eff_cpb < 1:
+        raise ValueError(f"gate_up_fast: cpb must be >= 1, got {eff_cpb!r}")
+    sa = split_arg(share)
+    wch = ring + 1
+    mc = memory_config or ttnn.L1_MEMORY_CONFIG
+    h = ttnn.allocate_tensor_on_device(
+        ttnn.Shape([1, 1, 1, k * I]), ttnn.bfloat16, ttnn.TILE_LAYOUT, device, mc
+    )
+    work = moe8._work(device, P, eff_cpb)
+    use_split_last = bool(split_last) and eff_cpb == 2 and (k % 2 == 1)
+    use_compact = bool(compact) and (act == "silu") and (ncmax <= 8)
+
+    key = (
+        "gu_fast",
+        dev_mod.cache_device_id(device),
+        H,
+        I,
+        banks,
+        k,
+        bool(ids32),
+        kw,
+        eff_cpb,
+        ring,
+        wch,
+        sa,
+        bool(contig),
+        max_req,
+        xrows,
+        fidelity,
+        act,
+        bool(swap_noc),
+        use_split_last,
+        use_compact,
+        str(x.memory_config()),
+        str(ids.memory_config()),
+        str(w.memory_config()),
+        str(mc),
+    )
+    prog = _PROGRAMS.get(key)
+    if prog is None:
+        cores = ttnn.CoreRangeSet([ttnn.CoreRange(c, c) for c, _, _ in work])
+        max_units = -(-k // eff_cpb)
+        out_pages = max(ncmax, max_units * (ncmax // 2))
+        cbs = [
+            _cb(cores, 0, ttnn.bfloat16, BF_TILE, kt),
+            _cb(cores, 1, ttnn.bfloat4_b, TB, wch * kw * ncmax),
+            _cb(cores, 9, ttnn.bfloat16, BF_TILE, 1),
+            _cb(cores, 10, ttnn.bfloat16, BF_TILE, 1),
+            _cb(cores, 16, ttnn.bfloat16, BF_TILE, out_pages),
+        ]
+        if use_compact:
+            cbs.append(_cb(cores, 3, ttnn.bfloat16, BF_TILE, 1))
+        else:
+            cbs.append(_cb(cores, 2, ttnn.bfloat16, BF_TILE, max_units))
+        if sa != 0:
+            cbs.append(_cb(cores, 4, ttnn.bfloat4_b, TB, wch * kw * ncmax))
+
+        ct_r = [
+            kt, kw, ncmax, k, eff_cpb, banks, it, int(ids32), int(contig), sa, ring, wch, max_req, xrows,
+            int(use_split_last), int(use_compact),
+        ]
+        for t in (x, ids, w, P["gu_table"]):
+            ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
+        ct_w = [
+            ncmax, k, eff_cpb, banks, it, int(ids32), sa, kt, kw, int(contig), ring, wch, max_req,
+            int(use_split_last), int(use_compact),
+        ]
+        for t in (h, ids, P["gu_table"]):
+            ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
+        if use_compact:
+            ct_c = [kt, kw, ncmax, 2, sa]
+            c_src = _source("moe_fast_gu_compute.cpp")
+        else:
+            ct_c = [kt, kw, ncmax, 2 if moe8.ROWS_SFPU else 0, 0, sa, moe8.ACTS[act], 0, 0]
+            c_src = moe8.source("moe_gu_compute.cpp")
+
+        vcs = dev_mod.read_vcs([(c, (b,)) for c, b, _ in work])
+        rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
+        for (c, b, j), vc in zip(work, vcs):
+            units = max_units if use_split_last else len(range(j, k, eff_cpb))
+            rd[c.x][c.y] = [
+                x.buffer_address(),
+                P["gu"].buffer_address(),
+                P["gu_table"].buffer_address(),
+                ids.buffer_address(),
+                w.buffer_address(),
+                b,
+                j,
+                vc,
+            ]
+            wr[c.x][c.y] = [
+                h.buffer_address(),
+                ids.buffer_address(),
+                b,
+                j,
+                P["gu"].buffer_address(),
+                P["gu_table"].buffer_address(),
+                vc,
+            ]
+            cp[c.x][c.y] = [units]
+
+        prog = ttnn.ProgramDescriptor(
+            kernels=[
+                ttnn.KernelDescriptor(
+                    kernel_source=_source("moe_fast_gu_reader.cpp"),
+                    source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+                    core_ranges=cores,
+                    compile_time_args=ct_r,
+                    runtime_args=rd,
+                    config=ttnn.WriterConfigDescriptor() if swap_noc else ttnn.ReaderConfigDescriptor(),
+                ),
+                ttnn.KernelDescriptor(
+                    kernel_source=_source("moe_fast_gu_writer.cpp"),
+                    source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+                    core_ranges=cores,
+                    compile_time_args=ct_w,
+                    runtime_args=wr,
+                    config=ttnn.ReaderConfigDescriptor() if swap_noc else ttnn.WriterConfigDescriptor(),
+                ),
+                ttnn.KernelDescriptor(
+                    kernel_source=c_src,
+                    source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+                    core_ranges=cores,
+                    compile_time_args=ct_c,
+                    runtime_args=cp,
+                    config=ttnn.ComputeConfigDescriptor(
+                        math_fidelity=dev_mod.FIDELITY[fidelity],
+                        math_approx_mode=False,
+                        fp32_dest_acc_en=True,
+                        dst_full_sync_en=True,
+                    ),
+                ),
+            ],
+            semaphores=[],
+            cbs=cbs,
+        )
+        _PROGRAMS[key] = prog
+    else:
+        rd, wr = prog.kernels[0].runtime_args, prog.kernels[1].runtime_args
+        x_addr = x.buffer_address()
+        gu_addr = P["gu"].buffer_address()
+        tbl_addr = P["gu_table"].buffer_address()
+        ids_addr = ids.buffer_address()
+        w_addr = w.buffer_address()
+        h_addr = h.buffer_address()
+        for c, _, _ in work:
+            r_args = rd[c.x][c.y]
+            r_args[0] = x_addr
+            r_args[1] = gu_addr
+            r_args[2] = tbl_addr
+            r_args[3] = ids_addr
+            r_args[4] = w_addr
+            w_args = wr[c.x][c.y]
+            w_args[0] = h_addr
+            w_args[1] = ids_addr
+            w_args[4] = gu_addr
+            w_args[5] = tbl_addr
+
+    ttnn.generic_op([x, P["gu"], P["gu_table"], ids, w, h], prog)
+    return h
+
+
+def down_fast(
+    h,
+    P,
+    ids,
+    k,
+    *,
+    kw=8,
+    ring=2,
+    share=0.60,
+    contig=True,
+    max_req=16384,
+    xrows=1,
+    fidelity="lofi",
+    ids32=False,
+    memory_config=None,
+    swap_noc=False,
+    compact=False,
+):
+    """Bit-exact TRID-ring + XROWS decode down projection consuming P = moe8.pack(...)."""
+    device = h.device()
+    H, I, width = P["H"], P["I"], P["dn_width"]
+    if P.get("dn8", False) or P.get("kblock", False):
+        raise ValueError(
+            f"down_fast requires BFP4 non-kblock pack (got dn8={P.get('dn8', False)}, "
+            f"kblock={P.get('kblock', False)})"
+        )
+    if not 1 <= k <= 16:
+        raise ValueError(f"down_fast: k must be in 1..16, got {k!r}")
+    it = I // TILE
+    if kw < 1 or it % kw != 0:
+        raise ValueError(f"down_fast: kw={kw} must divide I//32={it}")
+    if not 1 <= ring <= 4:
+        raise ValueError(f"down_fast: ring must be in 1..4, got {ring!r}")
+    if fidelity not in dev_mod.FIDELITY:
+        raise ValueError(f"down_fast: unknown fidelity {fidelity!r}")
+
+    sa = split_arg(share)
+    wch = ring + 1
+    x_pages = (2 if sa != 0 else 1) * wch * kw
+    ncmax = max(c for core in P["dn_core"] for _, c in core)
+    mc = memory_config or ttnn.L1_MEMORY_CONFIG
+    y = ttnn.allocate_tensor_on_device(
+        ttnn.Shape([1, 1, 1, H]), ttnn.bfloat16, ttnn.TILE_LAYOUT, device, mc
+    )
+    work = moe8._work(device, P)
+    use_compact = bool(compact)
+
+    key = (
+        "dn_fast",
+        dev_mod.cache_device_id(device),
+        H,
+        I,
+        P["banks"],
+        P["cpb"],
+        k,
+        bool(ids32),
+        kw,
+        ring,
+        wch,
+        sa,
+        bool(contig),
+        max_req,
+        xrows,
+        fidelity,
+        bool(swap_noc),
+        use_compact,
+        str(h.memory_config()),
+        str(ids.memory_config()),
+        str(mc),
+    )
+    entry = _PROGRAMS.get(key)
+    if entry is None:
+        vcs = dev_mod.read_vcs([(c, (b,)) for c, b, _ in work])
+        estride = it * width * TB
+        if use_compact:
+            groups = {}
+            for item, vc in zip(work, vcs):
+                c, b, j = item
+                _, ncols = P["dn_core"][b][j]
+                groups.setdefault(ncols, []).append((c, b, j, vc))
+            cbs = []
+            kernels = []
+            grp_meta = []
+            for nc_grp in sorted(groups):
+                gitems = groups[nc_grp]
+                gcores = ttnn.CoreRangeSet([ttnn.CoreRange(c, c) for c, _, _, _ in gitems])
+                cbs.extend(
+                    [
+                        _cb(gcores, 0, ttnn.bfloat16, BF_TILE, x_pages),
+                        _cb(gcores, 1, ttnn.bfloat4_b, TB, wch * kw * nc_grp),
+                        _cb(gcores, 9, ttnn.bfloat16, BF_TILE, 1),
+                        _cb(gcores, 16, ttnn.bfloat16, BF_TILE, nc_grp),
+                    ]
+                )
+                if sa != 0:
+                    cbs.append(_cb(gcores, 4, ttnn.bfloat4_b, TB, wch * kw * nc_grp))
+                    cbs.append(_cb(gcores, 10, ttnn.bfloat16, BF_TILE, 1))
+                ct_r = [k, it, kw, nc_grp, int(ids32), int(contig), sa, ring, wch, x_pages, max_req, xrows]
+                for t in (h, ids):
+                    ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
+                ct_w = [nc_grp, sa, k, it, kw, int(contig), int(ids32), ring, wch, max_req]
+                for t in (y, ids):
+                    ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
+                full = nc_grp > 4
+                ct_c = [k * it, kw, nc_grp, 0, sa, int(full), 0]
+                rd, wr = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
+                for c, b, j, vc in gitems:
+                    b0 = P["dn_cols"][b][0]
+                    c0, ncols = P["dn_core"][b][j]
+                    coff = c0 * it * TB
+                    rd[c.x][c.y] = [
+                        h.buffer_address(), P["dn"].buffer_address(), ids.buffer_address(),
+                        b, coff, ncols, estride, vc,
+                    ]
+                    wr[c.x][c.y] = [
+                        y.buffer_address(), b0 + c0, ncols, P["dn"].buffer_address(),
+                        ids.buffer_address(), b, coff, estride, vc,
+                    ]
+                r_idx = len(kernels)
+                w_idx = r_idx + 1
+                kernels.extend(
+                    [
+                        ttnn.KernelDescriptor(
+                            kernel_source=_source("moe_fast_dn_reader.cpp"),
+                            source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+                            core_ranges=gcores,
+                            compile_time_args=ct_r,
+                            runtime_args=rd,
+                            config=ttnn.WriterConfigDescriptor() if swap_noc else ttnn.ReaderConfigDescriptor(),
+                        ),
+                        ttnn.KernelDescriptor(
+                            kernel_source=_source("moe_fast_dn_writer.cpp"),
+                            source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+                            core_ranges=gcores,
+                            compile_time_args=ct_w,
+                            runtime_args=wr,
+                            config=ttnn.ReaderConfigDescriptor() if swap_noc else ttnn.WriterConfigDescriptor(),
+                        ),
+                        ttnn.KernelDescriptor(
+                            kernel_source=moe8.source("moe_dn_compute.cpp"),
+                            source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+                            core_ranges=gcores,
+                            compile_time_args=ct_c,
+                            runtime_args=ttnn.RuntimeArgs(),
+                            config=ttnn.ComputeConfigDescriptor(
+                                math_fidelity=dev_mod.FIDELITY[fidelity],
+                                math_approx_mode=False,
+                                fp32_dest_acc_en=True,
+                                dst_full_sync_en=full,
+                            ),
+                        ),
+                    ]
+                )
+                grp_meta.append((r_idx, w_idx, [c for c, _, _, _ in gitems]))
+            entry = (ttnn.ProgramDescriptor(kernels=kernels, semaphores=[], cbs=cbs), grp_meta)
+            _PROGRAMS[key] = entry
+        else:
+            cores = ttnn.CoreRangeSet([ttnn.CoreRange(c, c) for c, _, _ in work])
+            cbs = [
+                _cb(cores, 0, ttnn.bfloat16, BF_TILE, x_pages),
+                _cb(cores, 1, ttnn.bfloat4_b, TB, wch * kw * ncmax),
+                _cb(cores, 9, ttnn.bfloat16, BF_TILE, 1),
+                _cb(cores, 16, ttnn.bfloat16, BF_TILE, ncmax),
+            ]
+            if sa != 0:
+                cbs.append(_cb(cores, 4, ttnn.bfloat4_b, TB, wch * kw * ncmax))
+                cbs.append(_cb(cores, 10, ttnn.bfloat16, BF_TILE, 1))
+
+            ct_r = [k, it, kw, ncmax, int(ids32), int(contig), sa, ring, wch, x_pages, max_req, xrows]
+            for t in (h, ids):
+                ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
+            ct_w = [ncmax, sa, k, it, kw, int(contig), int(ids32), ring, wch, max_req]
+            for t in (y, ids):
+                ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
+            full = ncmax > 4
+            ct_c = [k * it, kw, ncmax, 0, sa, int(full), 0]
+
+            rd, wr = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
+            for (c, b, j), vc in zip(work, vcs):
+                b0 = P["dn_cols"][b][0]
+                c0, ncols = P["dn_core"][b][j]
+                coff = c0 * it * TB
+                rd[c.x][c.y] = [
+                    h.buffer_address(), P["dn"].buffer_address(), ids.buffer_address(),
+                    b, coff, ncols, estride, vc,
+                ]
+                wr[c.x][c.y] = [
+                    y.buffer_address(), b0 + c0, ncols, P["dn"].buffer_address(),
+                    ids.buffer_address(), b, coff, estride, vc,
+                ]
+
+            pdesc = ttnn.ProgramDescriptor(
+                kernels=[
+                    ttnn.KernelDescriptor(
+                        kernel_source=_source("moe_fast_dn_reader.cpp"),
+                        source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+                        core_ranges=cores,
+                        compile_time_args=ct_r,
+                        runtime_args=rd,
+                        config=ttnn.WriterConfigDescriptor() if swap_noc else ttnn.ReaderConfigDescriptor(),
+                    ),
+                    ttnn.KernelDescriptor(
+                        kernel_source=_source("moe_fast_dn_writer.cpp"),
+                        source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+                        core_ranges=cores,
+                        compile_time_args=ct_w,
+                        runtime_args=wr,
+                        config=ttnn.ReaderConfigDescriptor() if swap_noc else ttnn.WriterConfigDescriptor(),
+                    ),
+                    ttnn.KernelDescriptor(
+                        kernel_source=moe8.source("moe_dn_compute.cpp"),
+                        source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+                        core_ranges=cores,
+                        compile_time_args=ct_c,
+                        runtime_args=ttnn.RuntimeArgs(),
+                        config=ttnn.ComputeConfigDescriptor(
+                            math_fidelity=dev_mod.FIDELITY[fidelity],
+                            math_approx_mode=False,
+                            fp32_dest_acc_en=True,
+                            dst_full_sync_en=full,
+                        ),
+                    ),
+                ],
+                semaphores=[],
+                cbs=cbs,
+            )
+            entry = (pdesc, [(0, 1, [c for c, _, _ in work])])
+            _PROGRAMS[key] = entry
+    else:
+        pdesc, grp_meta = entry
+        h_addr = h.buffer_address()
+        dn_addr = P["dn"].buffer_address()
+        ids_addr = ids.buffer_address()
+        y_addr = y.buffer_address()
+        for r_idx, w_idx, gcoords in grp_meta:
+            rd, wr = pdesc.kernels[r_idx].runtime_args, pdesc.kernels[w_idx].runtime_args
+            for c in gcoords:
+                r_args = rd[c.x][c.y]
+                r_args[0] = h_addr
+                r_args[1] = dn_addr
+                r_args[2] = ids_addr
+                w_args = wr[c.x][c.y]
+                w_args[0] = y_addr
+                w_args[3] = dn_addr
+                w_args[4] = ids_addr
+
+    ttnn.generic_op([h, P["dn"], ids, y], entry[0])
+    return y
