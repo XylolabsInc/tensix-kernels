@@ -26,7 +26,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 |---|---|---|---|---|---|
 | `.gitignore` | ours |  | 0 | 0 | ignore patterns |
 | `AGENTS.md` | ours |  | 124 | 0 | instructions for coding agents |
-| `CHANGELOG.md` | ours |  | 80 | 0 | release notes |
+| `CHANGELOG.md` | ours |  | 84 | 0 | release notes |
 | `CLAUDE.md` | ours |  | 0 | 0 | symbolic link to AGENTS.md |
 | `README.md` | ours |  | 61 | 1 | documentation |
 | `RUNNING.md` | ours |  | 55 | 0 | documentation |
@@ -244,7 +244,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `int4/kernels/w4dq_compute.cpp` | ours |  | 19 | 1 |  |
 | `int4/kernels/w4dq_reader.cpp` | ours |  | 32 | 2 |  |
 | `int4/kernels/w4dq_writer.cpp` | ours |  | 20 | 2 |  |
-| `int4/tests/test_int4.py` | ours |  | 49 | 4 |  |
+| `int4/tests/test_int4.py` | ours |  | 56 | 4 |  |
 | `int4/w4a16.py` | ours |  | 150 | 13 |  |
 | `lm_head_topk/README.md` | ours |  | 21 | 0 | documentation |
 | `lm_head_topk/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
@@ -383,6 +383,7 @@ imports. The token comparison below was not rerun for them.
 The files the 2026-12-07 changes add or update (35 new files across `mhc/`, `ple/`, `moe/`, `gated_delta/`, and `hub/moe/`, plus 18 updated files, `README.md`, and `CHANGELOG.md`) were counted on 2026-12-07 (both columns) against the same `tt-metal` v0.81.1 and `ttnn` 0.81.1 line index; the lines found there are license headers, include lines, calls of public APIs and loop idioms. The token comparison below was not rerun for them.
 `CHANGELOG.md` and `attention/tests/test_attention.py` were counted again on 2026-12-12 after the attention trace
 check fix (both columns), against the same `tt-metal` v0.81.1 line index.
+`CHANGELOG.md` and `int4/tests/test_int4.py` were counted again on 2026-12-12 after the int4 dequantize test fix, the same way.
 For the 0.1.3 fixes, the "Lines compared" column of every row was recounted on 2026-11-28 (`git ls-files`, lines of
 30 or more characters after whitespace normalization) and `tests/test_host_guards.py` was added. The "Lines in
 tt-metal" column and the token comparison below were not rerun: they still describe the earlier runs, and the new

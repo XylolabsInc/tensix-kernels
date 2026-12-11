@@ -8,7 +8,8 @@ Random codes in -7..7 and bf16 group scales (G = 32); x with a few outlier chann
 q * s in float32 (the device's weight exactly). Bars, relative Frobenius error and PCC above 0.9999:
 - the matmul at HiFi4: below 1 %;
 - the matmul at HiFi2 (its default fidelity): below 1 % as well;
-- the dequantized bfloat8_b weight: below 2 % (its block-float rounding).
+- the dequantized bfloat8_b weight: below 1 % and PCC above 0.9999 against TT-NN's host bfloat8_b rounding of q * s,
+  and below 2 % with PCC above 0.9998 against q * s itself (its block-float rounding).
 One loader against two (the same chunks in the same order): bit for bit.
 """
 
@@ -91,7 +92,15 @@ def test_dequantize(device):
     ts = w4a16.group_scales(device, scales)
     wd = w4a16.dequantize(wq, ts)
     got = ttnn.to_torch(wd).float().reshape(k, -1)[:, :n]
-    check("dequantized bfloat8_b weight against q * s", got, w4a16.dequantized(codes, scales).T, rel=0.02)
+    exact = w4a16.dequantized(codes, scales).T.contiguous()
+    # bfloat8_b holds q * s on its block-float grid: against TT-NN's own host rounding of the same values the device
+    # agrees to the last bit of most words, while no bfloat8_b copy of these values reaches PCC 0.9999 against q * s
+    # (the host rounding itself gives 0.99987 on a Blackhole p300c chip's case)
+    host = ttnn.to_torch(
+        ttnn.from_torch(exact.reshape(1, 1, k, n), dtype=ttnn.bfloat8_b, layout=ttnn.TILE_LAYOUT)
+    ).float().reshape(k, n)
+    check("dequantized bfloat8_b weight against q * s rounded to bfloat8_b by TT-NN", got, host, rel=0.01)
+    check("dequantized bfloat8_b weight against q * s", got, exact, rel=0.02, pcc=0.9998)
     again = w4a16.dequantize(wq, ts, out=wd)
     same("dequantize into a given output: the same tensor and values",
          ttnn.to_torch(again).float().reshape(k, -1)[:, :n], got)

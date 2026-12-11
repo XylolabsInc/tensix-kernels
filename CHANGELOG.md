@@ -66,6 +66,10 @@
   the capture: on a Blackhole p300c chip (fast dispatch, where the trace check runs) the writes inside the capture
   stopped it ("Writes are not supported during trace capture") and the unended capture failed every later case, 13
   of 13; now 13 pass. ttsim skips the trace check.
+- `int4/tests/test_int4.py` compares the dequantized bfloat8_b weight with TT-NN's own host bfloat8_b rounding of q * s
+  (below 1 %, PCC above 0.9999) and with q * s itself at PCC 0.9998: no bfloat8_b copy of these values reaches PCC
+  0.9999 against q * s (the host rounding gives 0.99987), so the test failed on a Blackhole p300c chip although the
+  device matches the host rounding (PCC 0.99997).
 - `pytest -s .` at the root leaves `hub/` out: the Hub projects' `tests` packages collided there and stopped the
   collection, so none of the package suites ran.
 - The Hub cards, examples and tests pass `trust_remote_code=[repo]` to `get_kernel`: kernels 0.19 refuses a kernel
