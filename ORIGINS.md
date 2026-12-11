@@ -26,7 +26,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 |---|---|---|---|---|---|
 | `.gitignore` | ours |  | 0 | 0 | ignore patterns |
 | `AGENTS.md` | ours |  | 124 | 0 | instructions for coding agents |
-| `CHANGELOG.md` | ours |  | 76 | 0 | release notes |
+| `CHANGELOG.md` | ours |  | 80 | 0 | release notes |
 | `CLAUDE.md` | ours |  | 0 | 0 | symbolic link to AGENTS.md |
 | `README.md` | ours |  | 61 | 1 | documentation |
 | `RUNNING.md` | ours |  | 55 | 0 | documentation |
@@ -49,7 +49,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `attention/kernels/prep_writer.cpp` | ours |  | 84 | 5 | written from the specification attention-prep.md |
 | `attention/prep.py` | ours |  | 248 | 9 | written from the specification attention-prep.md |
 | `attention/prep_kv.py` | ours |  | 169 | 22 | single-dispatch decode attention prep + direct Q + direct BFP8 paged KV update launcher |
-| `attention/tests/test_attention.py` | ours |  | 265 | 9 | its float64 reference is the one attention-prep.md gives |
+| `attention/tests/test_attention.py` | ours |  | 272 | 9 | its float64 reference is the one attention-prep.md gives |
 | `attention/tests/test_prep_kv.py` | ours |  | 75 | 3 | device parity tests for attention/prep_kv.py against float32 reference |
 | `common/__init__.py` | ours |  | 2 | 1 |  |
 | `common/device.py` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/factory/matmul_multicore_reuse_mcast_dram_sharded_program_factory.cpp` | 75 | 9 | `read_vcs` follows the read-VC assignment of tt-metal's `matmul_multicore_reuse_mcast_dram_sharded_program_factory.cpp`; the rest is ours |
@@ -381,6 +381,8 @@ gives the "Lines in tt-metal" their rows hold. A copy under `hub/*/torch-ext/*/_
 class and "Source"; its Python files differ from their sources only in the dropped sys.path line and the relative
 imports. The token comparison below was not rerun for them.
 The files the 2026-12-07 changes add or update (35 new files across `mhc/`, `ple/`, `moe/`, `gated_delta/`, and `hub/moe/`, plus 18 updated files, `README.md`, and `CHANGELOG.md`) were counted on 2026-12-07 (both columns) against the same `tt-metal` v0.81.1 and `ttnn` 0.81.1 line index; the lines found there are license headers, include lines, calls of public APIs and loop idioms. The token comparison below was not rerun for them.
+`CHANGELOG.md` and `attention/tests/test_attention.py` were counted again on 2026-12-12 after the attention trace
+check fix (both columns), against the same `tt-metal` v0.81.1 line index.
 For the 0.1.3 fixes, the "Lines compared" column of every row was recounted on 2026-11-28 (`git ls-files`, lines of
 30 or more characters after whitespace normalization) and `tests/test_host_guards.py` was added. The "Lines in
 tt-metal" column and the token comparison below were not rerun: they still describe the earlier runs, and the new

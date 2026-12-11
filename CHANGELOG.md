@@ -62,6 +62,10 @@
 - Pin tt-metal / ttnn to 0.83.0 and SFPI to 7.96.0 for the ttsim setup.
 
 ### Fixed
+- `attention/tests/test_attention.py` writes each case's inputs to the device before the trace capture and always ends
+  the capture: on a Blackhole p300c chip (fast dispatch, where the trace check runs) the writes inside the capture
+  stopped it ("Writes are not supported during trace capture") and the unended capture failed every later case, 13
+  of 13; now 13 pass. ttsim skips the trace check.
 - `pytest -s .` at the root leaves `hub/` out: the Hub projects' `tests` packages collided there and stopped the
   collection, so none of the package suites ran.
 - The Hub cards, examples and tests pass `trust_remote_code=[repo]` to `get_kernel`: kernels 0.19 refuses a kernel

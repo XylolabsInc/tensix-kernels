@@ -225,6 +225,11 @@ def dev(device, t, mc=ttnn.DRAM_MEMORY_CONFIG):
 
 def run(device, inp, mc=ttnn.L1_MEMORY_CONFIG, x=None, gate=None, **split):
     """attention_prep on inp's rows (x: other rows of the same width; gate: another layout)."""
+    return call(inp, upload(device, inp, mc, x), gate, **split)
+
+
+def upload(device, inp, mc=ttnn.L1_MEMORY_CONFIG, x=None):
+    """attention_prep's device inputs for inp's rows: (src, cos, sin, wq, wk)."""
     c = inp.c
     x = inp.x if x is None else x
     if c["split"]:
@@ -238,6 +243,13 @@ def run(device, inp, mc=ttnn.L1_MEMORY_CONFIG, x=None, gate=None, **split):
     sin = dev(device, torch.tensor(inp.sin[:T])) if R else None
     wq = dev(device, inp.wq.reshape(1, -1)) if inp.wq is not None else None
     wk = dev(device, inp.wk.reshape(1, -1)) if inp.wk is not None else None
+    return src, cos, sin, wq, wk
+
+
+def call(inp, args, gate=None, **split):
+    """attention_prep on device inputs from upload(): no host-to-device write, so a trace can capture it."""
+    c = inp.c
+    src, cos, sin, wq, wk = args
     return prep.attention_prep(
         src,
         cos,
@@ -247,7 +259,7 @@ def run(device, inp, mc=ttnn.L1_MEMORY_CONFIG, x=None, gate=None, **split):
         heads=c["H"],
         kv_heads=c["G"],
         head_dim=c["D"],
-        rotary_dim=R,
+        rotary_dim=c["R"],
         gate=gate or c["gate"],
         q_norm=c["norms"],
         k_norm=c["norms"],
@@ -255,7 +267,6 @@ def run(device, inp, mc=ttnn.L1_MEMORY_CONFIG, x=None, gate=None, **split):
         kv_from_k=c["kv_from_k"],
         **split,
     )
-
 
 def padded(t):
     """A device tensor's host copy with its tile padding."""
@@ -316,7 +327,8 @@ def check_prep(name, inp, outs):
 
 
 def trace_check(device, tag, fn, want):
-    """fn() three times from a trace against want (padded host copies), or SKIP without fast dispatch."""
+    """fn() three times from a trace against want (padded host copies), or SKIP without fast dispatch. fn must
+    not write to the device (a trace cannot capture a host-to-device write); the capture always ends."""
     if os.environ.get("TT_METAL_SLOW_DISPATCH_MODE"):
         print(f"SKIP {tag} trace: slow dispatch (ttsim); no result claimed", flush=True)
         return
@@ -325,12 +337,16 @@ def trace_check(device, tag, fn, want):
     except RuntimeError as e:
         print(f"SKIP {tag} trace: {e}; no result claimed", flush=True)
         return
-    outs = fn()
-    ttnn.end_trace_capture(device, tid, cq_id=0)
-    for i in range(3):
-        ttnn.execute_trace(device, tid, cq_id=0, blocking=True)
-        compare_outs(f"{tag} trace replay {i}", results(outs), want)
-    ttnn.release_trace(device, tid)
+    try:
+        outs = fn()
+    finally:
+        ttnn.end_trace_capture(device, tid, cq_id=0)
+    try:
+        for i in range(3):
+            ttnn.execute_trace(device, tid, cq_id=0, blocking=True)
+            compare_outs(f"{tag} trace replay {i}", results(outs), want)
+    finally:
+        ttnn.release_trace(device, tid)
 
 
 def case(device, name):
@@ -347,7 +363,8 @@ def case(device, name):
         compare_outs(f"{tag} split {split}", results(run(device, inp, **split)), base)
         # 4: a second eager call, then a trace
         compare_outs(f"{tag} second call", results(run(device, inp)), base)
-        trace_check(device, tag, lambda inp=inp: run(device, inp), base)
+        args = upload(device, inp)  # written before the capture
+        trace_check(device, tag, lambda inp=inp, args=args: call(inp, args), base)
         # 5: the source in DRAM
         compare_outs(f"{tag} DRAM source", results(run(device, inp, mc=ttnn.DRAM_MEMORY_CONFIG)), base)
         if c["blocked"]:  # the same columns permuted to "blocked"
