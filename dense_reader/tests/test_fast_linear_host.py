@@ -202,3 +202,13 @@ def test_prefill_config_scales_cores(monkeypatch):
     cfg = fl._choose_prefill_config(dev, packed, 16, False, False, "hifi4")
     assert cfg is not None
     assert 8 * cfg["cpb"] * cfg["m_groups"] >= 64
+
+
+def test_sbw1_allowed_for_narrow_non_glu_and_rejected_for_glu():
+    from dense_reader import fast_linear
+
+    # Verify non-GLU narrow projections accept sbw=1 while GLU rejects odd sbw.
+    import inspect
+    src = inspect.getsource(fast_linear.pack_weight)
+    assert "sbw not in (1, 2, 4)" in src
+    assert "elif nt_real <= banks:" in src

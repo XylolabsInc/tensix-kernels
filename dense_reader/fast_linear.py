@@ -183,10 +183,12 @@ def pack_weight(
         nt_per_bank = math.ceil(nt_real / banks)
         if glu:
             sbw = 2 if nt_per_bank <= 4 else 4
+        elif nt_real <= banks:
+            sbw = 1
         else:
             sbw = 2 if nt_per_bank <= 12 else 4
-    if sbw not in (2, 4):
-        raise ValueError(f"fast_linear: sbw must be 2 or 4, got {sbw!r}")
+    if sbw not in (1, 2, 4):
+        raise ValueError(f"fast_linear: sbw must be 1, 2, or 4, got {sbw!r}")
     if glu and sbw % 2 != 0:
         raise ValueError(f"fast_linear: GLU requires even sbw, got {sbw!r}")
 

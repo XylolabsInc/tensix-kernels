@@ -2,6 +2,8 @@
 
 ## Unreleased
 ### Added
+- `dense_reader/fast_linear.py`: added `sbw=1` subblock support and automatic `sbw=1` selection for narrow non-GLU projections (`nt_real <= banks`), distributing tiles across banks.
+- `dense_reader/kernels/fast_rmsnorm_{reader,writer}.cpp`: replaced per-word volatile L1 staging copies with a single `invalidate_l1_cache()` and memory fence before CB push and NOC writes.
 - `hub/` projects (`hub/sync.py`): updated `dense-reader`, `lm-head-topk` (adding `FastLMHead` /
   `prepare_fast_head` for `bfloat4_b`, `bfloat8_b`, `bfloat16`), and `moe` (adding `bfloat8_b`,
   `moe_fast`, `moe_relu2`, `router_fused`), and added Hugging Face Kernel Hub projects for

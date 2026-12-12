@@ -41,6 +41,7 @@ void kernel_main() {
     noc_async_read_barrier();
 
     cb_wait_front(cb_out, nd);
+    invalidate_l1_cache();
     const uint32_t rd = get_read_ptr(cb_out);
     for (uint32_t i = 0; i < n_own; ++i) {
         const uint32_t dt = i >> 5;
@@ -51,10 +52,10 @@ void kernel_main() {
         if constexpr (OUT_FP32) {
             const uint32_t off_l = dt * frms_w::FP32_TILE + fl * 1024u + fr * 64u;
             const uint32_t off_r = dt * frms_w::FP32_TILE + (fl + 1u) * 1024u + fr * 64u;
-            volatile tt_l1_ptr uint32_t* sl = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(rd + off_l);
-            volatile tt_l1_ptr uint32_t* sr = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(rd + off_r);
-            volatile tt_l1_ptr uint32_t* dl = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(dst);
-            volatile tt_l1_ptr uint32_t* dr = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(dst + 1024u);
+            const tt_l1_ptr uint32_t* sl = reinterpret_cast<const tt_l1_ptr uint32_t*>(rd + off_l);
+            const tt_l1_ptr uint32_t* sr = reinterpret_cast<const tt_l1_ptr uint32_t*>(rd + off_r);
+            tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(dst);
+            tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(dst + 1024u);
 #pragma GCC unroll 8
             for (uint32_t q = 0; q < 16; ++q) {
                 dl[q] = sl[q];
@@ -63,16 +64,17 @@ void kernel_main() {
         } else {
             const uint32_t off_l = dt * frms_w::BF_TILE + fl * 512u + fr * 32u;
             const uint32_t off_r = dt * frms_w::BF_TILE + (fl + 1u) * 512u + fr * 32u;
-            volatile tt_l1_ptr uint32_t* sl = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(rd + off_l);
-            volatile tt_l1_ptr uint32_t* sr = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(rd + off_r);
-            volatile tt_l1_ptr uint32_t* dl = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(dst);
-            volatile tt_l1_ptr uint32_t* dr = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(dst + 512u);
+            const tt_l1_ptr uint32_t* sl = reinterpret_cast<const tt_l1_ptr uint32_t*>(rd + off_l);
+            const tt_l1_ptr uint32_t* sr = reinterpret_cast<const tt_l1_ptr uint32_t*>(rd + off_r);
+            tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(dst);
+            tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(dst + 512u);
 #pragma GCC unroll 8
             for (uint32_t q = 0; q < 8; ++q) {
                 dl[q] = sl[q];
                 dr[q] = sr[q];
             }
         }
+        asm volatile("fence" ::: "memory");
         noc_async_write_page(t0 + i, y_acc, dst);
     }
     noc_async_write_barrier();
