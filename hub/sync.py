@@ -110,13 +110,67 @@ PROJECTS = {
         "ple/tok_ring.py",
         "ple/kernels",
     ],
+    "strata-moe": COMMON
+    + [
+        "strata/__init__.py",
+        "strata/strata_format.py",
+        "strata/strata_moe.py",
+        "strata/strata_moe_prefill.py",
+        "strata/bh_group_router.py",
+        "strata/kernels/strata_compat.h",
+        "strata/kernels/strata_fwht128.cpp",
+        "strata/kernels/strata_moe_gu.cpp",
+        "strata/kernels/strata_moe_dn.cpp",
+        "strata/kernels/strata_moe_gu_bfp4_batch.cpp",
+        "strata/kernels/strata_moe_dn_bfp4_batch.cpp",
+        "strata/kernels/strata_moe_gu_mckp_batch.cpp",
+        "strata/kernels/strata_moe_dn_mckp_batch.cpp",
+        "strata/kernels/bh_moe_bucket.cpp",
+        "strata/kernels/bh_moe_scatter.cpp",
+        "strata/kernels/bh_group_router.cpp",
+    ],
+    "sinkhorn-mhc": COMMON
+    + [
+        "dense_reader/__init__.py",
+        "dense_reader/kernels/fast_rmsnorm_writer.cpp",
+        "dense_reader/kernels/fast_rmsnorm_compute.cpp",
+        "strata/__init__.py",
+        "strata/bh_sinkhorn_mhc.py",
+        "strata/bh_fast_aux.py",
+        "strata/kernels/strata_compat.h",
+        "strata/kernels/bh_sinkhorn_mhc.cpp",
+        "strata/kernels/bh_sinkhorn_mhc_batch.cpp",
+        "strata/kernels/bh_glm53_mhc_collapse.cpp",
+        "strata/kernels/bh_glm53_mhc_inject.cpp",
+        "strata/kernels/bh_mhc_rms_flat_reader.cpp",
+        "strata/kernels/bh_mhc_proj_partial_reader.cpp",
+        "strata/kernels/bh_mhc_proj_partial_compute.cpp",
+        "strata/kernels/bh_mhc_proj_partial_writer.cpp",
+        "strata/kernels/bh_sinkhorn_reduce_4x4.cpp",
+        "strata/kernels/bh_mhc_mix_reader.cpp",
+        "strata/kernels/bh_mhc_mix_compute.cpp",
+        "strata/kernels/bh_mhc_mix_writer.cpp",
+    ],
+    "gdn-gates-sfpu": COMMON
+    + [
+        "strata/__init__.py",
+        "strata/bh_fast_aux.py",
+        "strata/ple_gather_160.py",
+        "strata/kernels/bh_gdn_gates.cpp",
+        "strata/kernels/bh_gdn_gates_sfpu_reader.cpp",
+        "strata/kernels/bh_gdn_gates_sfpu_compute.cpp",
+        "strata/kernels/bh_gdn_gates_sfpu_writer.cpp",
+        "strata/kernels/bh_kda_fscale_concat.cpp",
+        "strata/kernels/bh_softmax_topk.cpp",
+        "strata/kernels/ple_gather_160.cpp",
+    ],
 }
 TOP = {"LICENSE": "LICENSE.txt", "NOTICE": "NOTICE.txt"}
 
 SYS_PATH = "sys.path.insert(0, str(Path(__file__).resolve().parents[1]))\n"
 GDN_SYS_PATH = "if str(HERE) not in sys.path:\n    sys.path.insert(0, str(HERE))\n"
 IMPORT = re.compile(
-    r"^([ \t]*)from (common|dense_reader|lm_head_topk|moe|attention|mhc|ple|gated_delta)((?:\.\w+)?) import ",
+    r"^([ \t]*)from (common|dense_reader|lm_head_topk|moe|attention|mhc|ple|gated_delta|strata)((?:\.\w+)?) import ",
     re.M,
 )
 GDN_FROM = re.compile(r"^([ \t]*)from (gdn_\w+) import ", re.M)

@@ -2,6 +2,8 @@
 
 ## Unreleased
 ### Added
+- `strata/`: added zero-semaphore Strata v1.2 mixed-precision MoE decode and batched prefill kernels (`strata_format.py`, `strata_moe.py`, `strata_moe_prefill.py`, `strata_fwht128.cpp`, `strata_moe_{gu,dn}*.cpp`, `bh_moe_{bucket,scatter}.cpp`), 4-stream Sinkhorn-Knopp mHC kernels (`bh_sinkhorn_mhc.py`, `bh_sinkhorn_mhc*.cpp`, `bh_glm53_mhc_{collapse,inject}.cpp`, `bh_sinkhorn_reduce_4x4.cpp`, `bh_mhc_*`), SFPU/BRISC GDN gates, KDA f-scale concat, group/softmax top-k routers (`bh_fast_aux.py`, `bh_group_router.py`), and 160-dim INT4/INT2 PLE gather (`ple_gather_160.py`).
+- `hub/` projects (`hub/sync.py`): added Hugging Face Kernel Hub projects for `strata-moe`, `sinkhorn-mhc`, and `gdn-gates-sfpu`.
 - `dense_reader/fast_linear.py`: added `sbw=1` subblock support and automatic `sbw=1` selection for narrow non-GLU projections (`nt_real <= banks`), distributing tiles across banks.
 - `dense_reader/kernels/fast_rmsnorm_{reader,writer}.cpp`: replaced per-word volatile L1 staging copies with a single `invalidate_l1_cache()` and memory fence before CB push and NOC writes.
 - `hub/` projects (`hub/sync.py`): updated `dense-reader`, `lm-head-topk` (adding `FastLMHead` /

@@ -15,6 +15,9 @@ Projects for the Hugging Face [Kernel Hub](https://huggingface.co/docs/kernels),
 | [`attention-prep-grouped/`](attention-prep-grouped/CARD.md) | `Xylolabs/attention-prep-grouped` | `attention` (`prep`, `prep_kv`) |
 | [`mhc/`](mhc/CARD.md) | `Xylolabs/mhc` | `mhc` (`mhc4`, `mega`) |
 | [`ple/`](ple/CARD.md) | `Xylolabs/ple` | `ple` (`gather`, `fused`, `tok_ring`) |
+| [`strata-moe/`](strata-moe/CARD.md) | `Xylolabs/strata-moe` | `strata` (`strata_format`, `strata_moe`, `strata_moe_prefill`, `bh_group_router`) |
+| [`sinkhorn-mhc/`](sinkhorn-mhc/CARD.md) | `Xylolabs/sinkhorn-mhc` | `strata` (`bh_sinkhorn_mhc`, `bh_fast_aux`) |
+| [`gdn-gates-sfpu/`](gdn-gates-sfpu/CARD.md) | `Xylolabs/gdn-gates-sfpu` | `strata` (`bh_fast_aux`, `ple_gather_160`) |
 
 ## Copies
 
