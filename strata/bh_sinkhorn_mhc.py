@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 import ttnn
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 _KERNEL_SRC = (KERNELS / "bh_sinkhorn_mhc.cpp").read_text()
 _PROGRAMS: dict = {}
 

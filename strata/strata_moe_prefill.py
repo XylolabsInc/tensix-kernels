@@ -23,7 +23,7 @@ import ttnn
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from strata import strata_moe as sm
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 TILE = 32
 BF_TILE = 2048
 FP32_TILE = 4096

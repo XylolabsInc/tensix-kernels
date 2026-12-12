@@ -10,7 +10,7 @@ header once per kernel, its own includes inlined first). System and tt-metal inc
 import re
 from pathlib import Path
 
-COMMON = Path(__file__).resolve().parent / "kernels"
+COMMON = Path(__file__).parent / "kernels"
 _INCLUDE = re.compile(r'^[ \t]*#include[ \t]+"([^"/]+)"[ \t]*$', re.M)
 _CACHE = {}
 

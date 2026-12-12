@@ -32,7 +32,7 @@ from strata.strata_format import (
     pack_strata_bank_codes,
 )
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 
 BF_TILE = 2048
 FP32_TILE = 4096

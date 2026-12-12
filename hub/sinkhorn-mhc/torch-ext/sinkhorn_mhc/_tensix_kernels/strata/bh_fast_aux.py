@@ -23,7 +23,7 @@ from pathlib import Path
 import struct
 import sys
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 
 TILE = 32
 BF_TILE = 2048
@@ -44,7 +44,7 @@ def _wave4_src(name: str) -> str:
     if k not in _SRCS:
         from ..common import source as src_mod
         from ..dense_reader import __file__ as dr_file
-        _SRCS[k] = src_mod.load(Path(dr_file).resolve().parent / "kernels", name)
+        _SRCS[k] = src_mod.load(Path(dr_file).parent / "kernels", name)
     return _SRCS[k]
 
 

@@ -17,7 +17,7 @@ import struct
 import numpy as np
 import torch
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 HEADS_TOTAL = 16
 ROW_DIM = 160
 ROWS_PER_PAGE = 32

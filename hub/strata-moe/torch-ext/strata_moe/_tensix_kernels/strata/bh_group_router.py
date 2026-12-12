@@ -9,7 +9,7 @@ from pathlib import Path
 import struct
 import ttnn
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 _KERNEL_SRC = (KERNELS / "bh_group_router.cpp").read_text()
 _PROGRAMS: dict = {}
 
