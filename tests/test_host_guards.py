@@ -1109,10 +1109,10 @@ def test_moe_fast_guards_and_split(load):
     x.device = lambda: dev
     ids = tensor(ttnn, (1, 1, 1, 32), ttnn.uint16, ttnn.TILE_LAYOUT)
     w = tensor(ttnn, (1, 1, 1, 32), ttnn.bfloat16, ttnn.TILE_LAYOUT)
-    P_bad = {"H": 256, "I": 256, "banks": 8, "cpb": 2, "gu_bias": True, "kblock": False,
+    P_bad = {"H": 256, "I": 3072, "banks": 8, "cpb": 1, "gu_bias": True, "kblock": False,
              "dn8": False, "dn_width": 4, "dn_core": [[(0, 2), (2, 2)]] * 8}
-    with pytest.raises(ValueError, match="gu_bias"):
-        mf.gate_up_fast(x, P_bad, ids, w, 4)
+    with pytest.raises(ValueError, match="bias CB"):
+        mf.gate_up_fast(x, P_bad, ids, w, 16)
     P_dn8 = dict(P_bad, gu_bias=False, dn8=True)
     with pytest.raises(ValueError, match="BFP4"):
         mf.down_fast(x, P_dn8, ids, 4)

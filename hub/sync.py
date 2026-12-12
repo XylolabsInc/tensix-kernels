@@ -19,41 +19,143 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HUB = ROOT / "hub"
 
-COMMON = ["common/__init__.py", "common/source.py", "common/device.py", "common/kernels/dense_ops.h",
-          "common/kernels/split.h"]
+COMMON = [
+    "common/__init__.py",
+    "common/source.py",
+    "common/device.py",
+    "common/kernels/dense_ops.h",
+    "common/kernels/split.h",
+]
 DENSE = ["dense_reader/__init__.py", "dense_reader/linear.py", "dense_reader/kernels"]
 PROJECTS = {
     "dense-reader": COMMON + DENSE,
-    "lm-head-topk": COMMON + DENSE + ["lm_head_topk/__init__.py", "lm_head_topk/lmhead.py",
-                                      "lm_head_topk/head_pick.py", "lm_head_topk/kernels"],
-    "moe": COMMON + ["moe/__init__.py", "moe/moe8.py", "moe/moe_grouped.py", "moe/kernels"],
+    "lm-head-topk": COMMON
+    + DENSE
+    + [
+        "dense_reader/fast_linear.py",
+        "moe/__init__.py",
+        "moe/moe8.py",
+        "lm_head_topk/__init__.py",
+        "lm_head_topk/lmhead.py",
+        "lm_head_topk/fast_head.py",
+        "lm_head_topk/head_pick.py",
+        "lm_head_topk/kernels",
+    ],
+    "moe": COMMON
+    + [
+        "moe/__init__.py",
+        "moe/moe8.py",
+        "moe/moe_fast.py",
+        "moe/moe_grouped.py",
+        "moe/moe_relu2.py",
+        "moe/router_fused.py",
+        "moe/kernels",
+    ],
+    "fast-linear": COMMON
+    + [
+        "dense_reader/__init__.py",
+        "dense_reader/fast_linear.py",
+        "dense_reader/kernels/fast_linear_reader.cpp",
+        "dense_reader/kernels/fast_linear_compute.cpp",
+        "dense_reader/kernels/fast_linear_writer.cpp",
+        "dense_reader/kernels/fast_linear_prefill_reader.cpp",
+        "dense_reader/kernels/fast_linear_prefill_compute.cpp",
+        "dense_reader/kernels/fast_linear_prefill_writer.cpp",
+    ],
+    "fast-rmsnorm": COMMON
+    + [
+        "dense_reader/__init__.py",
+        "dense_reader/fast_rmsnorm.py",
+        "dense_reader/kernels/fast_rmsnorm_reader.cpp",
+        "dense_reader/kernels/fast_rmsnorm_compute.cpp",
+        "dense_reader/kernels/fast_rmsnorm_writer.cpp",
+    ],
+    "gated-group-rmsnorm": COMMON
+    + [
+        "dense_reader/__init__.py",
+        "dense_reader/fast_rmsnorm.py",
+        "dense_reader/kernels/fast_gated_gnorm_reader.cpp",
+        "dense_reader/kernels/fast_gated_gnorm_compute.cpp",
+        "dense_reader/kernels/fast_gated_gnorm_writer.cpp",
+    ],
+    "gated-delta": [
+        "gated_delta/gdn_scan.py",
+        "gated_delta/gdn_verify.py",
+        "gated_delta/gdn_decode.py",
+        "gated_delta/gdn_conv.py",
+        "gated_delta/gdn_pconv.py",
+        "gated_delta/gdn_commit.py",
+        "gated_delta/mamba2.py",
+        "gated_delta/kernels",
+    ],
+    "attention-prep-grouped": COMMON
+    + [
+        "attention/__init__.py",
+        "attention/prep.py",
+        "attention/prep_kv.py",
+        "attention/kernels",
+    ],
+    "mhc": COMMON
+    + [
+        "mhc/__init__.py",
+        "mhc/mhc4.py",
+        "mhc/mega.py",
+        "mhc/kernels",
+    ],
+    "ple": COMMON
+    + [
+        "ple/__init__.py",
+        "ple/gather.py",
+        "ple/fused.py",
+        "ple/tok_ring.py",
+        "ple/kernels",
+    ],
 }
 TOP = {"LICENSE": "LICENSE.txt", "NOTICE": "NOTICE.txt"}
 
 SYS_PATH = "sys.path.insert(0, str(Path(__file__).resolve().parents[1]))\n"
-IMPORT = re.compile(r"^from (common|dense_reader|lm_head_topk|moe)((?:\.\w+)?) import ", re.M)
+GDN_SYS_PATH = "if str(HERE) not in sys.path:\n    sys.path.insert(0, str(HERE))\n"
+IMPORT = re.compile(
+    r"^([ \t]*)from (common|dense_reader|lm_head_topk|moe|attention|mhc|ple|gated_delta)((?:\.\w+)?) import ",
+    re.M,
+)
+GDN_FROM = re.compile(r"^([ \t]*)from (gdn_\w+) import ", re.M)
+GDN_IMPORT = re.compile(r"^([ \t]*)import (gdn_\w+)\b", re.M)
 
 
 def relative(text, name):
     """A package module's text with its repository imports made relative to the copy's root."""
+    if name.startswith("gated_delta/"):
+        text = text.replace(GDN_SYS_PATH, "")
+        text = GDN_FROM.sub(r"\1from .\2 import ", text)
+        text = GDN_IMPORT.sub(r"\1from . import \2", text)
+        return text
     if SYS_PATH not in text and IMPORT.search(text):
         raise SystemExit(f"sync: {name} imports the repository's packages without the sys.path line")
-    return IMPORT.sub(r"from ..\1\2 import ", text.replace(SYS_PATH, ""))
+    return IMPORT.sub(r"\1from ..\2\3 import ", text.replace(SYS_PATH, ""))
 
 
 def files(kernel):
     """{path in the copy: text} for one project."""
     out = {}
+    has_gdn = False
     for entry in PROJECTS[kernel]:
         src = ROOT / entry
         for p in sorted(src.iterdir()) if src.is_dir() else [src]:
             rel = p.relative_to(ROOT).as_posix()
+            if rel.startswith("gated_delta/"):
+                has_gdn = True
             text = p.read_text()
             out[f"_tensix_kernels/{rel}"] = relative(text, rel) if p.suffix == ".py" else text
     out["_tensix_kernels/__init__.py"] = (
-        '# SPDX-License-Identifier: Apache-2.0\n# Copyright 2026 Xylolabs\n'
+        "# SPDX-License-Identifier: Apache-2.0\n# Copyright 2026 Xylolabs\n"
         '"""A copy of the tensix-kernels packages this kernel runs (written by hub/sync.py)."""\n'
     )
+    if has_gdn:
+        out["_tensix_kernels/gated_delta/__init__.py"] = (
+            "# SPDX-License-Identifier: Apache-2.0\n# Copyright 2026 Xylolabs\n"
+            '"""Package marker for gated_delta inside _tensix_kernels (written by hub/sync.py)."""\n'
+        )
     for name, copy in TOP.items():
         out[copy] = (ROOT / name).read_text()
     return out
@@ -65,8 +167,10 @@ def main(check):
         module = kernel.replace("-", "_")
         base = HUB / kernel / "torch-ext" / module
         want = files(kernel)
-        have = {p.relative_to(base).as_posix() for p in (base / "_tensix_kernels").rglob("*") if p.is_file()}
-        have |= {p.name for p in base.iterdir() if p.is_file() and p.name.startswith(("LICENSE", "NOTICE"))}
+        tk_dir = base / "_tensix_kernels"
+        have = {p.relative_to(base).as_posix() for p in tk_dir.rglob("*") if p.is_file()} if tk_dir.exists() else set()
+        if base.exists():
+            have |= {p.name for p in base.iterdir() if p.is_file() and p.name.startswith(("LICENSE", "NOTICE"))}
         have = {p for p in have if "__pycache__" not in p}
         for rel in sorted(have - set(want)):
             stale.append(f"{kernel}: {rel} (not a copy)")

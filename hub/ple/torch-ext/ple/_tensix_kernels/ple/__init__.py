@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Xylolabs
+"""Per-Layer Embedding (PLE) kernels for Tensix: INT2-b32 gather, fused gate and dilated-conv ring decode, and device
+token-ring advance."""
+
+from .fused import ple_conv_ring_add_fused, ple_gate_fused
+from .gather import (
+    PleTable,
+    dequant_ple_int2_b32_sym,
+    ngram_row_ids,
+    pack_ple_int2_b32_sym,
+    pack_ple_int2_pages,
+    ple_gather_int2,
+)
+from .tok_ring import advance, history
+
+__all__ = [
+    "PleTable",
+    "advance",
+    "dequant_ple_int2_b32_sym",
+    "history",
+    "ngram_row_ids",
+    "pack_ple_int2_b32_sym",
+    "pack_ple_int2_pages",
+    "ple_conv_ring_add_fused",
+    "ple_gate_fused",
+    "ple_gather_int2",
+]

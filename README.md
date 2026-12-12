@@ -32,7 +32,7 @@ tt-metal and ttnn.
 | `common/` | The kernel source loader, device helpers, compute helpers (`kernels/dense_ops.h`, `kernels/split.h`) and the test runner |
 | `examples/` | One example per package outside `gated_delta/` (which has its own) |
 | `scripts/` | `setup_ttsim.sh` (the install for running on ttsim) and `run_checks.sh` (the package suites and seven examples) |
-| [`hub/`](hub/README.md) | Hugging Face Kernel Hub projects (kernel-builder) for `dense_reader`, `lm_head_topk` and `moe` |
+| [`hub/`](hub/README.md) | Hugging Face Kernel Hub projects (kernel-builder) for `dense-reader`, `fast-linear`, `fast-rmsnorm`, `gated-group-rmsnorm`, `lm-head-topk`, `moe`, `gated-delta`, `attention-prep-grouped`, `mhc` and `ple` |
 
 ## Requirements
 

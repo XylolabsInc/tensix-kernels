@@ -2,10 +2,9 @@
 # Copyright 2026 Xylolabs
 """lm-head-topk: an LM head on Tenstorrent Tensix devices that returns token ids, not logits.
 
-The head [vocab, dim] is cut into vocabulary blocks, each a dense-reader matmul (bfloat4_b, bfloat8_b or bfloat16
-weights in DRAM) that keeps a top-k of every row instead of writing the logits. The candidates are rescored exactly
-from the bf16 head rows and the best is picked (the largest logit, the lowest token id on ties, a NaN counting as the
-largest), on the host or on the device.
+Supports both chunked dense-reader top-k (`prepare_head` / `LMHead`) and single-dispatch subblock-major TRID-ring
+top-k (`prepare_fast_head` / `FastLMHead`) for `bfloat4_b`, `bfloat8_b` and `bfloat16` weights in DRAM, followed by
+an exact bf16 or float32 rescore and deterministic tie-breaking pick (lowest token id on ties, NaN largest).
 
 The functions take and return torch tensors and convert to and from ttnn tensors on the device inside; a ttnn tensor
 given as x is used as it is. ttnn (0.83.0) is imported at the first call. The device kernels
@@ -17,12 +16,14 @@ from typing import Optional
 import torch
 
 __all__ = [
+    "FastLMHead",
     "LMHead",
     "candidates",
     "close_device",
     "lm_head",
     "open_device",
     "pick_token",
+    "prepare_fast_head",
     "prepare_head",
     "reference",
 ]
@@ -38,6 +39,12 @@ def _ttnn():
 
 def _impl():
     from ._tensix_kernels.lm_head_topk import lmhead as impl
+
+    return impl
+
+
+def _fast_impl():
+    from ._tensix_kernels.lm_head_topk import fast_head as impl
 
     return impl
 
@@ -68,6 +75,10 @@ class LMHead:
             self.head = None
 
 
+class FastLMHead(LMHead):
+    """A single-dispatch subblock-major LM head on the device, made by prepare_fast_head."""
+
+
 def prepare_head(
     device,
     weight: torch.Tensor,
@@ -94,8 +105,9 @@ def prepare_head(
         raise ValueError(f"lm-head-topk: fmt {fmt!r}, not one of {tuple(_FORMATS)}")
     vocab, dim = weight.shape
     if vocab % (32 * chunks) or dim % 32:
-        raise ValueError(f"lm-head-topk: head [{vocab}, {dim}] with {chunks} chunks: vocab / chunks and dim must be "
-                         "multiples of 32")
+        raise ValueError(
+            f"lm-head-topk: head [{vocab}, {dim}] with {chunks} chunks: vocab / chunks and dim must be multiples of 32"
+        )
     if token_map is not None and not isinstance(token_map, (list, tuple)):
         token_map = torch.as_tensor(token_map).tolist()
     h = _impl().DeviceHead(
@@ -112,6 +124,52 @@ def prepare_head(
         token_map=token_map,
     )
     return LMHead(device, h, vocab, dim)
+
+
+def prepare_fast_head(
+    device,
+    weight: torch.Tensor,
+    *,
+    fmt: str = "bfloat4_b",
+    k: int = 8,
+    top: int = 16,
+    logits: str = "bf16",
+    device_pick: bool = True,
+    rescore: bool = True,
+    fidelity: Optional[str] = None,
+    sbw: int = 4,
+    cpb: int = 2,
+    kw: int = 8,
+    ring: int = 3,
+    cache_path: Optional[str] = None,
+) -> FastLMHead:
+    """Single-dispatch subblock-major TRID-ring LM head (`FastDeviceHead`). weight: [vocab, dim] torch tensor.
+    fmt: "bfloat4_b", "bfloat8_b" or "bfloat16". fidelity: None (default for fmt), "lofi", "hifi2", "hifi3" or
+    "hifi4"."""
+    if fmt not in _FORMATS:
+        raise ValueError(f"lm-head-topk: fmt {fmt!r}, not one of {tuple(_FORMATS)}")
+    vocab, dim = weight.shape
+    if dim % 32:
+        raise ValueError(f"lm-head-topk: head [{vocab}, {dim}]: dim must be a multiple of 32")
+    ttnn = _ttnn()
+    dt = getattr(ttnn, fmt)
+    h = _fast_impl().FastDeviceHead(
+        device,
+        weight.to(torch.bfloat16),
+        sbw=sbw,
+        k=k,
+        top=top,
+        logits=logits,
+        device_pick=device_pick,
+        rescore=rescore,
+        cpb=cpb,
+        kw=kw,
+        ring=ring,
+        cache_path=cache_path,
+        dtype=dt,
+        fidelity=fidelity,
+    )
+    return FastLMHead(device, h, vocab, dim)
 
 
 def _rows_in(x, head, rows):
@@ -150,7 +208,10 @@ def candidates(x, head: LMHead, *, rows: Optional[int] = None):
     """The device's candidates for the rows of x (as lm_head takes them): (values [rows, c] float32, token ids [rows,
     c] int64; -1 for an empty slot), before any rescore."""
     tx, n, made = _rows_in(x, head, rows)
-    out = head.head.candidates(tx, n)
+    if isinstance(head, FastLMHead):
+        out = head.head.collect(tx, n)
+    else:
+        out = head.head.candidates(tx, n)
     if made:
         _ttnn().deallocate(tx)
     return out

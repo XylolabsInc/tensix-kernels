@@ -35,6 +35,11 @@ from moe import moe8  # noqa: E402
 
 KERNELS = moe8.KERNELS
 TB = moe8.TB
+ACTS = {**moe8.ACTS, "relu2": 3}
+
+
+def _up_pair(P, act):
+    return (P["up"], P["up_table"]) if act == "relu2" else (P["gu"], P["gu_table"])
 DST_TILES = 8  # dest in float32 with full sync
 ROUTE_KW = ("kind", "bias", "experts", "shared", "scale", "norm", "groups", "slot")
 L1_MARGIN = moe8.L1_MARGIN
@@ -169,10 +174,20 @@ def _cores(device, n):
     return [ttnn.CoreCoord(i % gx, i // gx) for i in range(n)]
 
 
+def _dev_key(d):
+    if d is None:
+        return None
+    if hasattr(d, "get_device_ids"):
+        return tuple(d.get_device_ids())
+    if hasattr(d, "id"):
+        return d.id()
+    return id(d)
+
+
 def _same_device(*ts):
-    devs = {id(t.device()) for t in ts if t is not None}
+    devs = {_dev_key(t.device()) for t in ts if t is not None}
     if len(devs) > 1:
-        raise ValueError("moe_grouped: tensors on different devices")
+        raise ValueError(f"moe_grouped: tensors on different devices: {devs}")
 
 
 # --- step 1: route ----------------------------------------------------------------------------------------------------
@@ -321,11 +336,12 @@ def gather(x, B):
 # --- step 4: experts --------------------------------------------------------------------------------------------------
 
 
-def _check_pack(P, B=None, H=None):
-    if not all(k in P for k in ("gu", "gu_table", "dn", "dn_cols", "dn_core", "dn_width", "E", "H", "I", "banks")):
-        raise ValueError("moe_grouped: P is not a moe8 pack")
-    if P.get("version", moe8.PACK_VERSION) != moe8.PACK_VERSION or P["gu"].dtype != ttnn.uint8:
-        raise ValueError("moe_grouped: the pack is not moe8's BFP4_b pack")
+def _check_pack(P, B=None, H=None, act="silu"):
+    up_k, tab_k = ("up", "up_table") if act == "relu2" else ("gu", "gu_table")
+    if not all(k in P for k in (up_k, tab_k, "dn", "dn_cols", "dn_core", "dn_width", "E", "H", "I", "banks")):
+        raise ValueError("moe_grouped: P is not a compatible MoE pack")
+    if P.get("version", moe8.PACK_VERSION) != moe8.PACK_VERSION or P[up_k].dtype != ttnn.uint8:
+        raise ValueError("moe_grouped: the pack is not moe8 BFP4_b/BFP8_b pack")
     if P["banks"] > 16:
         raise ValueError("moe_grouped: at most 16 DRAM banks, as the pack")
     if P["H"] % TILE or P["I"] % TILE:
@@ -356,7 +372,7 @@ def _parts(it, banks, nh):
 
 
 def _check_opts(act, fidelity, nocs, depth):
-    if act not in moe8.ACTS:
+    if act not in ACTS:
         raise ValueError(f"moe_grouped: act {act!r}")
     if fidelity not in FIDELITY:
         raise ValueError(f"moe_grouped: fidelity {fidelity!r}")
@@ -366,14 +382,24 @@ def _check_opts(act, fidelity, nocs, depth):
         raise ValueError(f"moe_grouped: depth = {depth}; 1 to 15 chunks in flight")
 
 
-def _layout(P, S, ks, E, mb, nh, kw, kwd, depth):
+def _layout(P, S, ks, E, mb, nh, kw, kwd, depth, act="silu"):
     """experts()'s blocks, chunks and circular buffers for a pack and a routing size (a dict)."""
     I, banks, H = P["I"], P["banks"], P["H"]
     kt, it = H // TILE, I // TILE
     kw = moe8._fit_kw(kt, kw)
     kwd = moe8._fit_kw(it, kwd)
-    G, GW = moe8.gu_groups(it, banks)
-    sb = sbd = DST_TILES // mb
+    sbd = DST_TILES // mb
+    if act == "relu2":
+        from moe import moe_relu2
+
+        G, GW = moe_relu2.up_groups(it, banks)
+        sb = min(4, (DST_TILES - mb) // mb)
+        if G > 1:
+            while sb > 1 and GW % sb != 0:
+                sb -= 1
+    else:
+        G, GW = moe8.gu_groups(it, banks)
+        sb = sbd
     itj = max(_parts(it, banks, nh))
     slices = _slices(P)
     cpb = len(P["dn_core"][0])
@@ -389,7 +415,7 @@ def _layout(P, S, ks, E, mb, nh, kw, kwd, depth):
     bf = ttnn.bfloat16
     specs = [
         (0, bf, 2048, mb * kt),  # x: the unit's row tiles
-        (1, ttnn.bfloat4_b, TB, slot * nslot),  # the weight ring
+        (1, P.get("dtype", ttnn.bfloat4_b), int(P.get("tb", TB)), slot * nslot),  # the weight ring
         (2, bf, 2048, mb),  # coefficient tiles
         (3, bf, 32, 2),  # the sub-unit count, then each sub-unit's [e, j, v]
         (9, bf, _cdiv(rscr, 64) * 64, 1),  # the reader's scratch
@@ -411,24 +437,26 @@ def experts(xg, P, B, *, act="silu", fidelity="hifi2", kw=8, kwd=8, depth=2, noc
     flight; nocs: 1, or 2 (each chunk's requests alternate between the two NoCs, in the dynamic NoC mode); rot: each
     sub-unit starts its walks at bank v mod banks. Returns B's yt."""
     _check_opts(act, fidelity, nocs, depth)
-    _check_pack(P, B)
+    _check_pack(P, B, act=act)
     device = B["device"]
     S, ks, E, H, mb, nh, n, um = (B[k] for k in ("S", "ks", "E", "H", "mb", "nh", "n_max", "u_max"))
     if H != P["H"]:
         raise ValueError(f"moe_grouped: the buffers' H is {H}, the pack's {P['H']}")
     if xg.dtype != ttnn.bfloat16 or xg.layout != ttnn.TILE_LAYOUT or tuple(xg.shape)[-2:] != (n, H):
         raise ValueError("moe_grouped: xg must be gather()'s [1, 1, N_MAX, H] bf16 TILE")
-    _same_device(xg, P["gu"], B["yt"])
-    L = _layout(P, S, ks, E, mb, nh, kw, kwd, depth)
+    up_t, tab_t = _up_pair(P, act)
+    _same_device(xg, up_t, B["yt"])
+    L = _layout(P, S, ks, E, mb, nh, kw, kwd, depth, act=act)
     I, banks, kt, it, kw, kwd, G, GW, sb, sbd, itj, slices, cpb, bias, kblock, slot, nslot = (
         L[k] for k in ("I", "banks", "kt", "it", "kw", "kwd", "G", "GW", "sb", "sbd", "itj", "slices", "cpb", "bias",
                        "kblock", "slot", "nslot")
     )
     gx, gy = _grid(device)
     C = gx * gy
-    ts = [B["units"], xg, B["coef"], P["gu_table"], P["gu"], P["dn"], B["inv"], B["yt"]]
-    key = ("experts", id(device), S, ks, E, H, I, mb, nh, act, fidelity, kw, kwd, depth, nocs, rot, bias, kblock, banks)
-    key += (id(P["gu"]), P["gu"].buffer_address(), P["dn"].buffer_address(), P["gu_table"].buffer_address())
+    ts = [B["units"], xg, B["coef"], tab_t, up_t, P["dn"], B["inv"], B["yt"]]
+    tb = int(P.get("tb", TB))
+    key = ("experts", id(device), S, ks, E, H, I, mb, nh, act, fidelity, kw, kwd, depth, nocs, rot, bias, kblock, banks, tb)
+    key += (id(up_t), up_t.buffer_address(), P["dn"].buffer_address(), tab_t.buffer_address())
     key += tuple(B[k].buffer_address() for k in ("units", "coef", "inv", "yt"))
     prog = _PROGRAMS.get(key)
     cores = _cores(device, C)
@@ -437,16 +465,16 @@ def experts(xg, P, B, *, act="silu", fidelity="hifi2", kw=8, kwd=8, depth=2, noc
         cbs = _cbs(device, crs, L["specs"], "experts")
         slt = [v for sl in slices for v in sl]
         reader_ct = [kt, kw, it, banks, cpb, mb, sb, sbd, kwd, nh, G, GW, int(bias), depth, nocs, int(rot), C, um, slot]
-        reader_ct += [nslot, P["dn_width"], n]
-        for t in (B["units"], xg, B["coef"], P["gu_table"]):
+        reader_ct += [nslot, P["dn_width"], n, tb, int(act == "relu2")]
+        for t in (B["units"], xg, B["coef"], tab_t):
             reader_ct.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
         writer_ct = [kt, ks * nh, banks, cpb, mb, sbd, nh, int(rot), C, um, n]
         for t in (B["units"], B["inv"], B["yt"]):
             writer_ct.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
-        compute_ct = [kt, kw, it, banks, cpb, mb, sb, sbd, kwd, nh, int(bias), moe8.ACTS[act], int(kblock), int(rot)]
+        compute_ct = [kt, kw, it, banks, cpb, mb, sb, sbd, kwd, nh, int(bias), ACTS[act], int(kblock), int(rot)]
         compute_ct += [slot, itj]
         rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
-        ra = [B["units"], xg, B["coef"], P["gu_table"], P["gu"], P["dn"]]
+        ra = [B["units"], xg, B["coef"], tab_t, up_t, P["dn"]]
         for i, c in enumerate(cores):
             rd[c.x][c.y] = [t.buffer_address() for t in ra] + [i] + slt
             wr[c.x][c.y] = [B["units"].buffer_address(), B["inv"].buffer_address(), B["yt"].buffer_address(), i] + slt
@@ -588,10 +616,10 @@ def moe(x, P, logits, k, *, mb=1, nh=1, act="silu", route_kw=None, fidelity="hif
         raise ValueError("moe_grouped: x must be interleaved")
     if route_kw.get("shared") not in (None, True):
         raise ValueError("moe_grouped.moe: shared=True puts the shared expert's gate into B['shared']")
-    _check_pack(P, H=x.shape[-1])
+    _check_pack(P, H=x.shape[-1], act=act)
     if rows_per_call <= 0 or rows_per_call % TILE:
         raise ValueError(f"moe_grouped: rows_per_call = {rows_per_call}, not a multiple of 32")
-    _same_device(x, logits, P["gu"])
+    _same_device(x, logits, _up_pair(P, act)[0])
     device = x.device()
     S0, H = x.shape[-2], x.shape[-1]
     if logits.shape[-2] != S0:
@@ -608,7 +636,7 @@ def moe(x, P, logits, k, *, mb=1, nh=1, act="silu", route_kw=None, fidelity="hif
         n = min(rows_per_call, S - s0)
         _check_sizes(n, ks, E, H, mb, nh)
         _fit(device, _plan_specs(n, ks, E, mb), "plan")
-        _fit(device, _layout(P, n, ks, E, mb, nh, opts.get("kw", 8), opts.get("kwd", 8), opts.get("depth", 2))["specs"],
+        _fit(device, _layout(P, n, ks, E, mb, nh, opts.get("kw", 8), opts.get("kwd", 8), opts.get("depth", 2), act=act)["specs"],
              "experts")
     _fit(device, _combine_specs(ks * nh), "combine_sum")
     if S != S0:

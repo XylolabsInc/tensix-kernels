@@ -118,6 +118,22 @@ inline void tk_oai_up() {
         sfpi::dst_reg++;
     }
 }
+// squared ReLU: max(x, 0)^2 (used by Nemotron-H MoE and dense MLP)
+template <bool is_fp32_dest_acc_en, int ITERATIONS>
+inline void tk_relu2() {
+#pragma GCC unroll 8
+    for (int d = 0; d < ITERATIONS; d++) {
+        sfpi::vFloat x = sfpi::dst_reg[0];
+        v_if(x < 0.0f) { x = 0.0f; }
+        v_endif;
+        sfpi::vFloat result = x * x;
+        if constexpr (!is_fp32_dest_acc_en) {
+            result = sfpi::convert<sfpi::vFloat16b>(result, sfpi::RoundMode::Nearest);
+        }
+        sfpi::dst_reg[0] = result;
+        sfpi::dst_reg++;
+    }
+}
 }  // namespace ckernel::sfpu
 #endif
 
@@ -186,6 +202,13 @@ ALWI void oai_up_rows(uint32_t idst) {
 }
 ALWI void oai_up_full(uint32_t idst) {
     MATH(SFPU_UNARY_CALL(DST_SYNC_MODE, DST_ACCUM_MODE, tk_oai_up, (DST_ACCUM_MODE, 8), idst, VectorMode::RC));
+}
+template <int ITER>
+ALWI void relu2_rows(uint32_t idst) {
+    MATH(SFPU_UNARY_CALL(DST_SYNC_MODE, DST_ACCUM_MODE, tk_relu2, (DST_ACCUM_MODE, ITER), idst, VectorMode::R));
+}
+ALWI void relu2_full(uint32_t idst) {
+    MATH(SFPU_UNARY_CALL(DST_SYNC_MODE, DST_ACCUM_MODE, tk_relu2, (DST_ACCUM_MODE, 8), idst, VectorMode::RC));
 }
 
 // the SFPU multiply dest[out] = dest[i0] * dest[i1] over the top half of the tiles (VectorMode::R)

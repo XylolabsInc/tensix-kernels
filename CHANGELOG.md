@@ -2,6 +2,46 @@
 
 ## Unreleased
 ### Added
+- `hub/` projects (`hub/sync.py`): updated `dense-reader`, `lm-head-topk` (adding `FastLMHead` /
+  `prepare_fast_head` for `bfloat4_b`, `bfloat8_b`, `bfloat16`), and `moe` (adding `bfloat8_b`,
+  `moe_fast`, `moe_relu2`, `router_fused`), and added Hugging Face Kernel Hub projects for
+  `fast-linear`, `fast-rmsnorm`, `gated-group-rmsnorm`, `gated-delta`, `attention-prep-grouped`,
+  `mhc`, and `ple`.
+- `moe/moe8.py`, `moe/moe_fast.py`, `moe/moe_grouped.py`: added native `bfloat8_b` expert packing
+  and execution (`TB=1088`), plus non-gated `act="relu2"` grouped MoE support.
+- `dense_reader/fast_linear.py` (`fast_linear_{reader,compute}.cpp`): added multi-chip 1-D mesh
+  column/row packing (`mesh_chips`, `mesh_axis`) with output topology update, fused `glu_act=2`
+  (ReLU-squared), and optional per-column `scale_tensor` fusion.
+- `dense_reader/fast_rmsnorm.py` (`fast_rmsnorm_{reader,compute,writer}.cpp`): overlapped NOC
+  staging reads with CB setup and packed per-core rows into compact dense tiles.
+- `gated_delta/kernels/gdn_fast_writer.cpp`: overlapped initial state DRAM reads into `cb_S0`
+  while the reader fetches inputs.
+- `dense_reader/fast_rmsnorm.py` (`dense_reader/kernels/fast_gated_gnorm_*.cpp`): single-row decode
+  gated group RMSNorm (`gated_group_rmsnorm`) splitting channel groups across independent cores with
+  FP32 SiLU gating, HiFi4 sum-of-squares reduction, FP32 rsqrt, and single BF16 rounding.
+- `attention/prep.py`: single-launch `attention_prep_grouped` and `gated_join_grouped` for multi-group
+  1-head paged caches over the existing prep and join kernels.
+- `moe/moe_relu2.py` (`moe/kernels/moe_fast_up_*.cpp`, `moe/kernels/moe_upr*.cpp`): banked BFP4_b
+  non-gated ReLU-squared MoE (`up -> relu(x)^2 * w -> down`) sharing `moe8`/`moe_fast` down layout
+  with verified host disk cache (`pack_relu2_host`, `pack_relu2_cached`).
+- `moe/moe_fast.py` (`moe/kernels/moe_fast_gu_{reader,writer}.cpp`): added multi-group (`G <= 4`),
+  inline per-expert `gu_bias`, `kblock=True`, and `swiglu_oai` clamped activation support.
+- `dense_reader/fast_linear.py` (`dense_reader/kernels/fast_linear_prefill_*.cpp`): K-chunked M-blocked
+  prefill path using FP32 packer L1 accumulation (`pack_reconfig_l1_acc`) and `UnpackToDestFp32`
+  final readback with bank-staggered activation reads over the same packed weight layout.
+- `dense_reader/fast_rmsnorm.py`: fused optional BF16/FP32 `residual`, post-norm `scalar`, and FP32
+  `out_dtype` modes preserving separate-op BF16 rounding semantics.
+- `lm_head_topk/fast_head.py`: extended `pack_lmhead_subblock`, `lmhead_topk_op`, and `FastDeviceHead`
+  from BFP4-only to native `bfloat8_b` and `bfloat16` weights with configurable `fidelity`.
+- `dense_reader/fast_linear.py` (`dense_reader/kernels/fast_linear_*.cpp`): subblock-major contiguous TRID-ring
+  K-innermost linear op supporting BFP4 (bit-exact `HiFi3` promotion), BFP8, and BF16 weights with fused SwiGLU/
+  GeGLU, overlapped residual preload (`TRID 7`), row-0 decode (`XROWS=2`), and multi-group prefill.
+- `dense_reader/fast_rmsnorm.py` (`dense_reader/kernels/fast_rmsnorm_*.cpp`): multi-core 64B-aligned single-row
+  decode RMSNorm with FP32 reduction matching single-core `ttnn.rms_norm` within 1 BF16 ULP.
+- `dense_reader/linear.py` & `dense_compute.cpp`: `NS == 1` single-Dst-acquire path, wider `cores_per_bank`
+  planning on larger grids, and bit-exact BFP4 `HiFi4 -> HiFi3` promotion (`dense_reader` and `moe_fast`).
+- Fixed `gated_delta/tests/check_fast.py` trace helper preserving fixed `a_neg/dt/w`, and fixed `moe/moe_grouped.py`
+  & `prefill_glu/glu_matmul.py` device identity checks to use `.device().id()` instead of Python `id()`.
 - `mhc/mega.py` (`mhc/kernels/mhc_mega_*.cpp`, `mhc/tests/test_mhc_mega.py`): single-dispatch 4-stream manifold
   Hyper-Connections mega-kernel (`mhc_mega_op`, `pack_w_down_mega`, `pack_w_up_mega`, `pack_gamma_mega`,
   `pack_router_mega`) with live-face reads, compact 256 B/tile gamma packing, local constant generation,

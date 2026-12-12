@@ -21,7 +21,6 @@
 #include "moe_grp.h"
 
 constexpr uint32_t cb_x = 0, cb_w = 1, cb_c = 2, cb_meta = 3, cb_b = 5, cb_scr = 9;
-constexpr uint32_t TB = 576;
 
 template <uint32_t NOCS>
 struct Ring {
@@ -95,7 +94,9 @@ void kernel_main() {
     constexpr uint32_t NSLOT = get_compile_time_arg_val(19);
     constexpr uint32_t DNW = get_compile_time_arg_val(20);  // the pack's down columns a bank (dn_width)
     constexpr uint32_t NMAX = get_compile_time_arg_val(21);  // gathered rows (coef's one page: NMAX bf16)
-    constexpr auto u_args = TensorAccessorArgs<22>();
+    constexpr uint32_t TB = get_compile_time_arg_val(22);
+    constexpr bool NONGATED = get_compile_time_arg_val(23) != 0;
+    constexpr auto u_args = TensorAccessorArgs<24>();
     constexpr auto x_args = TensorAccessorArgs<u_args.next_compile_time_args_offset()>();
     constexpr auto c_args = TensorAccessorArgs<x_args.next_compile_time_args_offset()>();
     constexpr auto t_args = TensorAccessorArgs<c_args.next_compile_time_args_offset()>();
@@ -194,7 +195,7 @@ void kernel_main() {
             if (rank < part.r0 || rank >= part.r1) {
                 continue;
             }
-            const uint32_t cnt = 2 * grp::pair_count<PAIRS, BANKS>(rank);
+            const uint32_t cnt = NONGATED ? grp::pair_count<PAIRS, BANKS>(rank) : 2 * grp::pair_count<PAIRS, BANKS>(rank);
             const uint32_t off = table[b];
             for (uint32_t c0 = 0; c0 < cnt; c0 += SB) {
                 const uint32_t w = grp::min_u(SB, cnt - c0);

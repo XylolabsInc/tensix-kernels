@@ -5,9 +5,16 @@ Projects for the Hugging Face [Kernel Hub](https://huggingface.co/docs/kernels),
 
 | Project | Hub repository | Package |
 |---|---|---|
-| [`dense-reader/`](dense-reader/CARD.md) | `Xylolabs/dense-reader` | `dense_reader` |
-| [`lm-head-topk/`](lm-head-topk/CARD.md) | `Xylolabs/lm-head-topk` | `lm_head_topk` with `dense_reader` |
-| [`moe/`](moe/CARD.md) | `Xylolabs/moe` | `moe` (`moe8` and `moe_grouped`) |
+| [`dense-reader/`](dense-reader/CARD.md) | `Xylolabs/dense-reader` | `dense_reader` (`linear`) |
+| [`fast-linear/`](fast-linear/CARD.md) | `Xylolabs/fast-linear` | `dense_reader` (`fast_linear`) |
+| [`fast-rmsnorm/`](fast-rmsnorm/CARD.md) | `Xylolabs/fast-rmsnorm` | `dense_reader` (`fast_rmsnorm.rms_norm`) |
+| [`gated-group-rmsnorm/`](gated-group-rmsnorm/CARD.md) | `Xylolabs/gated-group-rmsnorm` | `dense_reader` (`fast_rmsnorm.gated_group_rmsnorm`) |
+| [`lm-head-topk/`](lm-head-topk/CARD.md) | `Xylolabs/lm-head-topk` | `lm_head_topk` (`lmhead`, `fast_head`, `head_pick`) |
+| [`moe/`](moe/CARD.md) | `Xylolabs/moe` | `moe` (`moe8`, `moe_fast`, `moe_grouped`, `moe_relu2`, `router_fused`) |
+| [`gated-delta/`](gated-delta/CARD.md) | `Xylolabs/gated-delta` | `gated_delta` (`gdn_scan`, `gdn_verify`, `gdn_decode`, `gdn_conv`, `gdn_pconv`, `gdn_commit`, `mamba2`) |
+| [`attention-prep-grouped/`](attention-prep-grouped/CARD.md) | `Xylolabs/attention-prep-grouped` | `attention` (`prep`, `prep_kv`) |
+| [`mhc/`](mhc/CARD.md) | `Xylolabs/mhc` | `mhc` (`mhc4`, `mega`) |
+| [`ple/`](ple/CARD.md) | `Xylolabs/ple` | `ple` (`gather`, `fused`, `tok_ring`) |
 
 ## Copies
 

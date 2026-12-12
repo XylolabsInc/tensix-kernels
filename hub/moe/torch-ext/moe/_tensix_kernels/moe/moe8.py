@@ -73,6 +73,22 @@ from ..common.device import (  # noqa: E402
 
 KERNELS = Path(__file__).resolve().parent / "kernels"
 TB = 576  # a BFP4_b tile: 64 exponent bytes, 512 bytes of sign + 3-bit magnitudes
+TB8 = 1088  # a BFP8_b tile: 64 exponent bytes, 1024 bytes of sign + 7-bit magnitudes
+DTYPE_TB = {ttnn.bfloat4_b: TB, ttnn.bfloat8_b: TB8}
+DTYPE_NAME = {ttnn.bfloat4_b: "bfp4", ttnn.bfloat8_b: "bfp8"}
+NAME_DTYPE = {"bfp4": ttnn.bfloat4_b, "bfp8": ttnn.bfloat8_b}
+
+
+def _resolve_dtype(dtype):
+    if dtype is None:
+        return ttnn.bfloat4_b, TB
+    if isinstance(dtype, str):
+        if dtype not in NAME_DTYPE:
+            raise ValueError(f"moe8: unsupported dtype {dtype!r}")
+        dtype = NAME_DTYPE[dtype]
+    if dtype not in DTYPE_TB:
+        raise ValueError(f"moe8: unsupported dtype {dtype!r}")
+    return dtype, DTYPE_TB[dtype]
 # gate_up's activation (moe_gu_compute.cpp ACT): silu (SwiGLU), gelu_tanh (GeGLU, HF's gelu_pytorch_tanh) or swiglu_oai
 # (gpt-oss's clamped SwiGLU with alpha 1.702 and limit 7, min(g, 7) * sigmoid(1.702 min(g, 7)) * (clamp(u, -7, 7) + 1))
 ACTS = {"silu": 0, "gelu_tanh": 1, "swiglu_oai": 2}
@@ -177,6 +193,51 @@ def bfp4_values(tiles, kblock=False):
     return val.swapaxes(-1, -2) if kblock else val
 
 
+def bfp8_tiles(w, kblock=False):
+    """float [K, N] (K, N multiples of 32) -> uint8 [KT, NT, 1088]: each 32 x 32 tile as BFP8_b."""
+    w = np.ascontiguousarray(w.float().numpy() if isinstance(w, torch.Tensor) else w, np.float32)
+    k, n = w.shape
+    assert k % TILE == 0 and n % TILE == 0, w.shape
+    t = w.reshape(k // 32, 32, n // 32, 32).transpose(0, 2, 1, 3)
+    if kblock:
+        t = t.swapaxes(-1, -2)
+    f = t.reshape(k // 32, n // 32, 2, 16, 2, 16).transpose(0, 1, 2, 4, 3, 5)
+    f = np.ascontiguousarray(f).reshape(k // 32, n // 32, 64, 16)
+    bits = f.view(np.uint32)
+    exp = (bits >> 23) & 0xFF
+    sign = bits >> 31
+    man = (bits & 0x7FFFFF) | (1 << 23)
+    shared = exp.max(axis=-1, keepdims=True)
+    diff = (shared - exp).astype(np.int64)
+    m = np.where(diff > 31, 0, man.astype(np.int64) >> np.minimum(diff, 31))
+    # round 24 bits to 7: shift = 17
+    shift = 17
+    rnd = m & ((1 << shift) - 1)
+    m = m >> shift
+    guard = m & 1
+    tie = 1 << (shift - 1)
+    m = m + ((rnd > tie) | ((rnd == tie) & (guard == 1)))
+    m = np.minimum(m, 127)
+    m = np.where(exp == 0, 0, m)
+    s = np.where(m == 0, 0, sign)
+    body = (s << 7 | m).astype(np.uint8).reshape(k // 32, n // 32, 1024)
+    head = shared.reshape(k // 32, n // 32, 64).astype(np.uint8)
+    return np.concatenate([head, body], axis=-1)
+
+
+def bfp8_values(tiles, kblock=False):
+    """uint8 [..., 1088] BFP8_b tiles -> float32 [..., 32, 32]."""
+    tiles = np.asarray(tiles)
+    lead = tiles.shape[:-1]
+    head = tiles[..., :64].astype(np.int32)
+    body = tiles[..., 64:].reshape(*lead, 64, 16).astype(np.int32)
+    mag = (body & 127).astype(np.float32)
+    sgn = np.where(body & 128, -1.0, 1.0).astype(np.float32)
+    val = sgn * mag * np.exp2((head - 133).astype(np.float32))[..., None]
+    val = val.reshape(*lead, 2, 2, 16, 16).swapaxes(-3, -2).reshape(*lead, 32, 32)
+    return val.swapaxes(-1, -2) if kblock else val
+
+
 # --- the packed layer -------------------------------------------------------------------------------------------------
 
 
@@ -240,35 +301,36 @@ def _bias_tiles(b, it):
     return v.contiguous().view(torch.int16).numpy().view(np.uint8).reshape(2 * it, 64)
 
 
-def _pack_host(gate_up, down, banks, cpb, gu_bias=None, kblock=False):
+def _pack_host(gate_up, down, banks, cpb, gu_bias=None, kblock=False, dtype=ttnn.bfloat4_b):
     """The host part of pack: (gu_data [banks, size], dn_data [banks, ...], table [E, 16]). gu_bias [E, 2I] as [up |
     gate]: in each bank right after the expert's tiles (all its groups), 64 bytes a tile of its tiles here (bf16, row 0
     of the tile), so the table's offset finds both."""
+    dt, tb = _resolve_dtype(dtype)
+    tile_fn = bfp8_tiles if dt == ttnn.bfloat8_b else bfp4_tiles
     E, H, I2 = gate_up.shape
     I = I2 // 2
     assert banks <= 16, "moe8: a table row holds 16 banks"
     kt, it, ht = H // TILE, I // TILE, H // TILE
-    npairs = it  # gate/up tile pairs per expert
-    # gate|up: per expert the tiles [KT, 2 * npairs], pair j = (gate j, up j); converted one expert at a time
+    npairs = it
     cols = _split(ht, banks)
     per_core = [_split(c, cpb) for _, c in cols]
-    width = max(c for _, c in cols)  # an expert's columns per bank, padded to the widest bank
+    width = max(c for _, c in cols)
     G, GW = gu_groups(it, banks)
-    per_tile = TB * kt + (64 if gu_bias is not None else 0)  # an expert's bytes a tile in a bank
+    per_tile = tb * kt + (64 if gu_bias is not None else 0)
     sizes = [sum(2 * gu_pairs(e, b, banks, npairs)[1] * per_tile for e in range(E)) for b in range(banks)]
     size = -(-max(sizes) // 64) * 64
     gu_data = np.zeros((banks, size), np.uint8)
-    dn_data = np.zeros((banks, E * it * width * TB), np.uint8)
+    dn_data = np.zeros((banks, E * it * width * tb), np.uint8)
     table = np.zeros((E, 16), np.uint32)
     fill = [0] * banks
     for e in range(E):
-        t = bfp4_tiles(gate_up[e], kblock=kblock).reshape(kt, 2, it, TB)  # (up, gate) tiles
-        t = t[:, ::-1].transpose(0, 2, 1, 3).reshape(kt, 2 * it, TB)  # (gate j, up j)
+        t = tile_fn(gate_up[e], kblock=kblock).reshape(kt, 2, it, tb)
+        t = t[:, ::-1].transpose(0, 2, 1, 3).reshape(kt, 2 * it, tb)
         bt = _bias_tiles(gu_bias[e], it) if gu_bias is not None else None
         for b in range(banks):
             p0, pc = gu_pairs(e, b, banks, npairs)
-            blk = t[:, 2 * p0 : 2 * (p0 + pc)]  # KT x 2pc tiles, row after row
-            if G > 1:  # its column groups one after the other, each KT x (its tiles)
+            blk = t[:, 2 * p0 : 2 * (p0 + pc)]
+            if G > 1:
                 blk = np.concatenate([blk[:, c : c + GW].reshape(-1) for c in range(0, 2 * pc, GW)])
             blk = blk.reshape(-1)
             if bt is not None:
@@ -276,12 +338,12 @@ def _pack_host(gate_up, down, banks, cpb, gu_bias=None, kblock=False):
             table[e, b] = fill[b]
             gu_data[b, fill[b] : fill[b] + blk.size] = blk
             fill[b] += blk.size
-        d = bfp4_tiles(down[e], kblock=kblock).reshape(it, ht, TB)  # [IT, HT, 576]
-        base = e * it * width * TB
+        d = tile_fn(down[e], kblock=kblock).reshape(it, ht, tb)
+        base = e * it * width * tb
         for b, (c0, _) in enumerate(cols):
             for j0, jc in per_core[b]:
-                blk = d[:, c0 + j0 : c0 + j0 + jc].reshape(-1)  # IT x jc tiles
-                off = base + it * j0 * TB
+                blk = d[:, c0 + j0 : c0 + j0 + jc].reshape(-1)
+                off = base + it * j0 * tb
                 dn_data[b, off : off + blk.size] = blk
     return gu_data, dn_data, table
 
@@ -357,11 +419,12 @@ def _cache_write(path, meta, arrays):
     tmp.rename(path)
 
 
-def _host_cached(gate_up, down, banks, cpb, cache, gu_bias=None, rebuild=False, kblock=False):
+def _host_cached(gate_up, down, banks, cpb, cache, gu_bias=None, rebuild=False, kblock=False, dtype=ttnn.bfloat4_b):
     """_pack_host's result, from the cache when its meta matches; made and written when there is no cache; a cache
     that differs raises PackCacheMismatch unless rebuild (then it is made again and written over)."""
+    dt, _ = _resolve_dtype(dtype)
     if cache is None:
-        return _pack_host(gate_up, down, banks, cpb, gu_bias, kblock)
+        return _pack_host(gate_up, down, banks, cpb, gu_bias, kblock, dtype=dt)
     E, H, I2 = gate_up.shape
     meta = {
         "version": PACK_VERSION,
@@ -380,9 +443,11 @@ def _host_cached(gate_up, down, banks, cpb, cache, gu_bias=None, rebuild=False, 
         meta["gu_bias"] = _fingerprint(gu_bias)
     if kblock:
         meta["kblock"] = True
+    if dt != ttnn.bfloat4_b:
+        meta["dtype"] = DTYPE_NAME[dt]
     host = _cache_read(cache, meta, rebuild)
     if host is None:
-        host = _pack_host(gate_up, down, banks, cpb, gu_bias, kblock)
+        host = _pack_host(gate_up, down, banks, cpb, gu_bias, kblock, dtype=dt)
         _cache_write(cache, meta, host)
     return host
 
@@ -399,19 +464,20 @@ def repack_down(cache, cores_per_bank=2):
     if old == new:
         return False
     E, H, I, banks = meta["E"], meta["H"], meta["I"], meta["banks"]
+    _, tb = _resolve_dtype(meta.get("dtype", "bfp4"))
     ht, it = H // TILE, I // TILE
     cols = _split(ht, banks)
-    row = it * max(c for _, c in cols) * TB  # an expert's bytes in a bank, padded to the widest bank
+    row = it * max(c for _, c in cols) * tb
     dn = np.load(cache / "dn.npy")
     assert dn.shape == (banks, E * row), (dn.shape, banks, E, row)
     out = np.zeros_like(dn)
     for b, (_, c) in enumerate(cols):
         src_, dst = dn[b].reshape(E, row), out[b].reshape(E, row)
-        tiles = np.empty((E, it, c, TB), np.uint8)  # [E, K tiles, the bank's columns, a tile's bytes]
+        tiles = np.empty((E, it, c, tb), np.uint8)
         for j0, jc in _split(c, old):
-            tiles[:, :, j0 : j0 + jc] = src_[:, it * j0 * TB : it * (j0 + jc) * TB].reshape(E, it, jc, TB)
+            tiles[:, :, j0 : j0 + jc] = src_[:, it * j0 * tb : it * (j0 + jc) * tb].reshape(E, it, jc, tb)
         for j0, jc in _split(c, new):
-            dst[:, it * j0 * TB : it * (j0 + jc) * TB] = tiles[:, :, j0 : j0 + jc].reshape(E, it * jc * TB)
+            dst[:, it * j0 * tb : it * (j0 + jc) * tb] = tiles[:, :, j0 : j0 + jc].reshape(E, it * jc * tb)
     tmp, gone = cache.with_name(cache.name + ".tmp"), cache.with_name(cache.name + ".old")
     for d in (tmp, gone):
         shutil.rmtree(d, ignore_errors=True)
@@ -431,7 +497,7 @@ def repack_down(cache, cores_per_bank=2):
     return True
 
 
-def prepack(gate_up, down, cache, banks, cores_per_bank=3, gu_bias=None, rebuild=False, kblock=False):
+def prepack(gate_up, down, cache, banks, cores_per_bank=3, gu_bias=None, rebuild=False, kblock=False, dtype=ttnn.bfloat4_b):
     """pack()'s host part into its cache, without a device: the cache pack(..., cache=) or pack_cached then takes on a
     device with `banks` DRAM banks and cores_per_bank cores each. True when it was made, False when the cache already
     held these weights. A cache that differs (other weights, another split, an older layout) raises PackCacheMismatch
@@ -439,11 +505,11 @@ def prepack(gate_up, down, cache, banks, cores_per_bank=3, gu_bias=None, rebuild
     E, H, I2 = gate_up.shape
     assert down.shape == (E, I2 // 2, H)
     before = (Path(cache) / "meta.json").read_text() if (Path(cache) / "meta.json").exists() else None
-    _host_cached(gate_up, down, banks, cores_per_bank, cache, gu_bias, rebuild, kblock)
+    _host_cached(gate_up, down, banks, cores_per_bank, cache, gu_bias, rebuild, kblock, dtype=dtype)
     return (Path(cache) / "meta.json").read_text() != before
 
 
-def pack_host(gate_up, down, banks, cores_per_bank=3, cache=None, gu_bias=None, rebuild=False, kblock=False):
+def pack_host(gate_up, down, banks, cores_per_bank=3, cache=None, gu_bias=None, rebuild=False, kblock=False, dtype=ttnn.bfloat4_b):
     """pack()'s host part, no device: a dict of numpy arrays and numbers that pack_upload puts on a device with at
     least `banks` DRAM banks and room for cores_per_bank cores each. Keys: E, H, I, banks, cpb, version, gu_data
     [banks, bytes], dn_data [banks, bytes], table [E, 16] uint32, dn_cols, dn_core, dn_width, gu_bias (bool), kblock
@@ -457,7 +523,8 @@ def pack_host(gate_up, down, banks, cores_per_bank=3, cache=None, gu_bias=None, 
     per_core = [_split(c, cpb) for _, c in cols]
     if gu_bias is not None:
         assert tuple(gu_bias.shape) == (E, 2 * I), (tuple(gu_bias.shape), (E, 2 * I))
-    gu_data, dn_data, table = _host_cached(gate_up, down, banks, cpb, cache, gu_bias, rebuild, kblock)
+    dt, tb = _resolve_dtype(dtype)
+    gu_data, dn_data, table = _host_cached(gate_up, down, banks, cpb, cache, gu_bias, rebuild, kblock, dtype=dt)
     return {
         "version": PACK_VERSION,
         "E": E,
@@ -473,6 +540,8 @@ def pack_host(gate_up, down, banks, cores_per_bank=3, cache=None, gu_bias=None, 
         "dn_width": max(c for _, c in cols),
         "gu_bias": gu_bias is not None,
         "kblock": bool(kblock),
+        "dtype": dt,
+        "tb": tb,
     }
 
 
@@ -583,6 +652,8 @@ def pack_upload(device, host):
         "dn_width": host["dn_width"],
         "gu_bias": bool(host.get("gu_bias", False)),
         "kblock": bool(host.get("kblock", False)),
+        "dtype": _resolve_dtype(host.get("dtype", ttnn.bfloat4_b))[0],
+        "tb": _resolve_dtype(host.get("dtype", ttnn.bfloat4_b))[1],
         "bytes": banks * (gu_data.shape[1] + dn_data.shape[1]),
     }
 
@@ -592,7 +663,7 @@ def _clamp_cpb(device, banks, cores_per_bank):
     return max(1, min(cores_per_bank, (g.x * g.y) // banks))
 
 
-def pack(device, gate_up, down, cores_per_bank=3, banks=None, cache=None, gu_bias=None, rebuild=False, kblock=False):
+def pack(device, gate_up, down, cores_per_bank=3, banks=None, cache=None, gu_bias=None, rebuild=False, kblock=False, dtype=ttnn.bfloat4_b):
     """One MoE layer's experts as moe8's packed weights: pack_upload(device, pack_host(...)) with the device's banks
     (dram_banks; or `banks`, the first ones) and cores_per_bank cores a bank (at most the grid's share). gate_up:
     [E, H, 2I] float with up in columns 0..I-1 and gate in I..2I-1 ([up | gate]); down: [E, I, H]. Returns the dict the
@@ -612,10 +683,10 @@ def pack(device, gate_up, down, cores_per_bank=3, banks=None, cache=None, gu_bia
     then runs its matmul with in1 transposed within the tile (KBLOCK)."""
     banks = resolve_banks(device, banks)
     cpb = _clamp_cpb(device, banks, cores_per_bank)
-    return pack_upload(device, pack_host(gate_up, down, banks, cpb, cache, gu_bias, rebuild, kblock))
+    return pack_upload(device, pack_host(gate_up, down, banks, cpb, cache, gu_bias, rebuild, kblock, dtype=dtype))
 
 
-def pack_cached(device, cache, cores_per_bank=3, banks=None, kblock=False, gu_bias=None, verify=True):
+def pack_cached(device, cache, cores_per_bank=3, banks=None, kblock=False, gu_bias=None, verify=True, dtype=ttnn.bfloat4_b):
     """pack()'s result from a pack cache alone, without the weights (prepack's, for a model whose expert shards are
     packed one at a time on another machine). The call must match the cache's meta: the layout version, the banks and
     cores per bank (clamped to the device as pack() does), kblock, and the bias: gu_bias None (the cache has none), True
@@ -629,13 +700,15 @@ def pack_cached(device, cache, cores_per_bank=3, banks=None, kblock=False, gu_bi
         raise PackCacheMismatch(f"moe8 pack cache {path}: no readable meta.json ({type(e).__name__})") from e
     banks = resolve_banks(device, banks)
     cpb = _clamp_cpb(device, banks, cores_per_bank)
-    want = {"version": PACK_VERSION, "banks": banks, "cpb": cpb, "kblock": bool(kblock), "a bias": gu_bias is not None}
+    dt, tb = _resolve_dtype(dtype)
+    want = {"version": PACK_VERSION, "banks": banks, "cpb": cpb, "kblock": bool(kblock), "a bias": gu_bias is not None, "dtype": DTYPE_NAME[dt]}
     have = {
         "version": meta.get("version"),
         "banks": meta.get("banks"),
         "cpb": meta.get("cpb"),
         "kblock": bool(meta.get("kblock", False)),
         "a bias": "gu_bias" in meta,
+        "dtype": meta.get("dtype", "bfp4"),
     }
     diff = [f"{k}: cache {have[k]}, call {want[k]}" for k in want if want[k] != have[k]]
     bias_t = gu_bias is not None and gu_bias is not True  # (a tensor: its fingerprint is compared)
@@ -685,6 +758,8 @@ def pack_cached(device, cache, cores_per_bank=3, banks=None, kblock=False, gu_bi
         "dn_width": max(c for _, c in cols),
         "gu_bias": "gu_bias" in meta,
         "kblock": bool(kblock),
+        "dtype": dt,
+        "tb": tb,
     }
     return pack_upload(device, host)
 

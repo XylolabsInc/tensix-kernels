@@ -80,16 +80,13 @@ def gate_up_fast(
     split_last=False,
     compact=False,
 ):
-    """Bit-exact TRID-ring decode gate_up consuming P = moe8.pack(...) (G == 1, no bias/kblock)."""
+    """Bit-exact TRID-ring decode gate_up consuming P = moe8.pack(...) (supports G >= 1, gu_bias, kblock)."""
     device = x.device()
     H, I, banks = P["H"], P["I"], P["banks"]
     kt, it = H // TILE, I // TILE
     G, ncmax = moe8.gu_groups(it, banks)
-    if G != 1 or P.get("gu_bias", False) or P.get("kblock", False):
-        raise ValueError(
-            f"gate_up_fast requires G == 1 without gu_bias/kblock (got G={G}, "
-            f"gu_bias={P.get('gu_bias', False)}, kblock={P.get('kblock', False)})"
-        )
+    has_bias = bool(P.get("gu_bias", False))
+    is_kblock = bool(P.get("kblock", False))
     if not 1 <= k <= 16:
         raise ValueError(f"gate_up_fast: k must be in 1..16, got {k!r}")
     if kw < 1 or kt % kw != 0:
@@ -98,6 +95,10 @@ def gate_up_fast(
         raise ValueError(f"gate_up_fast: ring must be in 1..4, got {ring!r}")
     if fidelity not in dev_mod.FIDELITY:
         raise ValueError(f"gate_up_fast: unknown fidelity {fidelity!r}")
+    w_dtype = P.get("dtype", ttnn.bfloat4_b)
+    tb = int(P.get("tb", TB))
+    if fidelity == "hifi4" and w_dtype == ttnn.bfloat4_b:
+        fidelity = "hifi3"
     if act not in moe8.ACTS:
         raise ValueError(f"gate_up_fast: unknown act {act!r}")
 
@@ -111,8 +112,14 @@ def gate_up_fast(
         ttnn.Shape([1, 1, 1, k * I]), ttnn.bfloat16, ttnn.TILE_LAYOUT, device, mc
     )
     work = moe8._work(device, P, eff_cpb)
-    use_split_last = bool(split_last) and eff_cpb == 2 and (k % 2 == 1)
-    use_compact = bool(compact) and (act == "silu") and (ncmax <= 8)
+    use_split_last = bool(split_last) and eff_cpb == 2 and (k % 2 == 1) and G == 1
+    use_compact = bool(compact) and (act == "silu") and (ncmax <= 8) and G == 1 and not has_bias and not is_kblock
+    max_units = -(-k // eff_cpb)
+    max_total = max_units * G
+    if has_bias and max_total * ncmax > 96:
+        raise ValueError(
+            f"gate_up_fast: bias CB needs {max_total * ncmax} tiles (> 96) for k={k}, cpb={eff_cpb}, G={G}, nc={ncmax}"
+        )
 
     key = (
         "gu_fast",
@@ -135,6 +142,10 @@ def gate_up_fast(
         bool(swap_noc),
         use_split_last,
         use_compact,
+        G,
+        has_bias,
+        is_kblock,
+        tb,
         str(x.memory_config()),
         str(ids.memory_config()),
         str(w.memory_config()),
@@ -143,11 +154,10 @@ def gate_up_fast(
     prog = _PROGRAMS.get(key)
     if prog is None:
         cores = ttnn.CoreRangeSet([ttnn.CoreRange(c, c) for c, _, _ in work])
-        max_units = -(-k // eff_cpb)
-        out_pages = max(ncmax, max_units * (ncmax // 2))
+        out_pages = max(ncmax, max_total * (ncmax // 2))
         cbs = [
             _cb(cores, 0, ttnn.bfloat16, BF_TILE, kt),
-            _cb(cores, 1, ttnn.bfloat4_b, TB, wch * kw * ncmax),
+            _cb(cores, 1, w_dtype, tb, wch * kw * ncmax),
             _cb(cores, 9, ttnn.bfloat16, BF_TILE, 1),
             _cb(cores, 10, ttnn.bfloat16, BF_TILE, 1),
             _cb(cores, 16, ttnn.bfloat16, BF_TILE, out_pages),
@@ -155,19 +165,23 @@ def gate_up_fast(
         if use_compact:
             cbs.append(_cb(cores, 3, ttnn.bfloat16, BF_TILE, 1))
         else:
-            cbs.append(_cb(cores, 2, ttnn.bfloat16, BF_TILE, max_units))
+            cbs.append(_cb(cores, 2, ttnn.bfloat16, BF_TILE, max_total))
         if sa != 0:
-            cbs.append(_cb(cores, 4, ttnn.bfloat4_b, TB, wch * kw * ncmax))
+            cbs.append(_cb(cores, 4, w_dtype, tb, wch * kw * ncmax))
+        if has_bias:
+            bst_pages = -(-(max_total * ncmax * 64) // BF_TILE)
+            cbs.append(_cb(cores, 5, ttnn.bfloat16, BF_TILE, max_total * ncmax))
+            cbs.append(_cb(cores, 6, ttnn.bfloat16, BF_TILE, bst_pages))
 
         ct_r = [
             kt, kw, ncmax, k, eff_cpb, banks, it, int(ids32), int(contig), sa, ring, wch, max_req, xrows,
-            int(use_split_last), int(use_compact),
+            int(use_split_last), int(use_compact), G, int(has_bias), tb,
         ]
         for t in (x, ids, w, P["gu_table"]):
             ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
         ct_w = [
             ncmax, k, eff_cpb, banks, it, int(ids32), sa, kt, kw, int(contig), ring, wch, max_req,
-            int(use_split_last), int(use_compact),
+            int(use_split_last), int(use_compact), G, tb,
         ]
         for t in (h, ids, P["gu_table"]):
             ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
@@ -175,7 +189,10 @@ def gate_up_fast(
             ct_c = [kt, kw, ncmax, 2, sa]
             c_src = _source("moe_fast_gu_compute.cpp")
         else:
-            ct_c = [kt, kw, ncmax, 2 if moe8.ROWS_SFPU else 0, 0, sa, moe8.ACTS[act], 0, 0]
+            ct_c = [
+                kt, kw, ncmax, 2 if moe8.ROWS_SFPU else 0, 0, sa,
+                moe8.ACTS[act], int(has_bias), int(is_kblock),
+            ]
             c_src = moe8.source("moe_gu_compute.cpp")
 
         vcs = dev_mod.read_vcs([(c, (b,)) for c, b, _ in work])
@@ -201,7 +218,7 @@ def gate_up_fast(
                 P["gu_table"].buffer_address(),
                 vc,
             ]
-            cp[c.x][c.y] = [units]
+            cp[c.x][c.y] = [units * G]
 
         prog = ttnn.ProgramDescriptor(
             kernels=[
@@ -285,11 +302,9 @@ def down_fast(
     """Bit-exact TRID-ring + XROWS decode down projection consuming P = moe8.pack(...)."""
     device = h.device()
     H, I, width = P["H"], P["I"], P["dn_width"]
-    if P.get("dn8", False) or P.get("kblock", False):
-        raise ValueError(
-            f"down_fast requires BFP4 non-kblock pack (got dn8={P.get('dn8', False)}, "
-            f"kblock={P.get('kblock', False)})"
-        )
+    if P.get("dn8", False):
+        raise ValueError(f"down_fast requires BFP4 pack (got dn8={P.get('dn8', False)})")
+    is_kblock = bool(P.get("kblock", False))
     if not 1 <= k <= 16:
         raise ValueError(f"down_fast: k must be in 1..16, got {k!r}")
     it = I // TILE
@@ -299,6 +314,10 @@ def down_fast(
         raise ValueError(f"down_fast: ring must be in 1..4, got {ring!r}")
     if fidelity not in dev_mod.FIDELITY:
         raise ValueError(f"down_fast: unknown fidelity {fidelity!r}")
+    w_dtype = P.get("dtype", ttnn.bfloat4_b)
+    tb = int(P.get("tb", TB))
+    if fidelity == "hifi4" and w_dtype == ttnn.bfloat4_b:
+        fidelity = "hifi3"
 
     sa = split_arg(share)
     wch = ring + 1
@@ -330,6 +349,8 @@ def down_fast(
         fidelity,
         bool(swap_noc),
         use_compact,
+        is_kblock,
+        tb,
         str(h.memory_config()),
         str(ids.memory_config()),
         str(mc),
@@ -337,7 +358,7 @@ def down_fast(
     entry = _PROGRAMS.get(key)
     if entry is None:
         vcs = dev_mod.read_vcs([(c, (b,)) for c, b, _ in work])
-        estride = it * width * TB
+        estride = it * width * tb
         if use_compact:
             groups = {}
             for item, vc in zip(work, vcs):
@@ -353,27 +374,27 @@ def down_fast(
                 cbs.extend(
                     [
                         _cb(gcores, 0, ttnn.bfloat16, BF_TILE, x_pages),
-                        _cb(gcores, 1, ttnn.bfloat4_b, TB, wch * kw * nc_grp),
+                        _cb(gcores, 1, w_dtype, tb, wch * kw * nc_grp),
                         _cb(gcores, 9, ttnn.bfloat16, BF_TILE, 1),
                         _cb(gcores, 16, ttnn.bfloat16, BF_TILE, nc_grp),
                     ]
                 )
                 if sa != 0:
-                    cbs.append(_cb(gcores, 4, ttnn.bfloat4_b, TB, wch * kw * nc_grp))
+                    cbs.append(_cb(gcores, 4, w_dtype, tb, wch * kw * nc_grp))
                     cbs.append(_cb(gcores, 10, ttnn.bfloat16, BF_TILE, 1))
-                ct_r = [k, it, kw, nc_grp, int(ids32), int(contig), sa, ring, wch, x_pages, max_req, xrows]
+                ct_r = [k, it, kw, nc_grp, int(ids32), int(contig), sa, ring, wch, x_pages, max_req, xrows, tb]
                 for t in (h, ids):
                     ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
-                ct_w = [nc_grp, sa, k, it, kw, int(contig), int(ids32), ring, wch, max_req]
+                ct_w = [nc_grp, sa, k, it, kw, int(contig), int(ids32), ring, wch, max_req, tb]
                 for t in (y, ids):
                     ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
                 full = nc_grp > 4
-                ct_c = [k * it, kw, nc_grp, 0, sa, int(full), 0]
+                ct_c = [k * it, kw, nc_grp, 0, sa, int(full), int(is_kblock)]
                 rd, wr = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
                 for c, b, j, vc in gitems:
                     b0 = P["dn_cols"][b][0]
                     c0, ncols = P["dn_core"][b][j]
-                    coff = c0 * it * TB
+                    coff = c0 * it * tb
                     rd[c.x][c.y] = [
                         h.buffer_address(), P["dn"].buffer_address(), ids.buffer_address(),
                         b, coff, ncols, estride, vc,
@@ -424,28 +445,28 @@ def down_fast(
             cores = ttnn.CoreRangeSet([ttnn.CoreRange(c, c) for c, _, _ in work])
             cbs = [
                 _cb(cores, 0, ttnn.bfloat16, BF_TILE, x_pages),
-                _cb(cores, 1, ttnn.bfloat4_b, TB, wch * kw * ncmax),
+                _cb(cores, 1, w_dtype, tb, wch * kw * ncmax),
                 _cb(cores, 9, ttnn.bfloat16, BF_TILE, 1),
                 _cb(cores, 16, ttnn.bfloat16, BF_TILE, ncmax),
             ]
             if sa != 0:
-                cbs.append(_cb(cores, 4, ttnn.bfloat4_b, TB, wch * kw * ncmax))
+                cbs.append(_cb(cores, 4, w_dtype, tb, wch * kw * ncmax))
                 cbs.append(_cb(cores, 10, ttnn.bfloat16, BF_TILE, 1))
 
-            ct_r = [k, it, kw, ncmax, int(ids32), int(contig), sa, ring, wch, x_pages, max_req, xrows]
+            ct_r = [k, it, kw, ncmax, int(ids32), int(contig), sa, ring, wch, x_pages, max_req, xrows, tb]
             for t in (h, ids):
                 ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
-            ct_w = [ncmax, sa, k, it, kw, int(contig), int(ids32), ring, wch, max_req]
+            ct_w = [ncmax, sa, k, it, kw, int(contig), int(ids32), ring, wch, max_req, tb]
             for t in (y, ids):
                 ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
             full = ncmax > 4
-            ct_c = [k * it, kw, ncmax, 0, sa, int(full), 0]
+            ct_c = [k * it, kw, ncmax, 0, sa, int(full), int(is_kblock)]
 
             rd, wr = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
             for (c, b, j), vc in zip(work, vcs):
                 b0 = P["dn_cols"][b][0]
                 c0, ncols = P["dn_core"][b][j]
-                coff = c0 * it * TB
+                coff = c0 * it * tb
                 rd[c.x][c.y] = [
                     h.buffer_address(), P["dn"].buffer_address(), ids.buffer_address(),
                     b, coff, ncols, estride, vc,

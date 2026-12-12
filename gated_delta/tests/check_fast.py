@@ -336,6 +336,7 @@ def trace(device, name):
     ttnn.end_trace_capture(device, tid, cq_id=0)
     for i in range(3):
         fresh = Inputs(name, 1, 1, "fp32", False, False, True, "bf16", False, seed=80 + i)
+        fresh.a_neg, fresh.dt, fresh.w = inp.a_neg, inp.dt, inp.w
         fa, fkw, fkeep = fresh.device(device)
         for src, dst in (
             (fa[0], args[0]),

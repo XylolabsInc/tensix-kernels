@@ -14,7 +14,6 @@
 namespace mfast {
 
 constexpr uint32_t BF_TILE = 2048;
-constexpr uint32_t TB = 576;
 
 template <uint32_t MAX_REQ>
 inline void read_dram_chunked(uint32_t bank, uint32_t src_off, uint32_t dst_l1, uint32_t bytes, uint32_t vc) {
@@ -61,19 +60,25 @@ void kernel_main() {
     constexpr uint32_t XROWS = get_compile_time_arg_val(13);
     constexpr bool SPLIT_LAST = get_compile_time_arg_val(14) != 0;
     constexpr bool COMPACT = get_compile_time_arg_val(15) != 0;
-    constexpr auto x_args = TensorAccessorArgs<16>();
+    constexpr uint32_t G = get_compile_time_arg_val(16);
+    constexpr bool BIAS = get_compile_time_arg_val(17) != 0;
+    constexpr uint32_t TB = get_compile_time_arg_val(18);
+    constexpr auto x_args = TensorAccessorArgs<19>();
     constexpr auto i_args = TensorAccessorArgs<x_args.next_compile_time_args_offset()>();
     constexpr auto w_args = TensorAccessorArgs<i_args.next_compile_time_args_offset()>();
     constexpr auto t_args = TensorAccessorArgs<w_args.next_compile_time_args_offset()>();
 
     constexpr uint32_t CHUNKS = KT / KW;
     constexpr uint32_t CH_TILES = KW * NC;
-    constexpr uint32_t CH_BYTES = CH_TILES * mfast::TB;
+    constexpr uint32_t CH_BYTES = CH_TILES * TB;
     constexpr uint32_t W_BYTES = WCH * CH_BYTES;
     constexpr uint32_t TID0 = 1;
-    static_assert(KT % KW == 0 && K <= 16 && RING >= 1 && RING <= 4 && WCH >= RING + 1, "moe_fast_gu reader");
+    static_assert(
+        KT % KW == 0 && K <= 16 && RING >= 1 && RING <= 4 && WCH >= RING + 1 && G >= 1
+            && (!COMPACT || (G == 1 && !BIAS)) && (!SPLIT_LAST || G == 1),
+        "moe_fast_gu reader");
 
-    constexpr uint32_t cb_x = 0, cb_w = 1, cb_ws = 2, cb_meta = 3, cb_scr = 9;
+    constexpr uint32_t cb_x = 0, cb_w = 1, cb_ws = 2, cb_meta = 3, cb_b = 5, cb_bst = 6, cb_scr = 9;
 
     uint32_t a = 0;
     const uint32_t x_addr = get_arg_val<uint32_t>(a++);
@@ -107,16 +112,25 @@ void kernel_main() {
             return j + u * CPB;
         }
     };
+    constexpr uint32_t MAX_TOTAL = MAX_UNITS * G;
     if constexpr (!COMPACT) {
-        cb_reserve_back(cb_ws, MAX_UNITS);
+        cb_reserve_back(cb_ws, MAX_TOTAL);
     }
     const uint32_t lws_base = COMPACT ? 0u : get_write_ptr(cb_ws);
+    uint32_t lb_base = 0u;
+    if constexpr (BIAS) {
+        cb_reserve_back(cb_b, MAX_TOTAL * NC);
+        lb_base = get_write_ptr(cb_b);
+    }
     cb_reserve_back(cb_x, KT);
     const uint32_t lx = get_write_ptr(cb_x);
 
     noc_async_read_set_trid(6);
     if constexpr (!COMPACT) {
-        mfast::zero_bytes(z, lws_base, MAX_UNITS * mfast::BF_TILE);
+        mfast::zero_bytes(z, lws_base, MAX_TOTAL * mfast::BF_TILE);
+    }
+    if constexpr (BIAS) {
+        mfast::zero_bytes(z, lb_base, MAX_TOTAL * NC * mfast::BF_TILE);
     }
     if constexpr (XROWS > 0) {
         mfast::zero_bytes(z, lx, KT * mfast::BF_TILE);
@@ -185,21 +199,80 @@ void kernel_main() {
     if constexpr (!COMPACT) {
         for (uint32_t u = 0; u < my_units; ++u) {
             const uint32_t s = slot_of(u);
-            const uint32_t t = lws_base + u * mfast::BF_TILE;
-            volatile tt_l1_ptr uint16_t* r0 = reinterpret_cast<volatile tt_l1_ptr uint16_t*>(t);
             const uint16_t wv = wts[s];
-            for (uint32_t c = 0; c < 16; ++c) {
-                r0[c] = wv;
-                r0[256 + c] = wv;
+            for (uint32_t gi = 0; gi < G; ++gi) {
+                const uint32_t t = lws_base + (u * G + gi) * mfast::BF_TILE;
+                volatile tt_l1_ptr uint16_t* r0 = reinterpret_cast<volatile tt_l1_ptr uint16_t*>(t);
+                for (uint32_t c = 0; c < 16; ++c) {
+                    r0[c] = wv;
+                    r0[256 + c] = wv;
+                }
             }
         }
         asm volatile("fence" ::: "memory");
         if (my_units > 0u) {
-            cb_push_back(cb_ws, my_units);
+            cb_push_back(cb_ws, my_units * G);
         }
     } else {
         (void)cb_ws;
         (void)lws_base;
+    }
+
+    if constexpr (BIAS) {
+        constexpr uint32_t BST_PAGES = (MAX_TOTAL * NC * 64u + mfast::BF_TILE - 1u) / mfast::BF_TILE;
+        cb_reserve_back(cb_bst, BST_PAGES);
+        const uint32_t stg_base = get_write_ptr(cb_bst);
+        noc_async_read_set_trid(7);
+        for (uint32_t u = 0; u < my_units; ++u) {
+            const uint32_t s = slot_of(u);
+            const uint32_t e = IDS32 ? ids32[s] : ids16[s];
+            const uint32_t off = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(rows + u * 64)[bank];
+            const uint32_t rank = (bank + BANKS - (e % BANKS)) % BANKS;
+            const uint32_t cnt = 2u * (Q + (rank < R ? 1u : 0u));
+            if (cnt > 0u) {
+                noc_async_read(
+                    get_noc_addr_from_bank_id<true>(bank, gu_addr + off + KT * cnt * TB),
+                    stg_base + u * G * NC * 64u,
+                    cnt * 64u,
+                    noc_index,
+                    vc);
+            }
+        }
+        while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
+        }
+        noc_async_read_barrier_with_trid(7);
+        for (uint32_t u = 0; u < my_units; ++u) {
+            const uint32_t s = slot_of(u);
+            const uint32_t e = IDS32 ? ids32[s] : ids16[s];
+            const uint32_t rank = (bank + BANKS - (e % BANKS)) % BANKS;
+            const uint32_t cnt = 2u * (Q + (rank < R ? 1u : 0u));
+            for (uint32_t gi = 0; gi < G; ++gi) {
+                const uint32_t gcnt =
+                    (cnt > gi * NC) ? ((cnt - gi * NC < NC) ? (cnt - gi * NC) : NC) : 0u;
+                const uint32_t bt_base = lb_base + (u * G + gi) * NC * mfast::BF_TILE;
+                const uint32_t stg = stg_base + (u * G * NC + gi * NC) * 64u;
+                for (uint32_t t = 0; t < gcnt; ++t) {
+                    const volatile tt_l1_ptr uint32_t* s0 =
+                        reinterpret_cast<const volatile tt_l1_ptr uint32_t*>(stg + t * 64u);
+                    volatile tt_l1_ptr uint32_t* d0 =
+                        reinterpret_cast<volatile tt_l1_ptr uint32_t*>(bt_base + t * mfast::BF_TILE);
+                    volatile tt_l1_ptr uint32_t* d1 =
+                        reinterpret_cast<volatile tt_l1_ptr uint32_t*>(bt_base + t * mfast::BF_TILE + 512u);
+                    for (uint32_t q = 0; q < 8u; ++q) {
+                        d0[q] = s0[q];
+                        d1[q] = s0[8u + q];
+                    }
+                }
+            }
+        }
+        asm volatile("fence" ::: "memory");
+        if (my_units > 0u) {
+            cb_push_back(cb_b, my_units * G * NC);
+        }
+    } else {
+        (void)cb_b;
+        (void)cb_bst;
+        (void)lb_base;
     }
 
     const uint32_t w_base = get_write_ptr(cb_w);
@@ -218,41 +291,46 @@ void kernel_main() {
         const uint32_t off = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(rows + u * 64)[bank];
         const uint32_t rank = (bank + BANKS - (e % BANKS)) % BANKS;
         const uint32_t pc = Q + (rank < R ? 1u : 0u);
-        const uint32_t gcnt = 2u * pc;
-        uint32_t p_off = 0u, p_take = pc;
-        if constexpr (SPLIT_LAST) {
-            if (u + 1u == MAX_UNITS) {
-                const uint32_t p_lo = pc / 2u;
-                p_off = (j == 0u) ? 0u : p_lo;
-                p_take = (j == 0u) ? p_lo : (pc - p_lo);
+        const uint32_t cnt = 2u * pc;
+        for (uint32_t gi = 0; gi < G; ++gi) {
+            const uint32_t gcnt = (G == 1u)
+                ? cnt
+                : ((cnt > gi * NC) ? ((cnt - gi * NC < NC) ? (cnt - gi * NC) : NC) : 0u);
+            const uint32_t goff = off + gi * KT * NC * TB;
+            uint32_t p_off = 0u;
+            uint32_t sub_gcnt = gcnt;
+            if constexpr (SPLIT_LAST) {
+                if (u + 1u == MAX_UNITS) {
+                    const uint32_t p_lo = pc / 2u;
+                    p_off = (j == 0u) ? 0u : p_lo;
+                    sub_gcnt = 2u * ((j == 0u) ? p_lo : (pc - p_lo));
+                }
             }
-        }
-        const uint32_t sub_gcnt = 2u * p_take;
-        const uint32_t col_off_b = (2u * p_off) * mfast::TB;
+            const uint32_t col_off_b = (2u * p_off) * TB;
 
-        for (uint32_t c = 0; c < CHUNKS; ++c, ++g) {
-            if (SPLIT && tk::split_writer<SPLIT_ARG>(g)) {
-                continue;
-            }
-            cb_reserve_back(cb_w, (ring_n + 1) * CH_TILES);
-            uint32_t dst = get_write_ptr(cb_w) + ring_n * CH_BYTES;
-            if (dst >= w_base + W_BYTES) {
-                dst -= W_BYTES;
-            }
-            const uint32_t src = gu_addr + off + c * KW * gcnt * mfast::TB;
+            for (uint32_t c = 0; c < CHUNKS; ++c, ++g) {
+                if (SPLIT && tk::split_writer<SPLIT_ARG>(g)) {
+                    continue;
+                }
+                cb_reserve_back(cb_w, (ring_n + 1) * CH_TILES);
+                uint32_t dst = get_write_ptr(cb_w) + ring_n * CH_BYTES;
+                if (dst >= w_base + W_BYTES) {
+                    dst -= W_BYTES;
+                }
+                const uint32_t src = gu_addr + goff + c * KW * gcnt * TB;
             noc_async_read_set_trid(TID0 + ring_head);
             if constexpr (COMPACT) {
                 if (CONTIG && sub_gcnt == gcnt && p_off == 0u) {
                     if (sub_gcnt > 0u) {
-                        mfast::read_dram_chunked<MAX_REQ>(bank, src, dst, KW * sub_gcnt * mfast::TB, vc);
+                        mfast::read_dram_chunked<MAX_REQ>(bank, src, dst, KW * sub_gcnt * TB, vc);
                     }
                 } else {
                     for (uint32_t k = 0; k < KW; ++k) {
                         if (sub_gcnt > 0u) {
                             noc_async_read(
-                                get_noc_addr_from_bank_id<true>(bank, src + k * gcnt * mfast::TB + col_off_b),
-                                dst + k * sub_gcnt * mfast::TB,
-                                sub_gcnt * mfast::TB,
+                                get_noc_addr_from_bank_id<true>(bank, src + k * gcnt * TB + col_off_b),
+                                dst + k * sub_gcnt * TB,
+                                sub_gcnt * TB,
                                 noc_index,
                                 vc);
                         }
@@ -266,14 +344,14 @@ void kernel_main() {
                 for (uint32_t k = 0; k < KW; ++k) {
                     if (sub_gcnt > 0u) {
                         noc_async_read(
-                            get_noc_addr_from_bank_id<true>(bank, src + k * gcnt * mfast::TB + col_off_b),
-                            dst + k * NC * mfast::TB,
-                            sub_gcnt * mfast::TB,
+                            get_noc_addr_from_bank_id<true>(bank, src + k * gcnt * TB + col_off_b),
+                            dst + k * NC * TB,
+                            sub_gcnt * TB,
                             noc_index,
                             vc);
                     }
                     if (need_zero) {
-                        mfast::zero_bytes(z, dst + (k * NC + sub_gcnt) * mfast::TB, (NC - sub_gcnt) * mfast::TB);
+                        mfast::zero_bytes(z, dst + (k * NC + sub_gcnt) * TB, (NC - sub_gcnt) * TB);
                     }
                 }
                 slot_clean_from[cb_slot] = static_cast<uint8_t>(sub_gcnt);
@@ -288,6 +366,7 @@ void kernel_main() {
                 noc_async_read_barrier_with_trid(TID0 + tail);
                 cb_push_back(cb_w, CH_TILES);
                 --ring_n;
+            }
             }
         }
     }

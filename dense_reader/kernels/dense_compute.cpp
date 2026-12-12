@@ -93,6 +93,42 @@ void kernel_main() {
     uint32_t g = 0;  // running chunk index: with SPLIT the writer's (split.h) come from cb_w2 (same format)
     // XS: each segment's K chunks in turn (SEGS 1: one pass); without XS no pass here
     for (uint32_t sg = 0; sg < (XS ? SEGS : 0); ++sg) {
+        if constexpr (NS == 1) {
+            // Single subblock fits in Dest for all K chunks: zero per-chunk Dest barriers & zero L1-acc round-trips.
+            tile_regs_acquire();
+            if constexpr (RES_MODE == 2) {
+                cb_wait_front(cb_res, MT * NC);
+                reconfig_data_format_srca(cb_w, cb_res);
+                tk::copy_init(cb_res);
+                for (uint32_t m = 0; m < MT; ++m) {
+                    for (uint32_t j = 0; j < SBW; ++j) {
+                        copy_tile(cb_res, m * NC + j, m * SBW + j);
+                    }
+                }
+                reconfig_data_format_srca(cb_res, cb_w);
+                tk::mm_init_short(cb_x, cb_w, SBW, MT, KW);
+                tk::pop(cb_res, MT * NC);
+            }
+            for (uint32_t c = 0; c < NKW; ++c, ++g) {
+                const uint32_t cw = (SPLIT && tk::split_writer<SPLIT_ARG>(g)) ? cb_w2 : cb_w;
+                cb_wait_front(cb_x, MT * KW);
+                cb_wait_front(cw, CH);
+                for (uint32_t k = 0; k < KW; ++k) {
+                    matmul_block(cb_x, cw, k, k * NC, 0, 0, SBW, MT, KW);
+                }
+                tk::pop(cw, CH);
+                tk::pop(cb_x, MT * KW);
+            }
+            tile_regs_commit();
+            tile_regs_wait();
+            for (uint32_t m = 0; m < MT; ++m) {
+                for (uint32_t j = 0; j < SBW; ++j) {
+                    pack_tile<true>(m * SBW + j, cb_acc, m * NCT + sg * NC + j);
+                }
+            }
+            tile_regs_release();
+            continue;
+        }
         for (uint32_t c = 0; c < NKW; ++c, ++g) {
             const uint32_t cw = (SPLIT && tk::split_writer<SPLIT_ARG>(g)) ? cb_w2 : cb_w;
             cb_wait_front(cb_x, MT * KW);

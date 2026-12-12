@@ -134,6 +134,25 @@ void kernel_main() {
     }
     noc_semaphore_set(sem0, 1);
 
+    // Overlap state DRAM reads into cb_S0 (independent of cb_rbuf) while reader fetches inputs on NOC_0.
+    uint32_t next = 0;  // the next head whose state goes into the ring
+    auto read_head = [&]() {
+        cb_reserve_back(cb_S0, kv);
+        const uint32_t w = get_write_ptr(cb_S0);
+        for (uint32_t t = 0; t < kv; t++) {
+            noc_async_read_page((h0 + next) * kv + t, s_acc, w + t * ts);
+        }
+        noc_async_read_barrier();
+        cb_push_back(cb_S0, kv);
+        next++;
+    };
+    auto top_up = [&](uint32_t cur) {  // read ahead while the ring has room, without blocking
+        while (next < nh && next < cur + RING && cb_pages_reservable_at_back(cb_S0, kv)) {
+            read_head();
+        }
+    };
+    top_up(0);
+
     // ---- 2. after the reader's reads: (FOLD) the window and the conv state's new rows; the state ring -------------
     noc_semaphore_wait(sem1, 1);
     noc_semaphore_set(sem1, 0);
@@ -178,23 +197,7 @@ void kernel_main() {
         noc_async_write(rb + o_cs + c * sx + 512, cs_acc.get_noc_addr(page, 512), 3 * 32);
     }
 #endif
-    uint32_t next = 0;  // the next head whose state goes into the ring
-    auto read_head = [&]() {
-        cb_reserve_back(cb_S0, kv);
-        const uint32_t w = get_write_ptr(cb_S0);
-        for (uint32_t t = 0; t < kv; t++) {
-            noc_async_read_page((h0 + next) * kv + t, s_acc, w + t * ts);
-        }
-        noc_async_read_barrier();
-        cb_push_back(cb_S0, kv);
-        next++;
-    };
-    auto top_up = [&](uint32_t cur) {  // read ahead while the ring has room, without blocking
-        while (next < nh && next < cur + RING && cb_pages_reservable_at_back(cb_S0, kv)) {
-            read_head();
-        }
-    };
-    top_up(0);
+
 
     // ---- 3. per item: its state out, its o row in ---------------------------------------------------------------
     uint32_t wa = 0;

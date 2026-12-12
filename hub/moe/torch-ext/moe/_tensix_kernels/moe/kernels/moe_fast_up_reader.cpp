@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Xylolabs
+//
+// Reader of moe/moe_relu2.py's TRID-ring up_relu2_fast kernel: consumes the banked BFP4_b
+// up_proj pack (P["up"], P["up_table"]), overlaps ids/weights/x/table startup, packs per-unit
+// (w_bits, gcnt) into cb_meta (zero cb_ws traffic), and streams reader weight chunks through a
+// RING-slot TRID ring across all chosen experts and column groups.
+
+#include <cstdint>
+#include "api/dataflow/dataflow_api.h"
+#include "split.h"
+
+namespace mup {
+
+constexpr uint32_t BF_TILE = 2048;
+constexpr uint32_t TB = 576;
+
+template <uint32_t MAX_REQ>
+inline void read_dram_chunked(uint32_t bank, uint32_t src_off, uint32_t dst_l1, uint32_t bytes, uint32_t vc) {
+    uint32_t off = 0;
+    while (off < bytes) {
+        const uint32_t rem = bytes - off;
+        const uint32_t len = (MAX_REQ > 0 && rem > MAX_REQ) ? MAX_REQ : rem;
+        noc_async_read(get_noc_addr_from_bank_id<true>(bank, src_off + off), dst_l1 + off, len, noc_index, vc);
+        off += len;
+    }
+}
+
+template <typename Acc>
+inline void read_x_row0(uint32_t page, const Acc& acc, uint32_t dst) {
+    const uint64_t a = acc.get_noc_addr(page);
+    noc_async_read(a, dst, 32);
+    noc_async_read(a + 512, dst + 512, 32);
+}
+
+inline void zero_bytes(uint64_t z, uint32_t dst, uint32_t bytes) {
+    for (uint32_t off = 0; off < bytes; off += MEM_ZEROS_SIZE) {
+        const uint32_t n = (bytes - off < MEM_ZEROS_SIZE) ? (bytes - off) : MEM_ZEROS_SIZE;
+        noc_async_read(z, dst + off, n);
+    }
+}
+
+}  // namespace mup
+
+void kernel_main() {
+    constexpr uint32_t KT = get_compile_time_arg_val(0);
+    constexpr uint32_t KW = get_compile_time_arg_val(1);
+    constexpr uint32_t NC = get_compile_time_arg_val(2);
+    constexpr uint32_t K = get_compile_time_arg_val(3);
+    constexpr uint32_t CPB = get_compile_time_arg_val(4);
+    constexpr uint32_t BANKS = get_compile_time_arg_val(5);
+    constexpr uint32_t IT = get_compile_time_arg_val(6);
+    constexpr bool IDS32 = get_compile_time_arg_val(7) != 0;
+    constexpr bool CONTIG = get_compile_time_arg_val(8) != 0;
+    constexpr uint32_t SPLIT_ARG = get_compile_time_arg_val(9);
+    constexpr bool SPLIT = SPLIT_ARG != 0;
+    constexpr uint32_t RING = get_compile_time_arg_val(10);
+    constexpr uint32_t WCH = get_compile_time_arg_val(11);
+    constexpr uint32_t MAX_REQ = get_compile_time_arg_val(12);
+    constexpr uint32_t XROWS = get_compile_time_arg_val(13);
+    constexpr uint32_t G = get_compile_time_arg_val(14);
+    constexpr auto x_args = TensorAccessorArgs<15>();
+    constexpr auto i_args = TensorAccessorArgs<x_args.next_compile_time_args_offset()>();
+    constexpr auto w_args = TensorAccessorArgs<i_args.next_compile_time_args_offset()>();
+    constexpr auto t_args = TensorAccessorArgs<w_args.next_compile_time_args_offset()>();
+
+    constexpr uint32_t CHUNKS = KT / KW;
+    constexpr uint32_t CH_TILES = KW * NC;
+    constexpr uint32_t CH_BYTES = CH_TILES * mup::TB;
+    constexpr uint32_t W_BYTES = WCH * CH_BYTES;
+    constexpr uint32_t TID0 = 1;
+    static_assert(
+        KT % KW == 0 && K <= 16 && NC >= 1 && NC <= 4 && RING >= 1 && RING <= 4 && WCH >= RING + 1 && G >= 1,
+        "moe_fast_up reader");
+
+    constexpr uint32_t cb_x = 0, cb_w = 1, cb_meta = 3, cb_scr = 9;
+
+    uint32_t a = 0;
+    const uint32_t x_addr = get_arg_val<uint32_t>(a++);
+    const uint32_t up_addr = get_arg_val<uint32_t>(a++);
+    const uint32_t t_addr = get_arg_val<uint32_t>(a++);
+    const uint32_t ids_addr = get_arg_val<uint32_t>(a++);
+    const uint32_t w_addr = get_arg_val<uint32_t>(a++);
+    const uint32_t bank = get_arg_val<uint32_t>(a++);
+    const uint32_t j = get_arg_val<uint32_t>(a++);
+    const uint32_t vc = get_arg_val<uint32_t>(a++);
+
+    const auto x_acc = TensorAccessor(x_args, x_addr, mup::BF_TILE);
+    const auto i_acc = TensorAccessor(i_args, ids_addr, 64);
+    const auto w_acc = TensorAccessor(w_args, w_addr, 64);
+    const auto t_acc = TensorAccessor(t_args, t_addr, 64);
+    const uint64_t z = get_noc_addr(MEM_ZEROS_BASE);
+
+    cb_reserve_back(cb_scr, 1);
+    const uint32_t scr = get_write_ptr(cb_scr);
+    noc_async_read_set_trid(5);
+    noc_async_read(i_acc.get_noc_addr(0), scr, 64);
+    noc_async_read(w_acc.get_noc_addr(0), scr + 64, 64);
+
+    constexpr uint32_t Q = IT / BANKS, R = IT % BANKS;
+    const uint32_t my_slots = (j < K) ? ((K - 1u - j) / CPB + 1u) : 0u;
+
+    cb_reserve_back(cb_x, KT);
+    const uint32_t lx = get_write_ptr(cb_x);
+    noc_async_read_set_trid(6);
+    if constexpr (XROWS > 0) {
+        mup::zero_bytes(z, lx, KT * mup::BF_TILE);
+    } else {
+        for (uint32_t k = 0; k < KT; ++k) {
+            noc_async_read_page(k, x_acc, lx + k * mup::BF_TILE);
+        }
+    }
+
+    while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
+    }
+    noc_async_read_barrier_with_trid(5);
+
+    volatile tt_l1_ptr uint16_t* ids16 = reinterpret_cast<volatile tt_l1_ptr uint16_t*>(scr);
+    volatile tt_l1_ptr uint32_t* ids32 = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(scr);
+    volatile tt_l1_ptr uint16_t* wts = reinterpret_cast<volatile tt_l1_ptr uint16_t*>(scr + 64);
+
+    const uint32_t rows = scr + 128;
+    noc_async_read_set_trid(7);
+    for (uint32_t u = 0; u < my_slots; ++u) {
+        const uint32_t s = j + u * CPB;
+        noc_async_read_page(IDS32 ? ids32[s] : ids16[s], t_acc, rows + u * 64);
+    }
+
+    cb_reserve_back(cb_meta, 1);
+    volatile tt_l1_ptr uint32_t* meta = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(get_write_ptr(cb_meta));
+    for (uint32_t u = 0; u < my_slots; ++u) {
+        const uint32_t s = j + u * CPB;
+        const uint32_t e = IDS32 ? ids32[s] : ids16[s];
+        const uint32_t rank = (bank + BANKS - (e % BANKS)) % BANKS;
+        const uint32_t cnt = Q + (rank < R ? 1u : 0u);
+        const uint32_t wb = static_cast<uint32_t>(wts[s]) << 16;
+        for (uint32_t gi = 0; gi < G; ++gi) {
+            const uint32_t gcnt =
+                (cnt > gi * NC) ? ((cnt - gi * NC < NC) ? (cnt - gi * NC) : NC) : 0u;
+            meta[u * G + gi] = wb | (gcnt & 0xFFFFu);
+        }
+    }
+    asm volatile("fence" ::: "memory");
+    cb_push_back(cb_meta, 1);
+
+    while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
+    }
+    noc_async_read_barrier_with_trid(6);
+    if constexpr (XROWS > 0) {
+        noc_async_read_set_trid(6);
+        for (uint32_t k = 0; k < KT; ++k) {
+            mup::read_x_row0(k, x_acc, lx + k * mup::BF_TILE);
+        }
+    }
+
+    while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
+    }
+    noc_async_read_barrier_with_trid(7);
+    if constexpr (XROWS > 0) {
+        noc_async_read_barrier_with_trid(6);
+    }
+    cb_push_back(cb_x, KT);
+
+    const uint32_t w_base = get_write_ptr(cb_w);
+    uint32_t ring_n = 0;
+    uint32_t ring_head = 0;
+
+    uint32_t g = 0;
+    for (uint32_t u = 0; u < my_slots; ++u) {
+        const uint32_t s = j + u * CPB;
+        const uint32_t e = IDS32 ? ids32[s] : ids16[s];
+        const uint32_t off = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(rows + u * 64)[bank];
+        const uint32_t rank = (bank + BANKS - (e % BANKS)) % BANKS;
+        const uint32_t cnt = Q + (rank < R ? 1u : 0u);
+        for (uint32_t gi = 0; gi < G; ++gi) {
+            const uint32_t gcnt =
+                (cnt > gi * NC) ? ((cnt - gi * NC < NC) ? (cnt - gi * NC) : NC) : 0u;
+            const uint32_t goff = off + gi * KT * NC * mup::TB;
+            for (uint32_t c = 0; c < CHUNKS; ++c, ++g) {
+                if (SPLIT && tk::split_writer<SPLIT_ARG>(g)) {
+                    continue;
+                }
+                cb_reserve_back(cb_w, (ring_n + 1) * CH_TILES);
+                uint32_t dst = get_write_ptr(cb_w) + ring_n * CH_BYTES;
+                if (dst >= w_base + W_BYTES) {
+                    dst -= W_BYTES;
+                }
+                const uint32_t src = up_addr + goff + c * KW * gcnt * mup::TB;
+                noc_async_read_set_trid(TID0 + ring_head);
+                if (gcnt > 0u) {
+                    if constexpr (CONTIG) {
+                        mup::read_dram_chunked<MAX_REQ>(bank, src, dst, KW * gcnt * mup::TB, vc);
+                    } else {
+                        for (uint32_t k = 0; k < KW; ++k) {
+                            noc_async_read(
+                                get_noc_addr_from_bank_id<true>(bank, src + k * gcnt * mup::TB),
+                                dst + k * gcnt * mup::TB,
+                                gcnt * mup::TB,
+                                noc_index,
+                                vc);
+                        }
+                    }
+                }
+                ++ring_n;
+                ring_head = (ring_head + 1 == RING) ? 0 : ring_head + 1;
+                if (ring_n == RING) {
+                    const uint32_t tail =
+                        (ring_head >= ring_n) ? (ring_head - ring_n) : (ring_head + RING - ring_n);
+                    while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
+                    }
+                    noc_async_read_barrier_with_trid(TID0 + tail);
+                    cb_push_back(cb_w, CH_TILES);
+                    --ring_n;
+                }
+            }
+        }
+    }
+    noc_async_read_barrier();
+    while (ring_n > 0) {
+        cb_push_back(cb_w, CH_TILES);
+        --ring_n;
+    }
+    noc_async_read_set_trid(0);
+}

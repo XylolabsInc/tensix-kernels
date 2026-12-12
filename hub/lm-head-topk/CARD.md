@@ -10,7 +10,9 @@ tags:
 # lm-head-topk
 
 An LM head for Tenstorrent Tensix devices that returns token ids instead of logits, from the `lm_head_topk` and
-`dense_reader` packages of [tensix-kernels](https://github.com/XylolabsInc/tensix-kernels).
+`dense_reader` packages of [tensix-kernels](https://github.com/XylolabsInc/tensix-kernels). Includes both chunked
+vocabulary-block search (`prepare_head`) and single-dispatch subblock-major TRID-ring search (`prepare_fast_head`) for
+`bfloat4_b`, `bfloat8_b` and `bfloat16` weights.
 
 ## Requirements
 
@@ -32,8 +34,8 @@ from kernels import get_kernel
 
 lm_head_topk = get_kernel("{{ repo_id }}", version={{ version }}, backend="cpu", trust_remote_code=["{{ repo_id }}"])
 device = lm_head_topk.open_device(0)
-head = lm_head_topk.prepare_head(device, lm_head_weight, fmt="bfloat4_b", device_pick=True)  # [vocab, dim]
-tokens = lm_head_topk.lm_head(hidden, head)                                                 # [rows] int64
+head = lm_head_topk.prepare_fast_head(device, lm_head_weight, fmt="bfloat8_b", device_pick=True)  # [vocab, dim]
+tokens = lm_head_topk.lm_head(hidden, head)                                                      # [rows] int64
 ```
 
 The Hub does not mark Xylolabs as a trusted kernel publisher, so kernels 0.19 and later load this kernel only
@@ -45,7 +47,8 @@ when `trust_remote_code` names it, as above.
 |---|---|---|---|
 | `open_device(device_id=0)` | int | ttnn device | Open a Tensix device or ttsim |
 | `close_device(device)` | ttnn device | None | Close a device from `open_device` |
-| `prepare_head(device, weight, *, fmt="bfloat4_b", chunks=16, k=8, rescore=True, top=16, logits="bf16", device_pick=False, valid=None, token_map=None)` | weight: float [vocab, dim], vocab / chunks a multiple of 32; fmt `bfloat4_b`, `bfloat8_b` or `bfloat16`; logits "bf16" or "float32"; token_map: int [vocab] | `LMHead` | Put the head on the device in vocabulary blocks |
+| `prepare_head(device, weight, *, fmt="bfloat4_b", chunks=16, k=8, rescore=True, top=16, logits="bf16", device_pick=False, valid=None, token_map=None)` | weight: float [vocab, dim], vocab / chunks a multiple of 32; fmt `bfloat4_b`, `bfloat8_b` or `bfloat16` | `LMHead` | Put the head on the device in vocabulary blocks |
+| `prepare_fast_head(device, weight, *, fmt="bfloat4_b", k=8, top=16, logits="bf16", device_pick=True, rescore=True, fidelity=None, sbw=4, cpb=2, kw=8, ring=3, cache_path=None)` | weight: float [vocab, dim]; fmt `bfloat4_b`, `bfloat8_b` or `bfloat16`; fidelity `lofi`, `hifi2`, `hifi3` or `hifi4` | `FastLMHead` | Pack the head in subblock-major DRAM layout for single-dispatch top-k |
 | `lm_head(x, head, *, rows=None)` | x: float [rows, dim] or [dim], or ttnn bf16 TILE [1, 1, >= rows, dim] | int64 [rows] | Each row's token id |
 | `candidates(x, head, *, rows=None)` | as `lm_head` | float32 values and int64 ids [rows, c] | The device's candidates before the rescore |
 | `pick_token(exact, ids, vocab)` | exact: float [rows, c]; ids: int64 [rows, c]; vocab: int | int64 [rows] | Lowest token id among the largest logits |

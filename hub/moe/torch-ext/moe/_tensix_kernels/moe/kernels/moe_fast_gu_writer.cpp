@@ -12,7 +12,6 @@
 namespace mfast {
 
 constexpr uint32_t BF_TILE = 2048;
-constexpr uint32_t TB = 576;
 
 template <uint32_t MAX_REQ>
 inline void read_dram_chunked(uint32_t bank, uint32_t src_off, uint32_t dst_l1, uint32_t bytes, uint32_t vc) {
@@ -51,18 +50,22 @@ void kernel_main() {
     constexpr uint32_t MAX_REQ = get_compile_time_arg_val(12);
     constexpr bool SPLIT_LAST = get_compile_time_arg_val(13) != 0;
     constexpr bool COMPACT = get_compile_time_arg_val(14) != 0;
-    constexpr auto h_args = TensorAccessorArgs<15>();
+    constexpr uint32_t G = get_compile_time_arg_val(15);
+    constexpr uint32_t TB = get_compile_time_arg_val(16);
+    constexpr auto h_args = TensorAccessorArgs<17>();
     constexpr auto i_args = TensorAccessorArgs<h_args.next_compile_time_args_offset()>();
     constexpr auto t_args = TensorAccessorArgs<i_args.next_compile_time_args_offset()>();
 
     constexpr uint32_t H = NC / 2;
     constexpr uint32_t CHUNKS = KT / KW;
     constexpr uint32_t CH_TILES = KW * NC;
-    constexpr uint32_t CH_BYTES = CH_TILES * mfast::TB;
+    constexpr uint32_t CH_BYTES = CH_TILES * TB;
     constexpr uint32_t W_BYTES = WCH * CH_BYTES;
     constexpr uint32_t Q = PAIRS / BANKS, R = PAIRS % BANKS;
     constexpr uint32_t TID0 = 8;
-    static_assert(RING >= 1 && RING <= 4 && WCH >= RING + 1, "moe_fast_gu writer");
+    static_assert(
+        RING >= 1 && RING <= 4 && WCH >= RING + 1 && G >= 1 && (!COMPACT || G == 1) && (!SPLIT_LAST || G == 1),
+        "moe_fast_gu writer");
 
     constexpr uint32_t cb_w2 = 4, cb_scr = 10, cb_out = 16;
 
@@ -121,41 +124,46 @@ void kernel_main() {
             const uint32_t off = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(rows + u * 64)[bank];
             const uint32_t rank = (bank + BANKS - (e % BANKS)) % BANKS;
             const uint32_t pc = Q + (rank < R ? 1u : 0u);
-            const uint32_t gcnt = 2u * pc;
-            uint32_t p_off = 0u, p_take = pc;
-            if constexpr (SPLIT_LAST) {
-                if (u + 1u == MAX_UNITS) {
-                    const uint32_t p_lo = pc / 2u;
-                    p_off = (j == 0u) ? 0u : p_lo;
-                    p_take = (j == 0u) ? p_lo : (pc - p_lo);
+            const uint32_t cnt = 2u * pc;
+            for (uint32_t gi = 0; gi < G; ++gi) {
+                const uint32_t gcnt = (G == 1u)
+                    ? cnt
+                    : ((cnt > gi * NC) ? ((cnt - gi * NC < NC) ? (cnt - gi * NC) : NC) : 0u);
+                const uint32_t goff = off + gi * KT * NC * TB;
+                uint32_t p_off = 0u;
+                uint32_t sub_gcnt = gcnt;
+                if constexpr (SPLIT_LAST) {
+                    if (u + 1u == MAX_UNITS) {
+                        const uint32_t p_lo = pc / 2u;
+                        p_off = (j == 0u) ? 0u : p_lo;
+                        sub_gcnt = 2u * ((j == 0u) ? p_lo : (pc - p_lo));
+                    }
                 }
-            }
-            const uint32_t sub_gcnt = 2u * p_take;
-            const uint32_t col_off_b = (2u * p_off) * mfast::TB;
+                const uint32_t col_off_b = (2u * p_off) * TB;
 
-            for (uint32_t c = 0; c < CHUNKS; ++c, ++g) {
-                if (!tk::split_writer<SPLIT_ARG>(g)) {
-                    continue;
-                }
-                cb_reserve_back(cb_w2, (ring_n + 1) * CH_TILES);
-                uint32_t dst = get_write_ptr(cb_w2) + ring_n * CH_BYTES;
-                if (dst >= w_base + W_BYTES) {
-                    dst -= W_BYTES;
-                }
-                const uint32_t src = gu_addr + off + c * KW * gcnt * mfast::TB;
+                for (uint32_t c = 0; c < CHUNKS; ++c, ++g) {
+                    if (!tk::split_writer<SPLIT_ARG>(g)) {
+                        continue;
+                    }
+                    cb_reserve_back(cb_w2, (ring_n + 1) * CH_TILES);
+                    uint32_t dst = get_write_ptr(cb_w2) + ring_n * CH_BYTES;
+                    if (dst >= w_base + W_BYTES) {
+                        dst -= W_BYTES;
+                    }
+                    const uint32_t src = gu_addr + goff + c * KW * gcnt * TB;
                 noc_async_read_set_trid(TID0 + ring_head);
                 if constexpr (COMPACT) {
                     if (CONTIG && sub_gcnt == gcnt && p_off == 0u) {
                         if (sub_gcnt > 0u) {
-                            mfast::read_dram_chunked<MAX_REQ>(bank, src, dst, KW * sub_gcnt * mfast::TB, vc);
+                            mfast::read_dram_chunked<MAX_REQ>(bank, src, dst, KW * sub_gcnt * TB, vc);
                         }
                     } else {
                         for (uint32_t k = 0; k < KW; ++k) {
                             if (sub_gcnt > 0u) {
                                 noc_async_read(
-                                    get_noc_addr_from_bank_id<true>(bank, src + k * gcnt * mfast::TB + col_off_b),
-                                    dst + k * sub_gcnt * mfast::TB,
-                                    sub_gcnt * mfast::TB,
+                                    get_noc_addr_from_bank_id<true>(bank, src + k * gcnt * TB + col_off_b),
+                                    dst + k * sub_gcnt * TB,
+                                    sub_gcnt * TB,
                                     noc_index,
                                     vc);
                             }
@@ -169,14 +177,14 @@ void kernel_main() {
                     for (uint32_t k = 0; k < KW; ++k) {
                         if (sub_gcnt > 0u) {
                             noc_async_read(
-                                get_noc_addr_from_bank_id<true>(bank, src + k * gcnt * mfast::TB + col_off_b),
-                                dst + k * NC * mfast::TB,
-                                sub_gcnt * mfast::TB,
+                                get_noc_addr_from_bank_id<true>(bank, src + k * gcnt * TB + col_off_b),
+                                dst + k * NC * TB,
+                                sub_gcnt * TB,
                                 noc_index,
                                 vc);
                         }
                         if (need_zero) {
-                            mfast::zero_bytes(z, dst + (k * NC + sub_gcnt) * mfast::TB, (NC - sub_gcnt) * mfast::TB);
+                            mfast::zero_bytes(z, dst + (k * NC + sub_gcnt) * TB, (NC - sub_gcnt) * TB);
                         }
                     }
                     slot_clean_from[cb_slot] = static_cast<uint8_t>(sub_gcnt);
@@ -191,6 +199,7 @@ void kernel_main() {
                     noc_async_read_barrier_with_trid(TID0 + tail);
                     cb_push_back(cb_w2, CH_TILES);
                     --ring_n;
+                }
                 }
             }
         }
@@ -211,28 +220,33 @@ void kernel_main() {
         const uint32_t rank = (bank + BANKS - (e % BANKS)) % BANKS;
         const uint32_t pc = Q + (rank < R ? 1u : 0u);
         const uint32_t p0 = rank * Q + (rank < R ? rank : R);
-        uint32_t p_off = 0u, p_take = pc;
-        if constexpr (SPLIT_LAST) {
-            if (u + 1u == MAX_UNITS) {
-                const uint32_t p_lo = pc / 2u;
-                p_off = (j == 0u) ? 0u : p_lo;
-                p_take = (j == 0u) ? p_lo : (pc - p_lo);
+        for (uint32_t gi = 0; gi < G; ++gi) {
+            uint32_t p_off = 0u;
+            uint32_t p_take = (G == 1u)
+                ? pc
+                : ((pc > gi * H) ? ((pc - gi * H < H) ? (pc - gi * H) : H) : 0u);
+            if constexpr (SPLIT_LAST) {
+                if (u + 1u == MAX_UNITS) {
+                    const uint32_t p_lo = pc / 2u;
+                    p_off = (j == 0u) ? 0u : p_lo;
+                    p_take = (j == 0u) ? p_lo : (pc - p_lo);
+                }
             }
+            const uint32_t step_pages = COMPACT ? p_take : H;
+            if (step_pages == 0u) {
+                continue;
+            }
+            cb_wait_front(cb_out, total_pages + step_pages);
+            if (!have_base) {
+                rd_base = get_read_ptr(cb_out);
+                have_base = true;
+            }
+            const uint32_t rd = rd_base + total_pages * mfast::BF_TILE;
+            for (uint32_t p = 0; p < p_take; ++p) {
+                noc_async_write_page(s * PAIRS + p0 + gi * H + p_off + p, h_acc, rd + p * mfast::BF_TILE);
+            }
+            total_pages += step_pages;
         }
-        const uint32_t step_pages = COMPACT ? p_take : H;
-        if (step_pages == 0u) {
-            continue;
-        }
-        cb_wait_front(cb_out, total_pages + step_pages);
-        if (!have_base) {
-            rd_base = get_read_ptr(cb_out);
-            have_base = true;
-        }
-        const uint32_t rd = rd_base + total_pages * mfast::BF_TILE;
-        for (uint32_t p = 0; p < p_take; ++p) {
-            noc_async_write_page(s * PAIRS + p0 + p_off + p, h_acc, rd + p * mfast::BF_TILE);
-        }
-        total_pages += step_pages;
     }
     noc_async_write_barrier();
     if (total_pages > 0u) {

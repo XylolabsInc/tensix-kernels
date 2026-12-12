@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Xylolabs
+//
+// Compact compute of moe/moe_relu2.py's up_relu2_fast kernel: reads each unit's exact tile count
+// gcnt (<= 4) and routing weight scalar bits from cb_meta, accumulates exact-width matmul_block
+// into FP32 Dst (half-sync double-buffered!), fuses ReLU^2 and scalar routing weight multiply
+// over the active row iterations, and packs gcnt tiles to cb_out.
+
+#pragma GCC optimize("O2")
+
+#include "dense_ops.h"
+#include "split.h"
+#include "api/compute/eltwise_unary/eltwise_unary.h"
+#include "api/compute/eltwise_unary/binop_with_scalar.h"
+
+namespace mup_c {
+
+template <int ITER>
+ALWI void mul_s_rows([[maybe_unused]] uint32_t d, [[maybe_unused]] uint32_t w_bits) {
+    MATH(SFPU_UNARY_CALL(
+        DST_SYNC_MODE,
+        DST_ACCUM_MODE,
+        calculate_binop_with_scalar,
+        (APPROX, MUL_UNARY, ITER, DST_ACCUM_MODE),
+        d,
+        ckernel::VectorMode::R,
+        w_bits));
+}
+
+}  // namespace mup_c
+
+void kernel_main() {
+    constexpr uint32_t KT = get_compile_time_arg_val(0);
+    constexpr uint32_t KW = get_compile_time_arg_val(1);
+    constexpr uint32_t NC = get_compile_time_arg_val(2);
+    constexpr int ITER = get_compile_time_arg_val(3);
+    constexpr uint32_t SPLIT_ARG = get_compile_time_arg_val(4);
+    constexpr bool SPLIT = SPLIT_ARG != 0;
+    static_assert(NC >= 1 && NC <= 4 && KT % KW == 0 && ITER >= 1, "moe_fast_up compute");
+
+    constexpr uint32_t cb_x = 0, cb_w = 1, cb_meta = 3, cb_w2 = 4, cb_out = 16;
+    const uint32_t units = get_arg_val<uint32_t>(0);
+
+    cb_wait_front(cb_meta, 1);
+    uint32_t nc_arr[64];
+    uint32_t w_bits[64];
+    uint32_t sg_prev = NC;
+    bool found_init = false;
+    for (uint32_t u = 0; u < units; ++u) {
+        const uint32_t entry = read_tile_value(cb_meta, 0, u);
+        nc_arr[u] = entry & 0xFFFFu;
+        w_bits[u] = entry & 0xFFFF0000u;
+        if (!found_init && nc_arr[u] > 0u) {
+            sg_prev = nc_arr[u];
+            found_init = true;
+        }
+    }
+    cb_pop_front(cb_meta, 1);
+
+    tk::mm_init(cb_x, cb_w, cb_out, sg_prev, 1, KT);
+    cb_wait_front(cb_x, KT);
+
+    uint32_t g = 0;
+    for (uint32_t u = 0; u < units; ++u) {
+        const uint32_t sg = nc_arr[u];
+        if (sg == 0u) {
+            for (uint32_t c = 0; c < KT / KW; ++c, ++g) {
+                const uint32_t cw = (SPLIT && tk::split_writer<SPLIT_ARG>(g)) ? cb_w2 : cb_w;
+                cb_wait_front(cw, KW * NC);
+                cb_pop_front(cw, KW * NC);
+            }
+            continue;
+        }
+        if (sg != sg_prev) {
+            tk::mm_init_short(cb_x, cb_w, sg, 1, KT);
+            sg_prev = sg;
+        }
+        tile_regs_acquire();
+        for (uint32_t c = 0; c < KT / KW; ++c, ++g) {
+            const uint32_t cw = (SPLIT && tk::split_writer<SPLIT_ARG>(g)) ? cb_w2 : cb_w;
+            cb_wait_front(cw, KW * NC);
+            for (uint32_t k = 0; k < KW; ++k) {
+                matmul_block(cb_x, cw, c * KW + k, k * sg, 0, 0, sg, 1, KT);
+            }
+            cb_pop_front(cw, KW * NC);
+        }
+        silu_tile_init();
+        for (uint32_t p = 0; p < sg; ++p) {
+            tk::relu2_rows<ITER>(p);
+        }
+        binop_with_scalar_tile_init();
+        const uint32_t wb = w_bits[u];
+        for (uint32_t p = 0; p < sg; ++p) {
+            mup_c::mul_s_rows<ITER>(p, wb);
+        }
+        tile_regs_commit();
+        tile_regs_wait();
+        cb_reserve_back(cb_out, sg);
+        for (uint32_t p = 0; p < sg; ++p) {
+            pack_tile(p, cb_out);
+        }
+        tile_regs_release();
+        cb_push_back(cb_out, sg);
+    }
+    cb_pop_front(cb_x, KT);
+}

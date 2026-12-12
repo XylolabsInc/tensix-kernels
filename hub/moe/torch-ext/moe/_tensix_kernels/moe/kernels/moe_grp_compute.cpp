@@ -41,8 +41,10 @@ void kernel_main() {
     constexpr bool ROT = get_compile_time_arg_val(13) != 0;
     constexpr uint32_t SLOT = get_compile_time_arg_val(14);
     constexpr uint32_t ITJ = get_compile_time_arg_val(15);  // h's row stride: the most pairs a part holds
-    static_assert(ACT <= 2 && KBLOCK <= 1, "moe_grouped experts: act, kblock");
-    static_assert(MB * SB <= 8 && MB * SBD <= 8 && SB % 2 == 0 && KT % KW == 0, "moe_grouped experts: blocks");
+    static_assert(ACT <= 3 && KBLOCK <= 1, "moe_grouped experts: act, kblock");
+    static_assert(
+        (ACT == 3 ? (MB * SB + MB <= 8) : (MB * SB <= 8 && SB % 2 == 0)) && MB * SBD <= 8 && KT % KW == 0,
+        "moe_grouped experts: blocks");
     using Part = grp::Part<PAIRS, BANKS, NH>;
     const uint32_t sl = 0;  // runtime args: the down slices, as the reader's
 
@@ -69,7 +71,7 @@ void kernel_main() {
             if (rank < part.r0 || rank >= part.r1) {
                 continue;
             }
-            const uint32_t cnt = 2 * grp::pair_count<PAIRS, BANKS>(rank);
+            const uint32_t cnt = (ACT == 3) ? grp::pair_count<PAIRS, BANKS>(rank) : 2 * grp::pair_count<PAIRS, BANKS>(rank);
             const uint32_t pbase = grp::pair_first<PAIRS, BANKS>(rank) - part.p0;  // the bank's first pair in h
             for (uint32_t c0 = 0; c0 < cnt; c0 += SB) {
                 const uint32_t w = grp::min_u(SB, cnt - c0);
@@ -96,48 +98,77 @@ void kernel_main() {
                     }
                     tk::pop(cb_w, SLOT);
                 }
-                // act(gate) * up into the gate's dest tile (gelu_tanh with ACT 1; swiglu_oai's halves with ACT 2)
-                silu_tile_init();  // (gelu_tanh's and swiglu_oai's sigmoid is silu's)
-                for (uint32_t m = 0; m < MB; ++m) {
-                    for (uint32_t p = 0; p < np; ++p) {
-                        const uint32_t g = m * w + 2 * p;
-                        if constexpr (ACT == 2) {
-                            tk::oai_gate_full(g);
-                            tk::oai_up_full(g + 1);
-                        } else if constexpr (ACT == 1) {
-                            tk::gelu_full(g);
-                        } else {
-                            silu_tile(g);
+                if constexpr (ACT == 3) {
+                    silu_tile_init();
+                    for (uint32_t m = 0; m < MB; ++m) {
+                        for (uint32_t t = 0; t < w; ++t) {
+                            tk::relu2_full(m * w + t);
                         }
                     }
-                }
-                mul_binary_tile_init();
-                for (uint32_t m = 0; m < MB; ++m) {
-                    for (uint32_t p = 0; p < np; ++p) {
-                        mul_binary_tile(m * w + 2 * p, m * w + 2 * p + 1, m * w + 2 * p);
+                    reconfig_data_format_srca(cb_w, cb_c);
+                    tk::copy_init(cb_c);
+                    for (uint32_t m = 0; m < MB; ++m) {
+                        copy_tile(cb_c, m, MB * w + m);
                     }
-                }
-                // times the row tile's coefficients: its tile into the free dest m x w + 1
-                reconfig_data_format_srca(cb_w, cb_c);
-                tk::copy_init(cb_c);
-                for (uint32_t m = 0; m < MB; ++m) {
-                    copy_tile(cb_c, m, m * w + 1);
-                }
-                mul_binary_tile_init();
-                for (uint32_t m = 0; m < MB; ++m) {
-                    for (uint32_t p = 0; p < np; ++p) {
-                        mul_binary_tile(m * w + 2 * p, m * w + 1, m * w + 2 * p);
+                    mul_binary_tile_init();
+                    for (uint32_t m = 0; m < MB; ++m) {
+                        for (uint32_t t = 0; t < w; ++t) {
+                            mul_binary_tile(m * w + t, MB * w + m, m * w + t);
+                        }
                     }
-                }
-                tile_regs_commit();
-                tile_regs_wait();
-                for (uint32_t m = 0; m < MB; ++m) {
-                    for (uint32_t p = 0; p < np; ++p) {
-                        pack_tile<true>(m * w + 2 * p, cb_h, m * ITJ + pbase + c0 / 2 + p);
+                    tile_regs_commit();
+                    tile_regs_wait();
+                    for (uint32_t m = 0; m < MB; ++m) {
+                        for (uint32_t t = 0; t < w; ++t) {
+                            pack_tile<true>(m * w + t, cb_h, m * ITJ + pbase + c0 + t);
+                        }
                     }
+                    tile_regs_release();
+                    reconfig_data_format_srca(cb_c, cb_w);
+                } else {
+                    // act(gate) * up into the gate's dest tile (gelu_tanh with ACT 1; swiglu_oai's halves with ACT 2)
+                    silu_tile_init();  // (gelu_tanh's and swiglu_oai's sigmoid is silu's)
+                    for (uint32_t m = 0; m < MB; ++m) {
+                        for (uint32_t p = 0; p < np; ++p) {
+                            const uint32_t g = m * w + 2 * p;
+                            if constexpr (ACT == 2) {
+                                tk::oai_gate_full(g);
+                                tk::oai_up_full(g + 1);
+                            } else if constexpr (ACT == 1) {
+                                tk::gelu_full(g);
+                            } else {
+                                silu_tile(g);
+                            }
+                        }
+                    }
+                    mul_binary_tile_init();
+                    for (uint32_t m = 0; m < MB; ++m) {
+                        for (uint32_t p = 0; p < np; ++p) {
+                            mul_binary_tile(m * w + 2 * p, m * w + 2 * p + 1, m * w + 2 * p);
+                        }
+                    }
+                    // times the row tile's coefficients: its tile into the free dest m x w + 1
+                    reconfig_data_format_srca(cb_w, cb_c);
+                    tk::copy_init(cb_c);
+                    for (uint32_t m = 0; m < MB; ++m) {
+                        copy_tile(cb_c, m, m * w + 1);
+                    }
+                    mul_binary_tile_init();
+                    for (uint32_t m = 0; m < MB; ++m) {
+                        for (uint32_t p = 0; p < np; ++p) {
+                            mul_binary_tile(m * w + 2 * p, m * w + 1, m * w + 2 * p);
+                        }
+                    }
+                    tile_regs_commit();
+                    tile_regs_wait();
+                    for (uint32_t m = 0; m < MB; ++m) {
+                        for (uint32_t p = 0; p < np; ++p) {
+                            pack_tile<true>(m * w + 2 * p, cb_h, m * ITJ + pbase + c0 / 2 + p);
+                        }
+                    }
+                    tile_regs_release();
+                    reconfig_data_format_srca(cb_c, cb_w);
                 }
-                tile_regs_release();
-                reconfig_data_format_srca(cb_c, cb_w);
             }
         }
         cb_push_back(cb_h, MB * ITJ);

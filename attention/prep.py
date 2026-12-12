@@ -526,3 +526,230 @@ def gated_join(
     io = [o] + ([gate] if gate is not None else []) + [y]
     ttnn.generic_op(io, ttnn.ProgramDescriptor(kernels=kernels, semaphores=[], cbs=cbs))
     return y
+
+
+def attention_prep_grouped(
+    src,
+    cos=None,
+    sin=None,
+    *,
+    heads,
+    kv_heads,
+    head_dim,
+    rotary_dim=None,
+    caches,
+    pos,
+    page_table,
+    memory_config=ttnn.DRAM_MEMORY_CONFIG,
+):
+    """Single-launch decode Q/K/V head prep + RoPE writing K/V into G separate 1-head paged caches.
+
+    Returns a list of G query tensors [1, 1, H // G, D] ready for per-group decode SDPA.
+    Uses the existing prep_reader/prep_compute/prep_writer kernels with one core per group per role.
+    """
+    op = "attention_prep_grouped"
+    H, G, D = int(heads), int(kv_heads), int(head_dim)
+    if H <= 0 or G <= 0 or H % G != 0:
+        raise ValueError(f"{op}: heads={H} must be a positive multiple of kv_heads={G}")
+    gqa = H // G
+    if gqa > TILE:
+        raise ValueError(f"{op}: group size {gqa} exceeds {TILE}")
+    if D <= 0 or D % TILE:
+        raise ValueError(f"{op}: head_dim {D} must be a multiple of {TILE}")
+    R = D if rotary_dim is None else int(rotary_dim)
+    if R < 0 or R > D or R % (2 * TILE):
+        raise ValueError(f"{op}: rotary_dim {R} (0 or an even multiple of {TILE} up to {D})")
+    _check_tile(op, "src", src)
+    T, W = _rows_shape(op, "src", src, T=1)
+    if W < (H + 2 * G) * D:
+        raise ValueError(f"{op}: src width {W} < {(H + 2 * G) * D}")
+    if len(caches) != G:
+        raise ValueError(f"{op}: expected {G} (k, v) cache pairs, got {len(caches)}")
+    if R:
+        for name, t in (("cos", cos), ("sin", sin)):
+            if t is None:
+                raise ValueError(f"{op}: {name} is required for rotary_dim={R}")
+            _check_tile(op, name, t)
+            _rows_shape(op, name, t, T=1, width=R)
+
+    device = src.device()
+    nt, rt = D // TILE, R // TILE
+    # Validate first cache pair + uniform memory configs across all G pairs
+    ck0, cv0 = caches[0]
+    _, _, pos_t, pt_t, ring, paged, crow = _check_cache(
+        {"k": ck0, "v": cv0, "pos": pos, "page_table": page_table}, device, 1, D
+    )
+    if not paged:
+        raise ValueError(f"{op}: grouped caches must be paged")
+    for g, (ck_g, cv_g) in enumerate(caches[1:], 1):
+        if (
+            list(ck_g.shape) != list(ck0.shape)
+            or list(cv_g.shape) != list(cv0.shape)
+            or ck_g.memory_config() != ck0.memory_config()
+            or cv_g.memory_config() != cv0.memory_config()
+        ):
+            raise ValueError(f"{op}: cache pair {g} differs in shape or memory_config from pair 0")
+    if 4 * list(pt_t.shape)[-1] > 4 * 1024 - 64:
+        raise ValueError(f"{op}: page table exceeds scratch limit")
+
+    cores = _cores(device, 3 * G, op)
+    m = 2 * (rt // 2) + (nt - rt)
+    cb_bytes = (nt + m + 2 * rt + 1) * TB + (nt + 1 + m) * FB + m * TB + nt * TB + (TB + 256 + 4 * 1024)
+    _fit(device, op, cb_bytes)
+
+    q_list = [
+        ttnn.allocate_tensor_on_device(
+            ttnn.Shape([1, 1, gqa, D]), ttnn.bfloat16, ttnn.TILE_LAYOUT, device, memory_config
+        )
+        for _ in range(G)
+    ]
+
+    units = _units(nt, rt)
+    pa, pb, sa, sb = _part(nt, rt, 0, units)
+    pa_v, pb_v, sa_v, sb_v = _part(nt, 0, 0, _units(nt, 0))
+    cs_t = cos if rt else src
+    sn_t = sin if rt else src
+
+    q_cores = cores[0:G]
+    k_cores = cores[G : 2 * G]
+    v_cores = cores[2 * G : 3 * G]
+
+    kernels = []
+    # Role 0: Q (G cores, each owns gqa heads of group g -> q_list[g])
+    rd_q, wr_q, cp_q = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
+    for g, c in enumerate(q_cores):
+        rd_q[c.x][c.y] = [
+            src.buffer_address(), g * gqa * nt, nt, 0, 0, gqa, nt, rt, pa, pb, sa, sb, 0, 0,
+            cos.buffer_address() if rt else 0, sin.buffer_address() if rt else 0,
+        ]
+        wr_q[c.x][c.y] = [
+            q_list[g].buffer_address(), 0, 0, TILE, nt, rt, pa, pb, sa, sb, int(rt == 0),
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ]
+        cp_q[c.x][c.y] = [pa, pb, sa, sb, nt, rt, 0, _bits(1e-6), _bits(1.0 / D)]
+    crs_q = _crs(q_cores)
+    r_ct_q = _accessor(src) + _accessor(src) + _accessor(cs_t) + _accessor(sn_t)
+    w_ct_q = _accessor(q_list[0]) + _accessor(q_list[0]) + _accessor(q_list[0]) + _accessor(q_list[0])
+    kernels.append(_kernel("prep_reader.cpp", crs_q, r_ct_q, rd_q, ttnn.ReaderConfigDescriptor()))
+    kernels.append(_kernel("prep_writer.cpp", crs_q, w_ct_q, wr_q, ttnn.WriterConfigDescriptor()))
+    if rt > 0:
+        kernels.append(_kernel("prep_compute.cpp", crs_q, [], cp_q, _compute_config([P_CB["f"], P_CB["y"]])))
+
+    # Role 1: K (G cores, each owns 1 K head -> caches[g][0])
+    rd_k, wr_k, cp_k = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
+    pt_n = list(pt_t.shape)[-1]
+    for g, c in enumerate(k_cores):
+        rd_k[c.x][c.y] = [
+            src.buffer_address(), (H + g) * nt, nt, 0, 0, 1, nt, rt, pa, pb, sa, sb, 0, 0,
+            cos.buffer_address() if rt else 0, sin.buffer_address() if rt else 0,
+        ]
+        wr_k[c.x][c.y] = [
+            src.buffer_address(), 0, 0, 1, nt, rt, pa, pb, sa, sb, int(rt == 0),
+            1, caches[g][0].buffer_address(), pos_t.buffer_address(), pt_t.buffer_address(),
+            1, 1, crow // TILE, ring, 0, 1, 4 * pt_n, pt_n,
+        ]
+        cp_k[c.x][c.y] = [pa, pb, sa, sb, nt, rt, 0, _bits(1e-6), _bits(1.0 / D)]
+    crs_k = _crs(k_cores)
+    w_ct_k = _accessor(src) + _accessor(ck0) + _accessor(pos_t) + _accessor(pt_t)
+    kernels.append(_kernel("prep_reader.cpp", crs_k, r_ct_q, rd_k, ttnn.ReaderConfigDescriptor()))
+    kernels.append(_kernel("prep_writer.cpp", crs_k, w_ct_k, wr_k, ttnn.WriterConfigDescriptor()))
+    if rt > 0:
+        kernels.append(_kernel("prep_compute.cpp", crs_k, [], cp_k, _compute_config([P_CB["f"], P_CB["y"]])))
+
+    # Role 2: V (G cores, pure copy of 1 V head -> caches[g][1])
+    rd_v, wr_v = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
+    for g, c in enumerate(v_cores):
+        rd_v[c.x][c.y] = [
+            src.buffer_address(), (H + G + g) * nt, nt, 0, 0, 1, nt, 0, pa_v, pb_v, sa_v, sb_v, 0, 0, 0, 0,
+        ]
+        wr_v[c.x][c.y] = [
+            src.buffer_address(), 0, 0, 1, nt, 0, pa_v, pb_v, sa_v, sb_v, 1,
+            1, caches[g][1].buffer_address(), pos_t.buffer_address(), pt_t.buffer_address(),
+            1, 1, crow // TILE, ring, 0, 1, 4 * pt_n, pt_n,
+        ]
+    crs_v = _crs(v_cores)
+    r_ct_v = _accessor(src) + _accessor(src) + _accessor(src) + _accessor(src)
+    w_ct_v = _accessor(src) + _accessor(cv0) + _accessor(pos_t) + _accessor(pt_t)
+    kernels.append(_kernel("prep_reader.cpp", crs_v, r_ct_v, rd_v, ttnn.ReaderConfigDescriptor()))
+    kernels.append(_kernel("prep_writer.cpp", crs_v, w_ct_v, wr_v, ttnn.WriterConfigDescriptor()))
+
+    allc = _crs(cores)
+    bf, f32 = ttnn.bfloat16, ttnn.float32
+    cbs = [
+        _cb(P_CB["x"], bf, TB, nt, allc),
+        _cb(P_CB["w"], bf, TB, m, allc),
+        _cb(P_CB["cos"], bf, TB, max(rt, 1), allc),
+        _cb(P_CB["sin"], bf, TB, max(rt, 1), allc),
+        _cb(P_CB["one"], bf, TB, 1, allc),
+        _cb(P_CB["sq"], f32, FB, nt, allc),
+        _cb(P_CB["f"], f32, FB, 1, allc),
+        _cb(P_CB["y"], f32, FB, m, allc),
+        _cb(P_CB["scr"], bf, TB, nt, allc),
+        _cb(P_CB["wscr"], bf, TB + 256 + 4 * 1024, 1, allc),
+        _cb(P_CB["out"], bf, TB, m, allc),
+    ]
+    io = [src, pos_t, pt_t] + [t for t in (cos, sin) if t is not None]
+    for ck_g, cv_g in caches:
+        io.extend((ck_g, cv_g))
+    io.extend(q_list)
+    seen = set()
+    io = [t for t in io if not (id(t) in seen or seen.add(id(t)))]
+    ttnn.generic_op(io, ttnn.ProgramDescriptor(kernels=kernels, semaphores=[], cbs=cbs))
+    return q_list
+
+
+def gated_join_grouped(o_list, *, heads, head_dim, memory_config=ttnn.L1_MEMORY_CONFIG):
+    """Join G per-group decode SDPA outputs [1, 1, H // G, D] into [1, 1, 1, H * D] in one launch."""
+    op = "gated_join_grouped"
+    G = len(o_list)
+    H, D = int(heads), int(head_dim)
+    if G <= 0 or H <= 0 or H % G != 0:
+        raise ValueError(f"{op}: heads={H} must be divisible by len(o_list)={G}")
+    if D <= 0 or D % TILE:
+        raise ValueError(f"{op}: head_dim {D} must be a multiple of {TILE}")
+    gqa = H // G
+    o0 = o_list[0]
+    _check_tile(op, "o_list[0]", o0)
+    s0 = list(o0.shape)
+    if len(s0) != 4 or s0[0] != 1 or s0[1] != 1 or s0[2] < gqa or s0[3] != D:
+        raise ValueError(f"{op}: o_list[0] must be [1, 1, {gqa}, {D}], got {s0}")
+    for g, og in enumerate(o_list[1:], 1):
+        _check_tile(op, f"o_list[{g}]", og)
+        if list(og.shape) != s0 or og.memory_config() != o0.memory_config():
+            raise ValueError(f"{op}: o_list[{g}] differs in shape or memory_config from o_list[0]")
+
+    device = o0.device()
+    nt = D // TILE
+    gtiles = gqa * nt
+    # Split each group across up to 2 cores when grid allows to maximize join parallelism
+    grid = device.compute_with_storage_grid_size()
+    per_grp = 2 if (gtiles >= 2 and 2 * G <= grid.x * grid.y) else 1
+    cl = _cores(device, G * per_grp, op)
+    _fit(device, op, (2 * 2 + 2 + 4) * TB)
+    y = ttnn.allocate_tensor_on_device(
+        ttnn.Shape([1, 1, 1, H * D]), ttnn.bfloat16, ttnn.TILE_LAYOUT, device, memory_config
+    )
+    crs = _crs(cl)
+    hr = -(-s0[2] // TILE)
+    rd, wr = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
+    idx = 0
+    for g, og in enumerate(o_list):
+        base = g * gtiles
+        for a, b in _split(gtiles, per_grp):
+            c = cl[idx]
+            idx += 1
+            rd[c.x][c.y] = [og.buffer_address(), og.buffer_address(), a, b, nt, 1, hr, 0, 0]
+            wr[c.x][c.y] = [y.buffer_address(), base + a, base + b, 1]
+    kernels = [
+        _kernel("join_reader.cpp", crs, _accessor(o0) + _accessor(o0), rd, ttnn.ReaderConfigDescriptor()),
+        _kernel("join_writer.cpp", crs, _accessor(y), wr, ttnn.WriterConfigDescriptor()),
+    ]
+    bf = ttnn.bfloat16
+    cbs = [
+        _cb(J_CB["o"], bf, TB, 2, crs),
+        _cb(J_CB["g"], bf, TB, 2, crs),
+        _cb(J_CB["scr"], bf, TB, 4, crs),
+        _cb(J_CB["y"], bf, TB, 2, crs),
+    ]
+    ttnn.generic_op(list(o_list) + [y], ttnn.ProgramDescriptor(kernels=kernels, semaphores=[], cbs=cbs))
+    return y

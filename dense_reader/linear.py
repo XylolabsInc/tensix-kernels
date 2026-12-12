@@ -411,21 +411,49 @@ def l1_free(device):
     return min(full, _CAP.get(dev.cache_device_id(device), full), free)
 
 
-def _configs(w, mt_all, forced):
+def _configs(w, mt_all, forced, device=None, fidelity="hifi2"):
     """CONFIGS updated by forced; for a decode shape (one tile row) of N <= NARROW_N, unless forced sets
-    cores_per_bank, CONFIGS[0] and [1] with 1 core per bank first."""
+    cores_per_bank, CONFIGS[0] and [1] with 1 core per bank first. When the device grid provides at least
+    eight workers per DRAM bank under HiFi3/HiFi4, try wider cores_per_bank settings first."""
     configs = list(CONFIGS)
     if NARROW_N and mt_all == 1 and w.shape[-1] <= NARROW_N and "cores_per_bank" not in forced:
         configs = [{**c, "cores_per_bank": 1} for c in CONFIGS[:2]] + configs
+    elif (
+        device is not None
+        and "cores_per_bank" not in forced
+        and fidelity in ("hifi3", "hifi4")
+    ):
+        g = device.compute_with_storage_grid_size()
+        banks = dev.dram_banks(device)
+        if banks >= 8 and (g.x * g.y) // banks >= 12:
+            k_dim, n_dim = int(w.shape[-2]), int(w.shape[-1])
+            blocks = forced.get("blocks")
+            eff_n = sum(int(b.shape[-1]) for b in blocks) if blocks else n_dim
+            if forced.get("glu2"):
+                eff_n *= 2
+            if mt_all == 1:
+                cpb_bh = 6 if (eff_n >= 16384 or k_dim >= 12288) else (4 if eff_n >= 4096 else 3)
+                extra = [
+                    {"cores_per_bank": cpb_bh, "split": True, "rows": True, "xs": True},
+                    {"cores_per_bank": cpb_bh, "split": True, "rows": True},
+                ]
+            else:
+                nt_bank = max(1, -(-(n_dim // TILE) // banks))
+                cpb_bh = min(10, max(2, nt_bank), (g.x * g.y) // banks)
+                extra = [
+                    {"cores_per_bank": cpb_bh, "split": True, "rows": True},
+                    {"cores_per_bank": cpb_bh, "split": True},
+                ]
+            configs = extra + configs
     return [{**c, **forced} for c in configs]
 
 
-def _search(device, x, w, full_sync, forced, budget, why=None):
+def _search(device, x, w, full_sync, forced, budget, why=None, fidelity="hifi2"):
     """[(first tile row, plan)] of the first of _configs whose buffers fit budget, with row slices of 4, 2 or 1 tile
     rows (8 first with full_sync), taller first; None if none fits. why, a list: each distinct reason plan() gave for a
     refusal is appended."""
     mt_all = -(-x.padded_shape[-2] // TILE)
-    configs = _configs(w, mt_all, forced)
+    configs = _configs(w, mt_all, forced, device=device, fidelity=fidelity)
     for h in (8, 4, 2, 1) if full_sync else (4, 2, 1):
         for cfg0 in configs:
             cfg = dict(cfg0)
@@ -459,7 +487,7 @@ def _settings():
     return (L1_BUDGET, X_BUDGET, XS_DEPTH, MIN_CHUNKS, mcs, NARROW_N, tuple(map(str, CONFIGS)), dev.PLACE)
 
 
-def choose(device, x, w, full_sync=False, **forced):
+def choose(device, x, w, full_sync=False, fidelity="hifi2", **forced):
     """[(first tile row, plan)] for x's rows. The plan is made for the full budget and kept as long as the L1 free at
     the call holds it, so a call whose free L1 moves a little does not get new block sizes (a new program and a JIT
     build); only when it does not fit is one made for the L1 free now (and kept for that budget)."""
@@ -471,6 +499,7 @@ def choose(device, x, w, full_sync=False, **forced):
         ("blocks", tuple(_shape_key(b) for b in blocks)) if blocks else (id(w), w.buffer_address(), *_shape_key(w)),
         tuple(x.padded_shape),
         full_sync,
+        fidelity,
         tuple(sorted((k, v) for k, v in forced.items() if k != "blocks")),
         _settings(),
     )
@@ -479,7 +508,7 @@ def choose(device, x, w, full_sync=False, **forced):
     for budget in sorted({b for k, b in _CHOICE if k == key} | {full}, reverse=True):
         got = _CHOICE.get((key, budget))
         if got is None and budget == full:
-            got = _CHOICE[(key, budget)] = _search(device, x, w, full_sync, forced, budget)
+            got = _CHOICE[(key, budget)] = _search(device, x, w, full_sync, forced, budget, fidelity=fidelity)
             if LOG and got:
                 p0 = got[0][1]
                 print(
@@ -491,7 +520,7 @@ def choose(device, x, w, full_sync=False, **forced):
         if got is not None and max(p["l1"] for _, p in got) <= free:
             return got
     why = []
-    out = _search(device, x, w, full_sync, forced, free, why)
+    out = _search(device, x, w, full_sync, forced, free, why, fidelity=fidelity)
     if out is None:
         raise RuntimeError(
             f"dense_reader: no configuration fits the {free} B of L1 free for x {x.padded_shape}, w {w.shape}; the planner's"
@@ -509,11 +538,11 @@ class BlockListMismatch(ValueError):
     block's; the caller falls back to one call per block."""
 
 
-def _block_kw_check(device, x, w, entries, full_sync, opts, slices):
+def _block_kw_check(device, x, w, entries, full_sync, opts, slices, fidelity="hifi2"):
     """BlockListMismatch unless every block's own call (choose on that block alone, as matmul would plan it: the
     same options, cached like any plan) has the block list's KW."""
     single = {k: v for k, v in opts.items() if k != "blocks"}
-    kws = [choose(device, x, g, full_sync, **single)[0][1]["KW"] for g, _, _ in entries]
+    kws = [choose(device, x, g, full_sync, fidelity=fidelity, **single)[0][1]["KW"] for g, _, _ in entries]
     kw = slices[0][1]["KW"]
     if any(k != kw for k in kws):
         msg = (
@@ -661,6 +690,13 @@ def matmul(
     assert x.dtype == ttnn.bfloat16 and x.layout == ttnn.TILE_LAYOUT, (x.dtype, x.layout)
     assert x.memory_config().memory_layout == ttnn.TensorMemoryLayout.INTERLEAVED, x.memory_config()
     assert native_tile(w), f"dense_reader: weights are bfloat8_b, bfloat4_b or bfloat16, not {w.dtype}"
+    if (
+        fidelity == "hifi4"
+        and w.dtype == ttnn.bfloat4_b
+        and (w_up is None or w_up.dtype == ttnn.bfloat4_b)
+        and all(g.dtype == ttnn.bfloat4_b and (u is None or u.dtype == ttnn.bfloat4_b) for g, u, _ in segs)
+    ):
+        fidelity = "hifi3"
     glu = opts.get("glu", False)
     act = opts.pop("glu_act", 0)  # the GLU's activation: 0 silu, 1 gelu_tanh
     assert act in (0, 1) and (act == 0 or glu), "dense_reader: glu_act (0 silu, 1 gelu_tanh) needs glu"
@@ -723,9 +759,9 @@ def matmul(
         )
     for attempt in range(3):
         try:
-            slices = choose(device, x, w, full_sync, **opts)
+            slices = choose(device, x, w, full_sync, fidelity=fidelity, **opts)
             if segs:
-                _block_kw_check(device, x, w, [(w, w_up, col0), *segs], full_sync, opts, slices)
+                _block_kw_check(device, x, w, [(w, w_up, col0), *segs], full_sync, opts, slices, fidelity=fidelity)
             assert topk is None or len(slices) == 1, "dense_reader: top-k needs one row slice"
             for mt0, p in slices:
                 _launch(

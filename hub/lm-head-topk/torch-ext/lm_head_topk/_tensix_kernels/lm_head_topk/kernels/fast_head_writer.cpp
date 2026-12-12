@@ -69,11 +69,12 @@ void kernel_main() {
     constexpr uint32_t WCH = get_compile_time_arg_val(5);
     constexpr uint32_t MAX_REQ = get_compile_time_arg_val(6);
     constexpr uint32_t TOPK = get_compile_time_arg_val(7);
-    constexpr auto r_args = TensorAccessorArgs<8>();
+    constexpr uint32_t TILE_BYTES = get_compile_time_arg_val(8);
+    constexpr auto r_args = TensorAccessorArgs<9>();
 
     constexpr uint32_t CHUNKS = KT / KW;
     constexpr uint32_t CH_TILES = KW * SBW;
-    constexpr uint32_t CH_BYTES = CH_TILES * fhead::BFP4_TILE;
+    constexpr uint32_t CH_BYTES = CH_TILES * TILE_BYTES;
     constexpr uint32_t W_BYTES = WCH * CH_BYTES;
     constexpr uint32_t TID0 = 8;
     constexpr uint32_t RBYTES = 2 * TOPK * 4;

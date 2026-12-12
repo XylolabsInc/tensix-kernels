@@ -163,9 +163,13 @@ def _check(x, gate, up, out, col0, wcol0, nb, act, mode, pc, cc):
     width = 2 * nb if mode == "raw" else nb
     if Nout < col0 + width or Mo != M:
         raise ValueError(f"glu_matmul: out [{Mo}, {Nout}] too narrow for columns [{col0}, {col0 + width}) of {M} rows")
-    devs = {id(t.device()) for t in (x, gate, up, out)}
+    devs = {
+        (tuple(d.get_device_ids()) if hasattr(d, "get_device_ids") else (d.id() if hasattr(d, "id") else id(d)))
+        for t in (x, gate, up, out)
+        for d in (t.device(),)
+    }
     if len(devs) > 1:
-        raise ValueError("glu_matmul: tensors on different devices")
+        raise ValueError(f"glu_matmul: tensors on different devices: {devs}")
     Mt, Kt, Nbt = _cdiv(M, TILE), K // TILE, nb // TILE
     if Kt % c["ibw"]:
         raise ValueError("glu_matmul: in0_block_w must divide K / 32")

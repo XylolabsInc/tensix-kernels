@@ -33,7 +33,13 @@ from moe import moe8  # noqa: E402
 KERNELS = Path(__file__).resolve().parent / "kernels"
 TILE = dev_mod.TILE
 BFP4_TILE = 576
+BFP8_TILE = 1088
 BF_TILE = 2048
+TILE_BYTES = {
+    ttnn.bfloat4_b: BFP4_TILE,
+    ttnn.bfloat8_b: BFP8_TILE,
+    ttnn.bfloat16: BF_TILE,
+}
 
 _PROGRAMS = {}
 
@@ -99,6 +105,7 @@ def pack_lmhead_subblock(
     max_banks=None,
     cpb_lcm=6,
     cache_path=None,
+    dtype=ttnn.bfloat4_b,
 ):
     """Pack [vocab, dim] BF16 head weight into DRAM width-sharded subblock-major BFP4_b.
 
@@ -127,7 +134,10 @@ def pack_lmhead_subblock(
     bank_nt_min = math.ceil(nt_real / banks)
     bank_nsb = math.ceil(math.ceil(bank_nt_min / sbw) / cpb_lcm) * cpb_lcm
     bank_nt = bank_nsb * sbw
-    shard_bytes = bank_nsb * kt * sbw * BFP4_TILE
+    if dtype not in TILE_BYTES:
+        raise ValueError(f"pack_lmhead_subblock: unsupported dtype {dtype!r}")
+    tb = TILE_BYTES[dtype]
+    shard_bytes = bank_nsb * kt * sbw * tb
     if shard_bytes % 64 != 0:
         raise ValueError(f"pack_lmhead_subblock: shard_bytes {shard_bytes} not a multiple of 64")
 
@@ -150,8 +160,12 @@ def pack_lmhead_subblock(
             src = weight_vh[r0:r1] if weight_vh is not None else rows_fn(r0, r1)
             sub[: r1 - r0] = src.to(torch.bfloat16)
             del src
-            tiles = moe8.bfp4_tiles(sub.T.contiguous())
-            sb_tiles = tiles.reshape(kt, bank_nsb, sbw, BFP4_TILE).transpose(1, 0, 2, 3)
+            if dtype == ttnn.bfloat4_b:
+                tiles = moe8.bfp4_tiles(sub.T.contiguous())
+            else:
+                from dense_reader import fast_linear as _fl
+                tiles = _fl._pack_tiles_nk(sub, dtype).numpy()
+            sb_tiles = tiles.reshape(kt, bank_nsb, sbw, tb).transpose(1, 0, 2, 3)
             data[b] = np.ascontiguousarray(sb_tiles).reshape(-1)
             del sub, tiles, sb_tiles
         if cpath is not None:
@@ -183,6 +197,8 @@ def pack_lmhead_subblock(
         "bank_t0": bank_t0,
         "bank_valid": bank_valid,
         "bytes": banks * shard_bytes,
+        "dtype": dtype,
+        "tb": tb,
     }
 
 
@@ -198,6 +214,7 @@ def lmhead_topk_op(
     max_req=16384,
     xrows=0,
     r_out=None,
+    fidelity=None,
 ):
     """Run single-dispatch K-innermost LM head top-k scan, returning (r_out, n_cores)."""
     device = x.device()
@@ -237,8 +254,14 @@ def lmhead_topk_op(
     core_banks = [b for b in range(banks) for _ in range(cpb)]
     coords = list(dev_mod.place(device, core_banks, sharded=True))
     vcs = dev_mod.read_vcs([(c, (b,)) for c, b in zip(coords, core_banks)])
+    w_dtype = packed.get("dtype", ttnn.bfloat4_b)
+    tb = packed.get("tb", BFP4_TILE)
+    if fidelity is None:
+        fidelity = "lofi" if w_dtype == ttnn.bfloat4_b else "hifi2"
+    if fidelity not in dev_mod.FIDELITY:
+        raise ValueError(f"lmhead_topk_op: unknown fidelity {fidelity!r}")
     ch_tiles = kw * sbw
-    sb_bytes = kt * sbw * BFP4_TILE
+    sb_bytes = kt * sbw * tb
 
     key = (
         dev_mod.cache_device_id(device),
@@ -254,6 +277,8 @@ def lmhead_topk_op(
         cpb,
         banks,
         out_sb_depth,
+        tb,
+        fidelity,
         str(x.memory_config()),
         str(r_out.memory_config()),
     )
@@ -263,17 +288,17 @@ def lmhead_topk_op(
         rbytes = 2 * k * 4
         cbs = [
             _cb(crs, 0, ttnn.bfloat16, BF_TILE, kt),
-            _cb(crs, 1, ttnn.bfloat4_b, BFP4_TILE, wch * ch_tiles),
+            _cb(crs, 1, w_dtype, tb, wch * ch_tiles),
             _cb(crs, 7, ttnn.uint32, -(-rbytes // 64) * 64, 1),
             _cb(crs, 16, ttnn.bfloat16, BF_TILE, out_sb_depth * sbw),
         ]
         if sa != 0:
-            cbs.append(_cb(crs, 4, ttnn.bfloat4_b, BFP4_TILE, wch * ch_tiles))
+            cbs.append(_cb(crs, 4, w_dtype, tb, wch * ch_tiles))
 
-        ct_r = [kt, kw, sbw, sa, ring, wch, max_req, xrows] + list(
+        ct_r = [kt, kw, sbw, sa, ring, wch, max_req, xrows, tb] + list(
             ttnn.TensorAccessorArgs(x).get_compile_time_args()
         )
-        ct_w = [kt, kw, sbw, sa, ring, wch, max_req, k] + list(
+        ct_w = [kt, kw, sbw, sa, ring, wch, max_req, k, tb] + list(
             ttnn.TensorAccessorArgs(r_out).get_compile_time_args()
         )
         ct_c = [kt, kw, sbw, sa]
@@ -318,7 +343,7 @@ def lmhead_topk_op(
                     compile_time_args=ct_c,
                     runtime_args=cp,
                     config=ttnn.ComputeConfigDescriptor(
-                        math_fidelity=ttnn.MathFidelity.LoFi,
+                        math_fidelity=dev_mod.FIDELITY[fidelity],
                         math_approx_mode=False,
                         fp32_dest_acc_en=True,
                         dst_full_sync_en=(sbw > 4),
@@ -366,6 +391,7 @@ class FastDeviceHead:
         top=16,
         logits="bf16",
         device_pick=True,
+        rescore=True,
         cpb=2,
         kw=8,
         ring=3,
@@ -373,6 +399,8 @@ class FastDeviceHead:
         max_req=16384,
         xrows=0,
         cache_path=None,
+        dtype=ttnn.bfloat4_b,
+        fidelity=None,
     ):
         if logits not in ("bf16", "float32"):
             raise ValueError(f"FastDeviceHead: logits must be 'bf16' or 'float32', got {logits!r}")
@@ -380,7 +408,7 @@ class FastDeviceHead:
             if weight is None:
                 raise ValueError("FastDeviceHead: provide weight or packed")
             packed = pack_lmhead_subblock(
-                device, weight, sbw=sbw, banks=banks, max_banks=max_banks, cache_path=cache_path
+                device, weight, sbw=sbw, banks=banks, max_banks=max_banks, cache_path=cache_path, dtype=dtype
             )
             self._own_packed = True
         else:
@@ -395,7 +423,8 @@ class FastDeviceHead:
         self.logits = logits
         self.round = logits == "bf16"
         self.device_pick = bool(device_pick)
-        self.opts = dict(cpb=cpb, kw=kw, ring=ring, share=share, max_req=max_req, xrows=xrows)
+        self.rescore = bool(rescore)
+        self.opts = dict(cpb=cpb, kw=kw, ring=ring, share=share, max_req=max_req, xrows=xrows, fidelity=fidelity)
         self.results = {}
         self.picks = {}
         self.miss = 0
@@ -404,20 +433,22 @@ class FastDeviceHead:
         self.host = None
 
         if self.device_pick:
-            if not 1 <= top <= 32:
-                raise ValueError(f"FastDeviceHead: device_pick requires 1 <= top <= 32, got {top!r}")
-            if rows is not None:
-                head_pick.check_rows(rows, self.dim, self.vocab)
-                self.rows_t = rows
-            elif weight is not None:
-                self.rows_t = head_pick.head_rows(device, weight)
-                self.own_rows = True
-            else:
-                raise ValueError("FastDeviceHead: device_pick=True requires rows or weight")
+            if self.rescore:
+                if not 1 <= top <= 32:
+                    raise ValueError(f"FastDeviceHead: device_pick requires 1 <= top <= 32, got {top!r}")
+                if rows is not None:
+                    head_pick.check_rows(rows, self.dim, self.vocab)
+                    self.rows_t = rows
+                elif weight is not None:
+                    self.rows_t = head_pick.head_rows(device, weight)
+                    self.own_rows = True
+                else:
+                    raise ValueError("FastDeviceHead: device_pick=True with rescore=True requires rows or weight")
         else:
-            if weight is None:
+            if self.rescore and weight is None:
                 raise ValueError("FastDeviceHead: host rescore requires weight")
-            self.host = weight.to(torch.bfloat16)
+            if weight is not None:
+                self.host = weight.to(torch.bfloat16)
 
     def logits_topk(self, x, rows=1, ids_out=None):
         if rows != 1:
@@ -429,18 +460,28 @@ class FastDeviceHead:
         r, _nc = lmhead_topk_op(xb, self.packed, k=self.k, r_out=r, **self.opts)
         self.results[1] = r
         if self.device_pick:
-            self.picks[1] = head_pick.pick(
-                r,
-                xb,
-                self.rows_t,
-                1,
-                self.k,
-                top=self.top,
-                logits=self.logits,
-                out=self.picks.get(1),
-                valid=self.vocab,
-                ids_out=ids_out,
-            )
+            if self.rescore:
+                self.picks[1] = head_pick.pick(
+                    r,
+                    xb,
+                    self.rows_t,
+                    1,
+                    self.k,
+                    top=self.top,
+                    logits=self.logits,
+                    out=self.picks.get(1),
+                    valid=self.vocab,
+                    ids_out=ids_out,
+                )
+            else:
+                self.picks[1] = head_pick.pick_records(
+                    r,
+                    1,
+                    self.k,
+                    self.vocab,
+                    out=self.picks.get(1),
+                    ids_out=ids_out,
+                )
         if xb is not x:
             ttnn.deallocate(xb)
         return r

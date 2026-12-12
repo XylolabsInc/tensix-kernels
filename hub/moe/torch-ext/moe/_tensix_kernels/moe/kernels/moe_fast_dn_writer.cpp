@@ -12,7 +12,6 @@
 namespace mfast {
 
 constexpr uint32_t BF_TILE = 2048;
-constexpr uint32_t TB = 576;
 
 template <uint32_t MAX_REQ>
 inline void read_dram_chunked(uint32_t bank, uint32_t src_off, uint32_t dst_l1, uint32_t bytes, uint32_t vc) {
@@ -46,12 +45,13 @@ void kernel_main() {
     constexpr uint32_t RING = get_compile_time_arg_val(7);
     constexpr uint32_t WCH = get_compile_time_arg_val(8);
     constexpr uint32_t MAX_REQ = get_compile_time_arg_val(9);
-    constexpr auto y_args = TensorAccessorArgs<10>();
+    constexpr uint32_t TB = get_compile_time_arg_val(10);
+    constexpr auto y_args = TensorAccessorArgs<11>();
     constexpr auto i_args = TensorAccessorArgs<y_args.next_compile_time_args_offset()>();
 
     constexpr uint32_t CH_PER_E = IT / KW;
     constexpr uint32_t CH_TILES = KW * NC;
-    constexpr uint32_t CH_BYTES = CH_TILES * mfast::TB;
+    constexpr uint32_t CH_BYTES = CH_TILES * TB;
     constexpr uint32_t W_BYTES = WCH * CH_BYTES;
     constexpr uint32_t TID0 = 8;
     static_assert(RING >= 1 && RING <= 4 && WCH >= RING + 1, "moe_fast_dn writer");
@@ -95,7 +95,7 @@ void kernel_main() {
                 if (dst >= w_base + W_BYTES) {
                     dst -= W_BYTES;
                 }
-                const uint32_t src = base + c * KW * ncols * mfast::TB;
+                const uint32_t src = base + c * KW * ncols * TB;
                 noc_async_read_set_trid(TID0 + ring_head);
                 if (CONTIG && ncols == NC) {
                     mfast::read_dram_chunked<MAX_REQ>(bank, src, dst, CH_BYTES, vc);
@@ -103,14 +103,14 @@ void kernel_main() {
                     for (uint32_t k = 0; k < KW; ++k) {
                         if (ncols > 0) {
                             noc_async_read(
-                                get_noc_addr_from_bank_id<true>(bank, src + k * ncols * mfast::TB),
-                                dst + k * NC * mfast::TB,
-                                ncols * mfast::TB,
+                                get_noc_addr_from_bank_id<true>(bank, src + k * ncols * TB),
+                                dst + k * NC * TB,
+                                ncols * TB,
                                 noc_index,
                                 vc);
                         }
                         if (ncols < NC && mine < WCH) {
-                            mfast::zero_bytes(z, dst + (k * NC + ncols) * mfast::TB, (NC - ncols) * mfast::TB);
+                            mfast::zero_bytes(z, dst + (k * NC + ncols) * TB, (NC - ncols) * TB);
                         }
                     }
                 }
