@@ -61,6 +61,17 @@ def plan(device, items):
     return out
 
 
+def _mesh_shards(device, t):
+    n = int(device.get_num_devices()) if callable(getattr(device, "get_num_devices", None)) else 1
+    if n <= 1:
+        return [ttnn.to_torch(t)]
+    devs = list(ttnn.get_device_tensors(t))
+    if len(devs) == n:
+        return [ttnn.to_torch(dt) for dt in devs]
+    base = ttnn.to_torch(devs[0] if devs else t)
+    return [base for _ in range(n)]
+
+
 def _packed(device, taps, bias, C, work):
     """The taps and the bias packed per core and group of GROUP items (row j = item j's 32
     channels; 5 pages per group: w0..w3, bias), and each core's first page."""
@@ -68,28 +79,48 @@ def _packed(device, taps, bias, C, work):
     if key not in _PACKED:
         import torch
 
-        w = [ttnn.to_torch(t).float().flatten()[:C] for t in taps]
-        bv = torch.zeros(C) if bias is None else ttnn.to_torch(bias).float().flatten()[:C]
+        n_chips = int(device.get_num_devices()) if callable(getattr(device, "get_num_devices", None)) else 1
+        w_per_chip = list(zip(*(_mesh_shards(device, t) for t in taps)))
+        b_per_chip = [None] * n_chips if bias is None else _mesh_shards(device, bias)
         CT = C // TILE
-        pages, first = [], []
-        for _, i0, n in work:
-            first.append(5 * len(pages))
-            for j0 in range(0, n, GROUP):
-                blk = torch.zeros(5, TILE, TILE)
-                for j in range(min(GROUP, n - j0)):
-                    ct = (i0 + j0 + j) % CT
-                    sl = slice(ct * TILE, (ct + 1) * TILE)
-                    for k in range(4):
-                        blk[k, j] = w[k][sl]
-                    blk[4, j] = bv[sl]
-                pages.append(blk)
-        packed = ttnn.from_torch(
-            torch.cat(pages),
-            dtype=ttnn.bfloat16,
-            layout=ttnn.TILE_LAYOUT,
-            device=device,
-            memory_config=ttnn.DRAM_MEMORY_CONFIG,
-        )
+
+        def _pack_one(wt_list, bt):
+            w = [t.float().flatten()[:C] for t in wt_list]
+            bv = torch.zeros(C) if bt is None else bt.float().flatten()[:C]
+            pages, first_l = [], []
+            for _, i0, n in work:
+                first_l.append(5 * len(pages))
+                for j0 in range(0, n, GROUP):
+                    blk = torch.zeros(5, TILE, TILE)
+                    for j in range(min(GROUP, n - j0)):
+                        ct = (i0 + j0 + j) % CT
+                        sl = slice(ct * TILE, (ct + 1) * TILE)
+                        for k in range(4):
+                            blk[k, j] = w[k][sl]
+                        blk[4, j] = bv[sl]
+                    pages.append(blk)
+            return torch.cat(pages), first_l
+
+        if n_chips > 1:
+            parts = [_pack_one(w_per_chip[r], b_per_chip[r]) for r in range(n_chips)]
+            first = parts[0][1]
+            packed = ttnn.from_torch(
+                torch.cat([pt[0] for pt in parts], dim=0),
+                dtype=ttnn.bfloat16,
+                layout=ttnn.TILE_LAYOUT,
+                device=device,
+                memory_config=ttnn.DRAM_MEMORY_CONFIG,
+                mesh_mapper=ttnn.ShardTensorToMesh(device, dim=0),
+            )
+        else:
+            host, first = _pack_one(w_per_chip[0], b_per_chip[0])
+            packed = ttnn.from_torch(
+                host,
+                dtype=ttnn.bfloat16,
+                layout=ttnn.TILE_LAYOUT,
+                device=device,
+                memory_config=ttnn.DRAM_MEMORY_CONFIG,
+            )
         # The tensors are held with the packing, so their ids cannot be reused.
         _PACKED[key] = (taps, bias, packed, first)
     return _PACKED[key][2], _PACKED[key][3]

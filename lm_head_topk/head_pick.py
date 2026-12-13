@@ -25,9 +25,6 @@ kernels/head_pick_reader.cpp, head_pick_compute.cpp, head_pick_writer.cpp; pick_
 import sys
 from pathlib import Path
 
-import sys
-from pathlib import Path
-
 import torch
 import ttnn
 
@@ -417,7 +414,7 @@ def head_rows_mesh(device, weight, n_chips):
         raise ValueError(f"head_rows_mesh: vocab={vocab} must be a multiple of {n_chips * TILE}")
     shard_v = vocab // n_chips
     w_bf16 = weight.to(torch.bfloat16).contiguous()
-    return ttnn.from_torch(
+    t = ttnn.from_torch(
         w_bf16,
         dtype=ttnn.bfloat16,
         layout=ttnn.ROW_MAJOR_LAYOUT,
@@ -425,3 +422,6 @@ def head_rows_mesh(device, weight, n_chips):
         memory_config=ttnn.DRAM_MEMORY_CONFIG,
         mesh_mapper=ttnn.ShardTensorToMesh(device, dim=0),
     )
+    if hasattr(ttnn, "synchronize_device"):
+        ttnn.synchronize_device(device)
+    return t

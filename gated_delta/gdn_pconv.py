@@ -33,21 +33,46 @@ _WREP = {}
 _CONSTS = {}
 
 
+def _mesh_shards(device, t):
+    n = int(device.get_num_devices()) if callable(getattr(device, "get_num_devices", None)) else 1
+    if n <= 1:
+        return [ttnn.to_torch(t)]
+    devs = list(ttnn.get_device_tensors(t))
+    if len(devs) == n:
+        return [ttnn.to_torch(dt) for dt in devs]
+    base = ttnn.to_torch(devs[0] if devs else t)
+    return [base for _ in range(n)]
+
+
 def _wrep(device, taps, C):
     """The taps with row 0 copied to all 32 rows: [4 * 32, C] bf16, page k * C / 32 + ct."""
     key = (id(device), *(id(t) for t in taps), C)
     if key not in _WREP:
         import torch
 
-        w = [ttnn.to_torch(t).flatten()[:C] for t in taps]  # bf16 as stored
-        rep = torch.stack([wk.expand(TILE, C) for wk in w]).reshape(4 * TILE, C).contiguous()
-        dev = ttnn.from_torch(
-            rep,
-            dtype=ttnn.bfloat16,
-            layout=ttnn.TILE_LAYOUT,
-            device=device,
-            memory_config=ttnn.DRAM_MEMORY_CONFIG,
-        )
+        n_chips = int(device.get_num_devices()) if callable(getattr(device, "get_num_devices", None)) else 1
+        w_per_chip = list(zip(*(_mesh_shards(device, t) for t in taps)))
+        reps = [
+            torch.stack([wk.flatten()[:C].expand(TILE, C) for wk in w_per_chip[r]]).reshape(4 * TILE, C).contiguous()
+            for r in range(n_chips)
+        ]
+        if n_chips > 1:
+            dev = ttnn.from_torch(
+                torch.cat(reps, dim=0),
+                dtype=ttnn.bfloat16,
+                layout=ttnn.TILE_LAYOUT,
+                device=device,
+                memory_config=ttnn.DRAM_MEMORY_CONFIG,
+                mesh_mapper=ttnn.ShardTensorToMesh(device, dim=0),
+            )
+        else:
+            dev = ttnn.from_torch(
+                reps[0],
+                dtype=ttnn.bfloat16,
+                layout=ttnn.TILE_LAYOUT,
+                device=device,
+                memory_config=ttnn.DRAM_MEMORY_CONFIG,
+            )
         _WREP[key] = (taps, dev)  # held with the taps, so their ids are not reused
     return _WREP[key][1]
 
@@ -285,26 +310,43 @@ def _gconsts(device, dt_bias, A_neg, HV, off):
     if key not in _GCONSTS:
         import torch
 
+        n_chips = int(device.get_num_devices()) if callable(getattr(device, "get_num_devices", None)) else 1
+        db_s = _mesh_shards(device, dt_bias)
+        an_s = _mesh_shards(device, A_neg)
         NT = -(-HV // TILE)
-        db = ttnn.to_torch(dt_bias).flatten()[:HV]
-        an = ttnn.to_torch(A_neg).flatten()[:HV]
-        pages = torch.zeros(2 * NT + 2, TILE, TILE, dtype=torch.bfloat16)
-        for t in range(NT):
-            w = min(TILE, HV - t * TILE)
-            pages[t, :, :w] = db[t * TILE : t * TILE + w]
-            pages[NT + t, :, :w] = an[t * TILE : t * TILE + w]
-        for c in range(TILE):
-            if c >= off:
-                pages[2 * NT, c, c - off] = 1
-            else:
-                pages[2 * NT + 1, c, c + TILE - off] = 1
-        dev = ttnn.from_torch(
-            pages.reshape((2 * NT + 2) * TILE, TILE),
-            dtype=ttnn.bfloat16,
-            layout=ttnn.TILE_LAYOUT,
-            device=device,
-            memory_config=ttnn.DRAM_MEMORY_CONFIG,
-        )
+
+        def _make_pages(db_t, an_t):
+            db = db_t.flatten()[:HV]
+            an = an_t.flatten()[:HV]
+            pages = torch.zeros(2 * NT + 2, TILE, TILE, dtype=torch.bfloat16)
+            for t in range(NT):
+                w = min(TILE, HV - t * TILE)
+                pages[t, :, :w] = db[t * TILE : t * TILE + w]
+                pages[NT + t, :, :w] = an[t * TILE : t * TILE + w]
+            for c in range(TILE):
+                if c >= off:
+                    pages[2 * NT, c, c - off] = 1
+                else:
+                    pages[2 * NT + 1, c, c + TILE - off] = 1
+            return pages.reshape((2 * NT + 2) * TILE, TILE)
+
+        if n_chips > 1:
+            dev = ttnn.from_torch(
+                torch.cat([_make_pages(db_s[r], an_s[r]) for r in range(n_chips)], dim=0),
+                dtype=ttnn.bfloat16,
+                layout=ttnn.TILE_LAYOUT,
+                device=device,
+                memory_config=ttnn.DRAM_MEMORY_CONFIG,
+                mesh_mapper=ttnn.ShardTensorToMesh(device, dim=0),
+            )
+        else:
+            dev = ttnn.from_torch(
+                _make_pages(db_s[0], an_s[0]),
+                dtype=ttnn.bfloat16,
+                layout=ttnn.TILE_LAYOUT,
+                device=device,
+                memory_config=ttnn.DRAM_MEMORY_CONFIG,
+            )
         _GCONSTS[key] = (dt_bias, A_neg, dev)
     return _GCONSTS[key][2]
 

@@ -831,6 +831,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `ternary_matmul/t2.py` | ours |  | 347 | 18 |  |
 | `ternary_matmul/tests/test_ternary.py` | ours |  | 127 | 8 |  |
 | `tests/test_host_guards.py` | ours |  | 654 | 7 | argument and cache guards run on the host with a stand-in ttnn |
+| `tests/test_gdn_mesh_host.py` | ours |  | 121 | 0 | host unit tests for mesh-sharded GDN conv, prefill conv, and verify tap packing |
 | `tests/test_origins.py` | ours |  | 23 | 4 | every tracked file is listed in ORIGINS.md exactly once |
 | `tests/test_strata_host.py` | ours |  | 127 | 5 | host tests for strata package and Hub projects |
 | `tests/test_wave4_host.py` | ours |  | 91 | 4 | host-only unit tests for BFP8 MoE, ReLU-squared grouped MoE, and mesh fast_linear packing |

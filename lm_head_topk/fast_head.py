@@ -154,9 +154,11 @@ def pack_lmhead_subblock(
 
     bank_t0 = [b * bank_nt for b in range(banks)]
     bank_valid = [max(0, min(bank_nt, nt_real - t0)) for t0 in bank_t0]
-    rows = shard_bytes // 64
+    page_w = 16384 if (n_chips > 1 and shard_bytes >= 16384) else 64
+    padded_sb = ((shard_bytes + page_w - 1) // page_w) * page_w
+    rows = padded_sb // page_w
     grid = dev_mod.bank_grid(banks)
-    spec = ttnn.ShardSpec(grid, (rows, 64), ttnn.ShardOrientation.ROW_MAJOR)
+    spec = ttnn.ShardSpec(grid, (rows, page_w), ttnn.ShardOrientation.ROW_MAJOR)
     mc = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, spec)
 
     def _pack_one_shard(v_off):
@@ -205,10 +207,15 @@ def pack_lmhead_subblock(
         parts = []
         for rank in range(n_chips):
             arr = _pack_one_shard(rank * shard_vocab)
+            if padded_sb > shard_bytes:
+                buf = np.zeros((banks, padded_sb), dtype=np.uint8)
+                buf[:, :shard_bytes] = arr
+                del arr
+                arr = buf
             parts.append(
                 torch.from_numpy(
-                    np.ascontiguousarray(arr.reshape(banks, rows, 64).transpose(1, 0, 2))
-                ).reshape(rows, banks * 64)
+                    np.ascontiguousarray(arr.reshape(banks, rows, page_w).transpose(1, 0, 2))
+                ).reshape(rows, banks * page_w)
             )
             del arr
         stacked = torch.cat(parts, dim=0).contiguous()
@@ -221,6 +228,8 @@ def pack_lmhead_subblock(
             memory_config=mc,
             mesh_mapper=ttnn.ShardTensorToMesh(device, dim=0),
         )
+        if hasattr(ttnn, "synchronize_device"):
+            ttnn.synchronize_device(device)
         del stacked
     return {
         "w": w_dev,

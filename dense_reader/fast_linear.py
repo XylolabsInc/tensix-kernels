@@ -268,6 +268,8 @@ def pack_weight(
             memory_config=mc,
             mesh_mapper=ttnn.ShardTensorToMesh(device, dim=0),
         )
+        if banks * shard_bytes >= (4 << 20) and hasattr(ttnn, "synchronize_device"):
+            ttnn.synchronize_device(device)
         del t_all
     elif n_chips > 1:
         t = _pack_slice(w_cpu, u_cpu)

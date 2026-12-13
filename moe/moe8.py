@@ -271,17 +271,26 @@ def _sharded_mesh(device, data_list, banks):
     with each chip receiving its own DRAM width-sharded uint8 ROW_MAJOR buffer."""
     nbytes = data_list[0].shape[1]
     assert nbytes % 64 == 0
-    rows = nbytes // 64
-    parts = [
-        torch.from_numpy(np.ascontiguousarray(d.reshape(banks, rows, 64).transpose(1, 0, 2))).reshape(
-            rows, banks * 64
+    # 16 KiB pages stay within the Blackhole DMA page limit while cutting host sharding overhead 256x.
+    page_w = 16384 if nbytes >= 16384 else 64
+    padded = ((nbytes + page_w - 1) // page_w) * page_w
+    rows = padded // page_w
+    parts = []
+    for d in data_list:
+        if padded > nbytes:
+            buf = np.zeros((banks, padded), dtype=np.uint8)
+            buf[:, :nbytes] = d
+        else:
+            buf = d
+        parts.append(
+            torch.from_numpy(
+                np.ascontiguousarray(buf.reshape(banks, rows, page_w).transpose(1, 0, 2))
+            ).reshape(rows, banks * page_w)
         )
-        for d in data_list
-    ]
     t_all = torch.cat(parts, dim=0).contiguous()
-    spec = ttnn.ShardSpec(bank_grid(banks), (rows, 64), ttnn.ShardOrientation.ROW_MAJOR)
+    spec = ttnn.ShardSpec(bank_grid(banks), (rows, page_w), ttnn.ShardOrientation.ROW_MAJOR)
     mc = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, spec)
-    return ttnn.from_torch(
+    t = ttnn.from_torch(
         t_all,
         dtype=ttnn.uint8,
         layout=ttnn.ROW_MAJOR_LAYOUT,
@@ -289,6 +298,9 @@ def _sharded_mesh(device, data_list, banks):
         memory_config=mc,
         mesh_mapper=ttnn.ShardTensorToMesh(device, dim=0),
     )
+    if hasattr(ttnn, "synchronize_device"):
+        ttnn.synchronize_device(device)
+    return t
 
 
 def gu_pairs(e, bank, banks, pairs=16):

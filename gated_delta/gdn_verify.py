@@ -354,40 +354,29 @@ def fold_fits(device, BH, H, HV, kt, vt):
     return True
 
 
+def _mesh_shards(device, t):
+    n = int(device.get_num_devices()) if callable(getattr(device, "get_num_devices", None)) else 1
+    if n <= 1:
+        return [ttnn.to_torch(t)]
+    devs = list(ttnn.get_device_tensors(t))
+    if len(devs) == n:
+        return [ttnn.to_torch(dt) for dt in devs]
+    base = ttnn.to_torch(devs[0] if devs else t)
+    return [base for _ in range(n)]
+
+
 def _fold_taps(device, taps, bias, chans):
     key = (id(device), *(id(t) for t in taps), id(bias), tuple(map(tuple, chans)))
     if key not in _FOLD_TAPS:
         import torch
 
-        n_chips = device.get_num_devices() if hasattr(device, "get_num_devices") else 1
-        if n_chips > 1:
-            comp = ttnn.ConcatMeshToTensor(device, dim=0)
-            w_all = [ttnn.to_torch(t, mesh_composer=comp).float().reshape(n_chips, -1) for t in taps]
-            bv_all = None if bias is None else ttnn.to_torch(bias, mesh_composer=comp).float().reshape(n_chips, -1)
-            shards = []
-            for r in range(n_chips):
-                pages = []
-                for ch in chans:
-                    blk = torch.zeros(5, TILE, TILE)
-                    for c, ct in enumerate(ch):
-                        sl = slice(ct * TILE, (ct + 1) * TILE)
-                        for k in range(4):
-                            blk[k, c] = w_all[k][r, sl]
-                        if bv_all is not None:
-                            blk[4, c] = bv_all[r, sl]
-                    pages.append(blk)
-                shards.append(torch.cat(pages).unsqueeze(0))
-            packed = ttnn.from_torch(
-                torch.cat(shards, dim=0).contiguous(),
-                dtype=ttnn.bfloat16,
-                layout=ttnn.TILE_LAYOUT,
-                device=device,
-                memory_config=ttnn.DRAM_MEMORY_CONFIG,
-                mesh_mapper=ttnn.ShardTensorToMesh(device, dim=0),
-            )
-        else:
-            w = [ttnn.to_torch(t).float().flatten() for t in taps]
-            bv = None if bias is None else ttnn.to_torch(bias).float().flatten()
+        n_chips = int(device.get_num_devices()) if callable(getattr(device, "get_num_devices", None)) else 1
+        w_per_chip = list(zip(*(_mesh_shards(device, t) for t in taps)))
+        b_per_chip = [None] * n_chips if bias is None else _mesh_shards(device, bias)
+
+        def _pack_one(wt_list, bt):
+            w = [t.float().flatten() for t in wt_list]
+            bv = None if bt is None else bt.float().flatten()
             pages = []
             for ch in chans:
                 blk = torch.zeros(5, TILE, TILE)
@@ -398,8 +387,21 @@ def _fold_taps(device, taps, bias, chans):
                     if bv is not None:
                         blk[4, c] = bv[sl]
                 pages.append(blk)
+            return torch.cat(pages)
+
+        if n_chips > 1:
+            host = torch.cat([_pack_one(w_per_chip[r], b_per_chip[r]) for r in range(n_chips)], dim=0)
             packed = ttnn.from_torch(
-                torch.cat(pages),
+                host,
+                dtype=ttnn.bfloat16,
+                layout=ttnn.TILE_LAYOUT,
+                device=device,
+                memory_config=ttnn.DRAM_MEMORY_CONFIG,
+                mesh_mapper=ttnn.ShardTensorToMesh(device, dim=0),
+            )
+        else:
+            packed = ttnn.from_torch(
+                _pack_one(w_per_chip[0], b_per_chip[0]),
                 dtype=ttnn.bfloat16,
                 layout=ttnn.TILE_LAYOUT,
                 device=device,

@@ -193,7 +193,7 @@ def pack_relu2_upload(device, host):
 
 
 def pack_relu2_upload_mesh(device, hosts):
-    """Upload per-chip ReLU^2 pack_relu2_host dicts (e.g. TP-sharded along I) onto a MeshDevice."""
+    """Upload a per-chip list of ReLU^2 host packs (TP-sharded along I) onto a MeshDevice."""
     n = len(hosts)
     if n < 2:
         raise ValueError(f"pack_relu2_upload_mesh: expected >= 2 host shards, got {n}")
@@ -220,7 +220,7 @@ def pack_relu2_upload_mesh(device, hosts):
         memory_config=ttnn.DRAM_MEMORY_CONFIG,
         mesh_mapper=ttnn.ShardTensorToMesh(device, dim=0),
     )
-    return {
+    out = {
         "E": h0["E"],
         "H": h0["H"],
         "I": h0["I"],
@@ -234,7 +234,9 @@ def pack_relu2_upload_mesh(device, hosts):
         "dn_width": h0["dn_width"],
         "kblock": False,
         "dn8": False,
+        "mesh_chips": n,
     }
+    return out
 
 
 def pack_relu2(device, up, down, cores_per_bank=3, banks=None, cache=None, rebuild=False):
@@ -282,7 +284,7 @@ def unpack_relu2_expert(P, e, direction):
     """Read back and decode expert e's up [H, I] or down [I, H] float32 values from DRAM."""
     banks, kt, it = P["banks"], P["H"] // TILE, P["I"] // TILE
     if direction == "up":
-        raw = ttnn.to_torch(P["up"]).reshape(-1, banks, 64).permute(1, 0, 2).reshape(banks, -1).numpy()
+        _t_u = ttnn.to_torch(P["up"]); raw = _t_u.reshape(-1, banks, _t_u.shape[-1] // banks).permute(1, 0, 2).reshape(banks, -1).numpy()
         offsets = ttnn.to_torch(P["up_table"]).int().numpy()
         G, gw = up_groups(it, banks)
         tiles = np.empty((kt, it, TB), dtype=np.uint8)
@@ -296,7 +298,7 @@ def unpack_relu2_expert(P, e, direction):
                 off += sz
         vals = moe8.bfp4_values(tiles).swapaxes(1, 2).reshape(P["H"], P["I"])
         return torch.from_numpy(vals)
-    raw = ttnn.to_torch(P["dn"]).reshape(-1, banks, 64).permute(1, 0, 2).reshape(banks, -1).numpy()
+    _t_d = ttnn.to_torch(P["dn"]); raw = _t_d.reshape(-1, banks, _t_d.shape[-1] // banks).permute(1, 0, 2).reshape(banks, -1).numpy()
     tiles = np.empty((it, kt, TB), dtype=np.uint8)
     for b in range(banks):
         col, _ = P["dn_cols"][b]
