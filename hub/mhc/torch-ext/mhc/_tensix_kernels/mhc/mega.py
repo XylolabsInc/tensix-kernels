@@ -25,7 +25,7 @@ import ttnn
 from ..common import device as dev_mod  # noqa: E402
 from ..common import source as src_mod  # noqa: E402
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 TILE = dev_mod.TILE
 BF_TILE = 2048
 F32_TILE = 4096
@@ -456,6 +456,7 @@ def mhc_mega_op(
     local_const=True,
     live_out=False,
     max_banks=None,
+    branch_ranks=0,
 ):
     """Run single-dispatch mHC mega-kernel. Returns (mixed, next_inj, h_out)."""
     device = hyper.device()
@@ -478,6 +479,19 @@ def mhc_mega_op(
     has_inject = int(branch_out is not None and inject_col is not None)
     if (branch_out is None) != (inject_col is None):
         raise ValueError("mhc_mega_op: branch_out and inject_col must be provided together")
+    branch_ranks = int(branch_ranks)
+    if branch_ranks not in (0, 1, 2, 4):
+        raise ValueError(f"mhc_mega_op: branch_ranks must be 0, 1, 2, or 4, got {branch_ranks!r}")
+    if branch_ranks and not has_inject:
+        raise ValueError("mhc_mega_op: branch_ranks requires branch_out and inject_col")
+    branch_pt = (wt + TILE - 1) // TILE if branch_ranks else 0
+    if branch_ranks:
+        need_w = branch_ranks * branch_pt * TILE
+        if int(branch_out.shape[-1]) != need_w:
+            raise ValueError(
+                f"mhc_mega_op: dense branch_out width {int(branch_out.shape[-1])} != {need_w} "
+                f"(branch_ranks={branch_ranks}, branch_pt={branch_pt})"
+            )
     has_router = int(router_sk is not None and ids_out is not None and w_out is not None)
     if any(x is not None for x in (router_sk, ids_out, w_out)) and not has_router:
         raise ValueError("mhc_mega_op: router_sk, ids_out, and w_out must be provided together")
@@ -590,6 +604,8 @@ def mhc_mega_op(
         int(live_face),
         int(local_const),
         _f32_bits(1.0 / float(h)),
+        branch_ranks if has_inject else 0,
+        branch_pt if has_inject else 0,
     ]
     for t in (hyper, b_ref, inj_in_ref, g_ref, consts):
         ct_r += list(ttnn.TensorAccessorArgs(t).get_compile_time_args())
@@ -652,6 +668,7 @@ def mhc_mega_op(
         int(pack128),
         int(router_fid),
         nsq,
+        branch_ranks if has_inject else 0,
     ]
     rt_c = ttnn.RuntimeArgs()
     for idx, ((_, _, _, _, nj), c) in enumerate(zip(core_jobs, coords)):
@@ -722,10 +739,11 @@ def mhc_mega_op(
         rt_w[c.x][c.y] = args_w
 
     inj_pages = max_nj if has_inject else 1
+    b_pages = (max_nj * (branch_ranks if branch_ranks >= 2 else 1)) if has_inject else 1
     inj_sumin_pages = g if use_combine else 1
     cbs = [
         _cb(crs, 0, ttnn.bfloat16, BF_TILE, max_nj),
-        _cb(crs, 1, ttnn.bfloat16, BF_TILE, inj_pages),
+        _cb(crs, 1, ttnn.bfloat16, BF_TILE, b_pages),
         _cb(crs, 2, ttnn.bfloat16, BF_TILE, 1),
         _cb(crs, 3, ttnn.bfloat16, BF_TILE, max_nj),
         _cb(crs, 4, ttnn.float32, F32_TILE, 2),

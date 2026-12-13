@@ -82,7 +82,9 @@ void kernel_main() {
     constexpr uint32_t LIVE_FACE = get_compile_time_arg_val(23);
     constexpr uint32_t LOCAL_CONST = get_compile_time_arg_val(24);
     constexpr uint32_t INV_H_BITS = get_compile_time_arg_val(25);
-    constexpr auto h_args = TensorAccessorArgs<26>();
+    constexpr uint32_t BRANCH_RANKS = get_compile_time_arg_val(26);
+    constexpr uint32_t BRANCH_PT = get_compile_time_arg_val(27);
+    constexpr auto h_args = TensorAccessorArgs<28>();
     constexpr auto b_args = TensorAccessorArgs<h_args.next_compile_time_args_offset()>();
     constexpr auto inj_args = TensorAccessorArgs<b_args.next_compile_time_args_offset()>();
     constexpr auto g_args = TensorAccessorArgs<inj_args.next_compile_time_args_offset()>();
@@ -95,6 +97,7 @@ void kernel_main() {
     constexpr uint32_t UP_JTILES = 4u * LR_T;
     constexpr uint32_t UP_JBYTES = UP_JTILES * WT_BYTES;
     constexpr uint32_t ACT_SPLIT = LR_T / 2u;
+    constexpr uint32_t B_MULT = (BRANCH_RANKS >= 2u) ? BRANCH_RANKS : 1u;
 
     const uint32_t l_sumin = DUAL_NOC_COMM ? get_write_ptr(c_sumin) : 0u;
     const uint32_t l_act_g = DUAL_NOC_COMM ? get_write_ptr(c_act_g) : 0u;
@@ -157,12 +160,14 @@ void kernel_main() {
 
     uint32_t lb = 0, linj = 0;
     if constexpr (HAS_INJECT) {
-        cb_reserve_back(c_b, nj);
+        cb_reserve_back(c_b, nj * B_MULT);
         cb_reserve_back(c_inj_in, 1);
         lb = get_write_ptr(c_b);
         linj = get_write_ptr(c_inj_in);
     }
 
+    uint32_t run_t0[6], run_len[6];
+    uint32_t n_runs = 0;
     noc_async_read_set_trid(3);
     if constexpr (LIVE_FACE != 0u) {
         for (uint32_t t = 0; t < nj; ++t) {
@@ -178,7 +183,43 @@ void kernel_main() {
     if constexpr (HAS_INJECT) {
         const auto inj_acc = TensorAccessor(inj_args, inj_addr, mmega::BF_TILE);
         const auto b_acc = TensorAccessor(b_args, b_addr, mmega::BF_TILE);
-        if constexpr (LIVE_FACE != 0u) {
+        if constexpr (BRANCH_RANKS == 1u || BRANCH_RANKS == 2u || BRANCH_RANKS == 4u) {
+            uint32_t t = 0;
+            while (t < nj) {
+                const uint32_t g0 = j_glob0 + t;
+                const uint32_t pt = g0 >> 5;
+                const uint32_t r0 = g0 & 31u;
+                const uint32_t half_end = (r0 < 16u) ? 16u : 32u;
+                uint32_t run = 1u;
+                while (t + run < nj) {
+                    const uint32_t gn = j_glob0 + t + run;
+                    if ((gn >> 5) != pt || (gn & 31u) >= half_end) {
+                        break;
+                    }
+                    ++run;
+                }
+                run_t0[n_runs] = t;
+                run_len[n_runs] = run;
+                ++n_runs;
+                const uint32_t fl = (r0 < 16u) ? 0u : 2u;
+                const uint32_t fr0 = r0 & 15u;
+                const uint32_t off0 = fl * 512u + fr0 * 32u;
+                const uint32_t off1 = (fl + 1u) * 512u + fr0 * 32u;
+                const uint32_t nbytes = run * 32u;
+                for (uint32_t rk = 0u; rk < BRANCH_RANKS; ++rk) {
+                    const uint32_t tb = lb + (rk * nj + t) * mmega::BF_TILE;
+                    const uint64_t bar = b_acc.get_noc_addr(pt + rk * BRANCH_PT, 0);
+                    if (run == 1u) {
+                        noc_async_read(bar + off0, tb, 32u);
+                        noc_async_read(bar + off1, tb + 512u, 32u);
+                    } else {
+                        noc_async_read(bar + off0, tb + 1024u, nbytes);
+                        noc_async_read(bar + off1, tb + 1536u, nbytes);
+                    }
+                }
+                t += run;
+            }
+        } else if constexpr (LIVE_FACE != 0u) {
             for (uint32_t t = 0; t < nj; ++t) {
                 const uint64_t ba = b_acc.get_noc_addr(j_glob0 + t, 0);
                 noc_async_read(ba, lb + t * mmega::BF_TILE, 32u);
@@ -197,6 +238,9 @@ void kernel_main() {
         (void)inj_addr;
         (void)lb;
         (void)linj;
+        (void)run_t0;
+        (void)run_len;
+        (void)n_runs;
     }
     if constexpr (LOCAL_CONST != 0u) {
         (void)c_acc;
@@ -209,6 +253,9 @@ void kernel_main() {
     while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
     }
     noc_async_read_barrier_with_trid(3);
+    if constexpr (HAS_INJECT) {
+        invalidate_l1_cache();
+    }
 
     // 2. Launch gamma (trid=2) + W_down[sb=0] (trid=1) before expanding inj/b
     noc_async_read_set_trid(2);
@@ -242,22 +289,64 @@ void kernel_main() {
                 mmega::wr32(linj + 512 + s * 32 + 4 * w, iv2);
             }
         }
-        for (uint32_t t = 0; t < nj; ++t) {
-            const uint32_t tb = lb + t * mmega::BF_TILE;
+        if constexpr (BRANCH_RANKS == 1u || BRANCH_RANKS == 2u || BRANCH_RANKS == 4u) {
+            for (uint32_t rk = 0u; rk < BRANCH_RANKS; ++rk) {
+                for (uint32_t ri = 0u; ri < n_runs; ++ri) {
+                    const uint32_t t0 = run_t0[ri];
+                    const uint32_t run = run_len[ri];
+                    const uint32_t base_tb = lb + (rk * nj + t0) * mmega::BF_TILE;
+                    if (run == 1u) {
 #pragma GCC unroll 8
-            for (uint32_t w = 0; w < 8; ++w) {
-                const uint32_t v0 = mmega::rd32(tb + 4 * w);
-                const uint32_t v1 = mmega::rd32(tb + 512 + 4 * w);
-                mmega::wr32(tb + 32 + 4 * w, v0);
-                mmega::wr32(tb + 64 + 4 * w, v0);
-                mmega::wr32(tb + 96 + 4 * w, v0);
-                mmega::wr32(tb + 512 + 32 + 4 * w, v1);
-                mmega::wr32(tb + 512 + 64 + 4 * w, v1);
-                mmega::wr32(tb + 512 + 96 + 4 * w, v1);
+                        for (uint32_t w = 0; w < 8; ++w) {
+                            const uint32_t v0 = mmega::rd32(base_tb + 4 * w);
+                            const uint32_t v1 = mmega::rd32(base_tb + 512 + 4 * w);
+                            mmega::wr32(base_tb + 32 + 4 * w, v0);
+                            mmega::wr32(base_tb + 64 + 4 * w, v0);
+                            mmega::wr32(base_tb + 96 + 4 * w, v0);
+                            mmega::wr32(base_tb + 512 + 32 + 4 * w, v1);
+                            mmega::wr32(base_tb + 512 + 64 + 4 * w, v1);
+                            mmega::wr32(base_tb + 512 + 96 + 4 * w, v1);
+                        }
+                    } else {
+                        for (uint32_t k = 0u; k < run; ++k) {
+                            const uint32_t dst_tb = lb + (rk * nj + t0 + k) * mmega::BF_TILE;
+                            const uint32_t s0 = base_tb + 1024u + k * 32u;
+                            const uint32_t s1 = base_tb + 1536u + k * 32u;
+#pragma GCC unroll 8
+                            for (uint32_t w = 0; w < 8; ++w) {
+                                const uint32_t v0 = mmega::rd32(s0 + 4 * w);
+                                const uint32_t v1 = mmega::rd32(s1 + 4 * w);
+                                mmega::wr32(dst_tb + 4 * w, v0);
+                                mmega::wr32(dst_tb + 32 + 4 * w, v0);
+                                mmega::wr32(dst_tb + 64 + 4 * w, v0);
+                                mmega::wr32(dst_tb + 96 + 4 * w, v0);
+                                mmega::wr32(dst_tb + 512 + 4 * w, v1);
+                                mmega::wr32(dst_tb + 512 + 32 + 4 * w, v1);
+                                mmega::wr32(dst_tb + 512 + 64 + 4 * w, v1);
+                                mmega::wr32(dst_tb + 512 + 96 + 4 * w, v1);
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            for (uint32_t t = 0; t < nj; ++t) {
+                const uint32_t tb = lb + t * mmega::BF_TILE;
+#pragma GCC unroll 8
+                for (uint32_t w = 0; w < 8; ++w) {
+                    const uint32_t v0 = mmega::rd32(tb + 4 * w);
+                    const uint32_t v1 = mmega::rd32(tb + 512 + 4 * w);
+                    mmega::wr32(tb + 32 + 4 * w, v0);
+                    mmega::wr32(tb + 64 + 4 * w, v0);
+                    mmega::wr32(tb + 96 + 4 * w, v0);
+                    mmega::wr32(tb + 512 + 32 + 4 * w, v1);
+                    mmega::wr32(tb + 512 + 64 + 4 * w, v1);
+                    mmega::wr32(tb + 512 + 96 + 4 * w, v1);
+                }
             }
         }
         asm volatile("fence" ::: "memory");
-        cb_push_back(c_b, nj);
+        cb_push_back(c_b, nj * B_MULT);
         cb_push_back(c_inj_in, 1);
     }
     cb_push_back(c_h, nj);

@@ -68,17 +68,22 @@ void kernel_main() {
         invalidate_l1_cache();
         const uint32_t rd = get_read_ptr(cb_out);
         uint32_t buf = 0;
+        uint32_t n_sent = 0;
         for (uint32_t r = 0; r < GQA; ++r) {
             const uint32_t page_base = (g * GQA + r) * D_T;
             for (uint32_t d = 0; d < D_T; ++d) {
                 const uint32_t dst = buf ? w1 : w0;
+                if (n_sent >= 2) {
+                    noc_async_writes_flushed();
+                }
                 copy_bf16_row0(rd + d * TB, r, dst);
                 asm volatile("fence" ::: "memory");
                 noc_async_write_page(page_base + d, o_acc, dst);
-                noc_async_write_barrier();
+                ++n_sent;
                 buf ^= 1;
             }
         }
+        noc_async_write_barrier();
         cb_pop_front(cb_out, D_T);
     }
 }

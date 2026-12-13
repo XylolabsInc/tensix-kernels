@@ -17,64 +17,88 @@
 #ifdef TRISC_MATH
 namespace ckernel::sfpu {
 
-template <int ITER>
+template <int ITER, bool ROUND_B = false>
 inline void mmega_inject_sq1_face() {
     constexpr uint T = 32;
 #pragma GCC unroll 4
     for (int d = 0; d < ITER; ++d) {
         sfpi::vFloat inj = sfpi::dst_reg[0];
-        sfpi::vFloat h0 = inj * sfpi::dst_reg[4 * T] + sfpi::dst_reg[1 * T];
+        sfpi::vFloat b0 = sfpi::dst_reg[4 * T];
+        if constexpr (ROUND_B) {
+            b0 = sfpi::convert<sfpi::vFloat16b>(b0, sfpi::RoundMode::Nearest);
+        }
+        sfpi::vFloat h0 = inj * b0 + sfpi::dst_reg[1 * T];
         sfpi::dst_reg[1 * T] = h0;
         sfpi::dst_reg[7 * T] = h0 * h0;
         sfpi::dst_reg++;
     }
 }
 
-template <int ITER>
+template <int ITER, bool ROUND_B = false>
 inline void mmega_inject_sq3_face() {
     constexpr uint T = 32;
 #pragma GCC unroll 4
     for (int d = 0; d < ITER; ++d) {
         sfpi::vFloat inj = sfpi::dst_reg[0];
-        sfpi::vFloat h0 = inj * sfpi::dst_reg[4 * T] + sfpi::dst_reg[1 * T];
+        sfpi::vFloat b0 = sfpi::dst_reg[4 * T];
+        sfpi::vFloat b1 = sfpi::dst_reg[5 * T];
+        sfpi::vFloat b2 = sfpi::dst_reg[6 * T];
+        if constexpr (ROUND_B) {
+            b0 = sfpi::convert<sfpi::vFloat16b>(b0, sfpi::RoundMode::Nearest);
+            b1 = sfpi::convert<sfpi::vFloat16b>(b1, sfpi::RoundMode::Nearest);
+            b2 = sfpi::convert<sfpi::vFloat16b>(b2, sfpi::RoundMode::Nearest);
+        }
+        sfpi::vFloat h0 = inj * b0 + sfpi::dst_reg[1 * T];
         sfpi::dst_reg[1 * T] = h0;
         sfpi::vFloat sq = h0 * h0;
-        sfpi::vFloat h1 = inj * sfpi::dst_reg[5 * T] + sfpi::dst_reg[2 * T];
+        sfpi::vFloat h1 = inj * b1 + sfpi::dst_reg[2 * T];
         sfpi::dst_reg[2 * T] = h1;
         sq = h1 * h1 + sq;
-        sfpi::vFloat h2 = inj * sfpi::dst_reg[6 * T] + sfpi::dst_reg[3 * T];
+        sfpi::vFloat h2 = inj * b2 + sfpi::dst_reg[3 * T];
         sfpi::dst_reg[3 * T] = h2;
         sfpi::dst_reg[7 * T] = h2 * h2 + sq;
         sfpi::dst_reg++;
     }
 }
 
-template <int ITER>
+template <int ITER, bool ROUND_B = false>
 inline void mmega_inject_sq2_init_face() {
     constexpr uint T = 32;
 #pragma GCC unroll 4
     for (int d = 0; d < ITER; ++d) {
         sfpi::vFloat inj = sfpi::dst_reg[0];
-        sfpi::vFloat h0 = inj * sfpi::dst_reg[5 * T] + sfpi::dst_reg[1 * T];
+        sfpi::vFloat b0 = sfpi::dst_reg[5 * T];
+        sfpi::vFloat b1 = sfpi::dst_reg[6 * T];
+        if constexpr (ROUND_B) {
+            b0 = sfpi::convert<sfpi::vFloat16b>(b0, sfpi::RoundMode::Nearest);
+            b1 = sfpi::convert<sfpi::vFloat16b>(b1, sfpi::RoundMode::Nearest);
+        }
+        sfpi::vFloat h0 = inj * b0 + sfpi::dst_reg[1 * T];
         sfpi::dst_reg[1 * T] = h0;
         sfpi::vFloat sq = h0 * h0;
-        sfpi::vFloat h1 = inj * sfpi::dst_reg[6 * T] + sfpi::dst_reg[2 * T];
+        sfpi::vFloat h1 = inj * b1 + sfpi::dst_reg[2 * T];
         sfpi::dst_reg[2 * T] = h1;
         sfpi::dst_reg[7 * T] = h1 * h1 + sq;
         sfpi::dst_reg++;
     }
 }
 
-template <int ITER>
+template <int ITER, bool ROUND_B = false>
 inline void mmega_inject_sq2_acc_face() {
     constexpr uint T = 32;
 #pragma GCC unroll 4
     for (int d = 0; d < ITER; ++d) {
         sfpi::vFloat inj = sfpi::dst_reg[0];
-        sfpi::vFloat h2 = inj * sfpi::dst_reg[5 * T] + sfpi::dst_reg[3 * T];
+        sfpi::vFloat b2 = sfpi::dst_reg[5 * T];
+        sfpi::vFloat b3 = sfpi::dst_reg[6 * T];
+        if constexpr (ROUND_B) {
+            b2 = sfpi::convert<sfpi::vFloat16b>(b2, sfpi::RoundMode::Nearest);
+            b3 = sfpi::convert<sfpi::vFloat16b>(b3, sfpi::RoundMode::Nearest);
+        }
+        sfpi::vFloat h2 = inj * b2 + sfpi::dst_reg[3 * T];
         sfpi::dst_reg[3 * T] = h2;
         sfpi::vFloat sq = h2 * h2 + sfpi::dst_reg[7 * T];
-        sfpi::vFloat h3 = inj * sfpi::dst_reg[6 * T] + sfpi::dst_reg[4 * T];
+        sfpi::vFloat h3 = inj * b3 + sfpi::dst_reg[4 * T];
         sfpi::dst_reg[4 * T] = h3;
         sfpi::dst_reg[7 * T] = h3 * h3 + sq;
         sfpi::dst_reg++;
@@ -455,10 +479,10 @@ ALWI void sigmoid_vm(uint32_t d) {
     sigmoid_noinit<VM, ITER>(d);
 }
 
-template <uint32_t VM, int ITER = 2> ALWI void inject_sq1() { MATH((MMEGA_UPARAMS((ckernel::sfpu::mmega_inject_sq1_face<ITER>), 0, VM))); }
-template <uint32_t VM, int ITER = 2> ALWI void inject_sq3() { MATH((MMEGA_UPARAMS((ckernel::sfpu::mmega_inject_sq3_face<ITER>), 0, VM))); }
-template <uint32_t VM, int ITER = 2> ALWI void inject_sq2_init() { MATH((MMEGA_UPARAMS((ckernel::sfpu::mmega_inject_sq2_init_face<ITER>), 0, VM))); }
-template <uint32_t VM, int ITER = 2> ALWI void inject_sq2_acc() { MATH((MMEGA_UPARAMS((ckernel::sfpu::mmega_inject_sq2_acc_face<ITER>), 0, VM))); }
+template <uint32_t VM, int ITER = 2, bool ROUND_B = false> ALWI void inject_sq1() { MATH((MMEGA_UPARAMS((ckernel::sfpu::mmega_inject_sq1_face<ITER, ROUND_B>), 0, VM))); }
+template <uint32_t VM, int ITER = 2, bool ROUND_B = false> ALWI void inject_sq3() { MATH((MMEGA_UPARAMS((ckernel::sfpu::mmega_inject_sq3_face<ITER, ROUND_B>), 0, VM))); }
+template <uint32_t VM, int ITER = 2, bool ROUND_B = false> ALWI void inject_sq2_init() { MATH((MMEGA_UPARAMS((ckernel::sfpu::mmega_inject_sq2_init_face<ITER, ROUND_B>), 0, VM))); }
+template <uint32_t VM, int ITER = 2, bool ROUND_B = false> ALWI void inject_sq2_acc() { MATH((MMEGA_UPARAMS((ckernel::sfpu::mmega_inject_sq2_acc_face<ITER, ROUND_B>), 0, VM))); }
 template <uint32_t VM, int ITER = 2> ALWI void sqsum1_to7() { MATH((MMEGA_UPARAMS((ckernel::sfpu::mmega_sqsum1_to7_face<ITER>), 0, VM))); }
 template <uint32_t VM, int ITER = 2> ALWI void sqsum2_to7() { MATH((MMEGA_UPARAMS((ckernel::sfpu::mmega_sqsum2_to7_face<ITER>), 0, VM))); }
 template <uint32_t VM, int ITER = 2> ALWI void sqsum3_to7() { MATH((MMEGA_UPARAMS((ckernel::sfpu::mmega_sqsum3_to7_face<ITER>), 0, VM))); }
@@ -550,9 +574,13 @@ void kernel_main() {
     constexpr uint32_t PACK128 = get_compile_time_arg_val(19);
     constexpr uint32_t R_FID = get_compile_time_arg_val(20);
     constexpr uint32_t NSQ = get_compile_time_arg_val(21);
+    constexpr uint32_t BRANCH_RANKS = get_compile_time_arg_val(22);
+    constexpr uint32_t B_MULT = (BRANCH_RANKS >= 2u) ? BRANCH_RANKS : 1u;
+    constexpr bool ROUND_B = (BRANCH_RANKS >= 2u);
     constexpr uint32_t UP_JTILES = 4u * LR_T;
     static_assert(NT == LR_T + USE_COMBINE && SBW0 + SBW1 == NT && G >= LR_T && G <= 32u, "mhc_mega args");
     static_assert(NSQ == 1u || NSQ == 2u, "mhc_mega NSQ");
+    static_assert(BRANCH_RANKS == 0u || BRANCH_RANKS == 1u || BRANCH_RANKS == 2u || BRANCH_RANKS == 4u, "mhc_mega branch_ranks");
     static_assert(!HAS_ROUTER || (R_SBW0 + R_SBW1 == R_NT && R_NT <= G), "mhc_mega router args");
     constexpr uint32_t RED_VM = PACK128 ? 2u : 1u;
     constexpr int RED_ITER = 2;
@@ -574,44 +602,52 @@ void kernel_main() {
     // Phase 0a: [inject+] square-sum -> c_sq (NSQ=1 for max_nj<=4, NSQ=2 for max_nj in 5..6)
     if constexpr (HAS_INJECT) {
         cb_wait_front(c_h, nj);
-        cb_wait_front(c_b, nj);
+        cb_wait_front(c_b, nj * B_MULT);
         cb_wait_front(c_inj_in, 1);
         cb_reserve_back(c_sq, NSQ);
         cb_reserve_back(c_hdram, nj);
         cb_reserve_back(c_hnew, nj);
         reconfig_data_format_srca(c_h);
         copy_init(c_h);
+        auto load_b_batch = [&](uint32_t t0, uint32_t count, uint32_t dst0) {
+            if constexpr (BRANCH_RANKS >= 2u) {
+                add_init(c_b, c_b, false);
+                for (uint32_t k = 0; k < count; ++k) {
+                    add_tiles(c_b, c_b, t0 + k, nj + t0 + k, dst0 + k);
+                }
+                if constexpr (BRANCH_RANKS == 4u) {
+                    add_init(c_b, c_b, true);
+                    for (uint32_t k = 0; k < count; ++k) {
+                        add_tiles(c_b, c_b, 2u * nj + t0 + k, 3u * nj + t0 + k, dst0 + k);
+                    }
+                }
+            } else {
+                for (uint32_t k = 0; k < count; ++k) {
+                    copy_tile(c_b, t0 + k, dst0 + k);
+                }
+            }
+        };
         if constexpr (NSQ == 1u) {
             tile_regs_acquire();
             copy_tile(c_inj_in, 0, 0);
+            for (uint32_t k = 0; k < nj; ++k) {
+                copy_tile(c_h, k, 1u + k);
+            }
             if (nj == 1u) {
-                copy_tile(c_h, 0, 1);
-                copy_tile(c_b, 0, 4);
-                mmega::inject_sq1<1, 2>();
+                load_b_batch(0u, 1u, 4u);
+                mmega::inject_sq1<1, 2, ROUND_B>();
             } else if (nj == 2u) {
-                copy_tile(c_h, 0, 1);
-                copy_tile(c_h, 1, 2);
-                copy_tile(c_b, 0, 5);
-                copy_tile(c_b, 1, 6);
-                mmega::inject_sq2_init<1, 2>();
+                load_b_batch(0u, 2u, 5u);
+                mmega::inject_sq2_init<1, 2, ROUND_B>();
             } else if (nj == 3u) {
-                for (uint32_t k = 0; k < 3; ++k) {
-                    copy_tile(c_h, k, 1 + k);
-                    copy_tile(c_b, k, 4 + k);
-                }
-                mmega::inject_sq3<1, 2>();
+                load_b_batch(0u, 3u, 4u);
+                mmega::inject_sq3<1, 2, ROUND_B>();
             } else {
-                copy_tile(c_h, 0, 1);
-                copy_tile(c_h, 1, 2);
-                copy_tile(c_b, 0, 5);
-                copy_tile(c_b, 1, 6);
-                mmega::inject_sq2_init<1, 2>();
+                load_b_batch(0u, 2u, 5u);
+                mmega::inject_sq2_init<1, 2, ROUND_B>();
                 mmega::wait_sfpu();
-                copy_tile(c_h, 2, 3);
-                copy_tile(c_h, 3, 4);
-                copy_tile(c_b, 2, 5);
-                copy_tile(c_b, 3, 6);
-                mmega::inject_sq2_acc<1, 2>();
+                load_b_batch(2u, 2u, 5u);
+                mmega::inject_sq2_acc<1, 2, ROUND_B>();
             }
             tile_regs_commit();
             tile_regs_wait();
@@ -630,9 +666,9 @@ void kernel_main() {
             copy_tile(c_inj_in, 0, 0);
             for (uint32_t k = 0; k < 3; ++k) {
                 copy_tile(c_h, k, 1 + k);
-                copy_tile(c_b, k, 4 + k);
             }
-            mmega::inject_sq3<1, 2>();
+            load_b_batch(0u, 3u, 4u);
+            mmega::inject_sq3<1, 2, ROUND_B>();
             tile_regs_commit();
             tile_regs_wait();
             pack_reconfig_data_format(c_sq);
@@ -647,24 +683,23 @@ void kernel_main() {
             tile_regs_release();
 
             const uint32_t rem = nj - 3u;
+            if constexpr (BRANCH_RANKS >= 2u) {
+                copy_init(c_h);
+            }
             tile_regs_acquire();
             copy_tile(c_inj_in, 0, 0);
+            for (uint32_t k = 0; k < rem; ++k) {
+                copy_tile(c_h, 3u + k, 1 + k);
+            }
             if (rem == 3u) {
-                for (uint32_t k = 0; k < 3; ++k) {
-                    copy_tile(c_h, 3u + k, 1 + k);
-                    copy_tile(c_b, 3u + k, 4 + k);
-                }
-                mmega::inject_sq3<1, 2>();
+                load_b_batch(3u, 3u, 4u);
+                mmega::inject_sq3<1, 2, ROUND_B>();
             } else if (rem == 2u) {
-                copy_tile(c_h, 3u, 1);
-                copy_tile(c_h, 4u, 2);
-                copy_tile(c_b, 3u, 5);
-                copy_tile(c_b, 4u, 6);
-                mmega::inject_sq2_init<1, 2>();
+                load_b_batch(3u, 2u, 5u);
+                mmega::inject_sq2_init<1, 2, ROUND_B>();
             } else {
-                copy_tile(c_h, 3u, 1);
-                copy_tile(c_b, 3u, 4);
-                mmega::inject_sq1<1, 2>();
+                load_b_batch(3u, 1u, 4u);
+                mmega::inject_sq1<1, 2, ROUND_B>();
             }
             tile_regs_commit();
             tile_regs_wait();
@@ -1035,7 +1070,7 @@ void kernel_main() {
     // Deferred pops after all output pushes
     if constexpr (HAS_INJECT) {
         cb_pop_front(c_h, nj);
-        cb_pop_front(c_b, nj);
+        cb_pop_front(c_b, nj * B_MULT);
         cb_pop_front(c_inj_in, 1);
         cb_pop_front(c_hnew, nj);
     } else {
