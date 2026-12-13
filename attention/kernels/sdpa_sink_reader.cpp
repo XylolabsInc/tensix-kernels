@@ -3,8 +3,8 @@
 //
 // Reader of paged_sdpa_sink_decode (sdpa_sink.py): reads on-device cur_pos and page_table,
 // extracts a KV group's GQA query heads into rows 0..GQA-1 of cb_q, pushes initial (m0, l0),
-// and streams paged K and V blocks (plus additive FP32 masks on partial boundary blocks)
-// for this core's split slice [my_b0, my_b1).
+// and streams paged K and V blocks with double-buffered TRID prefetch (plus additive FP32
+// masks on partial boundary blocks) for this core's split slice [my_b0, my_b1).
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
@@ -93,6 +93,7 @@ void kernel_main() {
     constexpr uint32_t HAS_SINKS = get_compile_time_arg_val(ct0 + 5);
     constexpr uint32_t T_BYTES = get_compile_time_arg_val(ct0 + 6);
     constexpr uint32_t T_N = get_compile_time_arg_val(ct0 + 7);
+    constexpr uint32_t KV_TB = get_compile_time_arg_val(ct0 + 8);
 
     uint32_t a = 0;
     const uint32_t q_addr = get_arg_val<uint32_t>(a++);
@@ -113,69 +114,13 @@ void kernel_main() {
     const uint32_t p_at = pos_buf + ((static_cast<uint32_t>(p_src) - pos_buf) & 63);
     noc_async_read(p_src, p_at, 4);
 
-    // Overlap reading initial m0 (if sink) and filling cb_l0 with cur_pos read
-    cb_reserve_back(cb_m0, 1);
-    cb_reserve_back(cb_l0, 1);
-    const uint32_t m0_ptr = get_write_ptr(cb_m0);
-    const uint32_t l0_ptr = get_write_ptr(cb_l0);
-    const bool use_sink = (HAS_SINKS != 0) && (s == 0);
-    if (use_sink) {
-        const auto s_acc = TensorAccessor(s_args, s_addr, FB);
-        noc_async_read_page(g, s_acc, m0_ptr);
-    } else {
-        fill_fp32_tile(m0_ptr, NEG_LARGE_BITS);
-    }
-    fill_fp32_tile(l0_ptr, use_sink ? ONE_BITS : 0u);
-    noc_async_read_barrier();
-    invalidate_l1_cache();
-    asm volatile("fence" ::: "memory");
-    cb_push_back(cb_m0, 1);
-    cb_push_back(cb_l0, 1);
-
-    const int32_t pos = reinterpret_cast<volatile tt_l1_ptr int32_t*>(p_at)[0];
-    int32_t end = (pos >= 0) ? (pos + 1) : 0;
-    const int32_t max_end = static_cast<int32_t>(T_N * 32);
-    if (end > max_end) {
-        end = max_end;
-    }
-    const int32_t start = (WINDOW > 0 && end > static_cast<int32_t>(WINDOW)) ? (end - static_cast<int32_t>(WINDOW)) : 0;
-    const uint32_t b_first = static_cast<uint32_t>(start) / 32;
-    const uint32_t n_blk = (end > start) ? (static_cast<uint32_t>(end - 1) / 32 - b_first + 1) : 0;
-    const uint32_t my_b0 = b_first + (n_blk * s) / S;
-    const uint32_t my_b1 = b_first + (n_blk * (s + 1)) / S;
-    const uint32_t my_n = (my_b1 > my_b0) ? (my_b1 - my_b0) : 0;
-    const uint32_t m_first =
-        (my_n > 0 && (static_cast<uint32_t>(start) > my_b0 * 32 || static_cast<uint32_t>(end) < my_b0 * 32 + 32)) ? 1u
-                                                                                                                   : 0u;
-    const uint32_t m_last = (my_n > 1 && (static_cast<uint32_t>(start) > (my_b1 - 1) * 32 ||
-                                          static_cast<uint32_t>(end) < (my_b1 - 1) * 32 + 32))
-                                ? 1u
-                                : 0u;
-
-    cb_reserve_back(cb_meta, 1);
-    volatile tt_l1_ptr uint32_t* meta = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(get_write_ptr(cb_meta));
-    meta[0] = my_n;
-    meta[1] = m_first;
-    meta[2] = m_last;
-    asm volatile("fence" ::: "memory");
-    cb_push_back(cb_meta, 1);
-
-    if (my_n == 0) {
-        return;
-    }
-
-    // Fetch page_table and Q tiles concurrently while filling cb_one
     const auto t_acc = TensorAccessor(t_args, t_addr, T_BYTES);
     const uint64_t t_src = t_acc.get_noc_addr(0, 0);
     const uint32_t t_at = pt_buf + ((static_cast<uint32_t>(t_src) - pt_buf) & 63);
     noc_async_read(t_src, t_at, T_BYTES);
 
+    // Issue Q reads and optional sink read in parallel with pos/page_table
     const auto q_acc = TensorAccessor(q_args, q_addr, TB);
-    cb_reserve_back(cb_q, D_T);
-    const uint32_t q_dst = get_write_ptr(cb_q);
-    for (uint32_t d = 0; d < D_T; ++d) {
-        zero_tile_bf16(q_dst + d * TB);
-    }
     const uint32_t h0 = g * GQA;
     const uint32_t hr0 = h0 / 32;
     const uint32_t hr1 = (h0 + GQA - 1) / 32;
@@ -185,6 +130,28 @@ void kernel_main() {
         }
     }
 
+    cb_reserve_back(cb_m0, 1);
+    cb_reserve_back(cb_l0, 1);
+    const uint32_t m0_dst = get_write_ptr(cb_m0);
+    const uint32_t l0_dst = get_write_ptr(cb_l0);
+    const bool owns_sink = (HAS_SINKS != 0) && (s == 0);
+    if (owns_sink) {
+        const auto s_acc = TensorAccessor(s_args, s_addr, FB);
+        noc_async_read_page(g, s_acc, m0_dst);
+    }
+
+    // Zero cb_q and fill cb_one while NOC reads are in flight
+    cb_reserve_back(cb_q, D_T);
+    const uint32_t q_dst = get_write_ptr(cb_q);
+    for (uint32_t d = 0; d < D_T; ++d) {
+        zero_tile_bf16(q_dst + d * TB);
+    }
+    if (owns_sink) {
+        fill_fp32_tile(l0_dst, ONE_BITS);
+    } else {
+        fill_fp32_tile(m0_dst, NEG_LARGE_BITS);
+        fill_fp32_tile(l0_dst, 0u);
+    }
     cb_reserve_back(cb_one, 1);
     fill_fp32_tile(get_write_ptr(cb_one), ONE_BITS);
     asm volatile("fence" ::: "memory");
@@ -192,6 +159,44 @@ void kernel_main() {
 
     noc_async_read_barrier();
     invalidate_l1_cache();
+
+    cb_push_back(cb_m0, 1);
+    cb_push_back(cb_l0, 1);
+
+    const int32_t cur = *reinterpret_cast<volatile tt_l1_ptr int32_t*>(p_at);
+    const int32_t end = cur + 1;
+    int32_t start = 0;
+    if constexpr (WINDOW > 0) {
+        const int32_t w0 = end - static_cast<int32_t>(WINDOW);
+        if (w0 > 0) {
+            start = w0;
+        }
+    }
+    const uint32_t b0 = static_cast<uint32_t>(start) / 32;
+    const uint32_t b1 = (end > start) ? (static_cast<uint32_t>(end - 1) / 32 + 1) : b0;
+    const uint32_t total = (b1 > b0 && b1 <= T_N) ? (b1 - b0) : 0;
+
+    uint32_t my_b0 = b0, my_b1 = b0;
+    if (total > 0) {
+        const uint32_t per = (total + S - 1) / S;
+        const uint32_t off0 = s * per;
+        const uint32_t off1 = off0 + per < total ? off0 + per : total;
+        if (off0 < total) {
+            my_b0 = b0 + off0;
+            my_b1 = b0 + off1;
+        }
+    }
+    const uint32_t my_n = my_b1 - my_b0;
+    const uint32_t m_first = (my_n > 0 && my_b0 == b0 && (static_cast<uint32_t>(start) & 31u) != 0) ? 1u : 0u;
+    const uint32_t m_last = (my_n > 0 && my_b1 == b1 && (static_cast<uint32_t>(end) & 31u) != 0) ? 1u : 0u;
+
+    cb_reserve_back(cb_meta, 1);
+    volatile tt_l1_ptr uint32_t* meta = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(get_write_ptr(cb_meta));
+    meta[0] = my_n;
+    meta[1] = m_first;
+    meta[2] = m_last;
+    asm volatile("fence" ::: "memory");
+    cb_push_back(cb_meta, 1);
 
     if (hr0 == hr1) {
         const uint32_t r0 = h0 % 32;
@@ -224,19 +229,35 @@ void kernel_main() {
     asm volatile("fence" ::: "memory");
     cb_push_back(cb_q, D_T);
 
-    volatile tt_l1_ptr uint32_t* pt = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(t_at);
+    if (my_n == 0) {
+        return;
+    }
 
-    const auto k_acc = TensorAccessor(k_args, k_addr, TB);
-    const auto v_acc = TensorAccessor(v_args, v_addr, TB);
+    volatile tt_l1_ptr uint32_t* pt = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(t_at);
+    const auto k_acc = TensorAccessor(k_args, k_addr, KV_TB);
+    const auto v_acc = TensorAccessor(v_args, v_addr, KV_TB);
+
+    // Prime block 0: issue K(0) on trid=1 and V(0) on trid=3 immediately
+    const uint32_t pb0 = pt[my_b0];
+    const uint32_t base0 = (pb0 * G + g) * D_T;
+    cb_reserve_back(cb_k, D_T);
+    const uint32_t k0_dst = get_write_ptr(cb_k);
+    noc_async_read_set_trid(1);
+    for (uint32_t d = 0; d < D_T; ++d) {
+        noc_async_read_page(base0 + d, k_acc, k0_dst + d * KV_TB);
+    }
+    cb_reserve_back(cb_v, D_T);
+    const uint32_t v0_dst = get_write_ptr(cb_v);
+    noc_async_read_set_trid(3);
+    for (uint32_t d = 0; d < D_T; ++d) {
+        noc_async_read_page(base0 + d, v_acc, v0_dst + d * KV_TB);
+    }
+
     for (uint32_t bi = 0; bi < my_n; ++bi) {
         const uint32_t b = my_b0 + bi;
-        const uint32_t pb = pt[b];
-        const uint32_t page_base = (pb * G + g) * D_T;
-        cb_reserve_back(cb_k, D_T);
-        const uint32_t k_dst = get_write_ptr(cb_k);
-        for (uint32_t d = 0; d < D_T; ++d) {
-            noc_async_read_page(page_base + d, k_acc, k_dst + d * TB);
-        }
+        const uint32_t tk = 1u + (bi & 1u);
+        const uint32_t tv = 3u + (bi & 1u);
+
         const bool has_mask = (bi == 0 && m_first != 0) || (bi == my_n - 1 && m_last != 0);
         if (has_mask) {
             const uint32_t k0 = b * 32;
@@ -247,15 +268,32 @@ void kernel_main() {
             asm volatile("fence" ::: "memory");
             cb_push_back(cb_mask, 1);
         }
-        noc_async_read_barrier();
-        cb_push_back(cb_k, D_T);
 
-        cb_reserve_back(cb_v, D_T);
-        const uint32_t v_dst = get_write_ptr(cb_v);
-        for (uint32_t d = 0; d < D_T; ++d) {
-            noc_async_read_page(page_base + d, v_acc, v_dst + d * TB);
+        // Wait K(bi) only, push to compute, immediately prefetch K(bi+1)
+        noc_async_read_barrier_with_trid(tk);
+        cb_push_back(cb_k, D_T);
+        if (bi + 1 < my_n) {
+            const uint32_t nbase = (pt[b + 1] * G + g) * D_T;
+            cb_reserve_back(cb_k, D_T);
+            const uint32_t nk_dst = get_write_ptr(cb_k);
+            noc_async_read_set_trid(1u + ((bi + 1u) & 1u));
+            for (uint32_t d = 0; d < D_T; ++d) {
+                noc_async_read_page(nbase + d, k_acc, nk_dst + d * KV_TB);
+            }
         }
-        noc_async_read_barrier();
+
+        // Wait V(bi) only, push to compute, immediately prefetch V(bi+1)
+        noc_async_read_barrier_with_trid(tv);
         cb_push_back(cb_v, D_T);
+        if (bi + 1 < my_n) {
+            const uint32_t nbase = (pt[b + 1] * G + g) * D_T;
+            cb_reserve_back(cb_v, D_T);
+            const uint32_t nv_dst = get_write_ptr(cb_v);
+            noc_async_read_set_trid(3u + ((bi + 1u) & 1u));
+            for (uint32_t d = 0; d < D_T; ++d) {
+                noc_async_read_page(nbase + d, v_acc, nv_dst + d * KV_TB);
+            }
+        }
     }
+    noc_async_read_set_trid(0);
 }

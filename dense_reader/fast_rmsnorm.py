@@ -86,7 +86,6 @@ def _rms_norm_impl(
     np1 = math.ceil(kt1 / TILE) if kt1 > 0 else 0
     np_tot = np0 + np1
     x_dram = x.memory_config().buffer_type == ttnn.BufferType.DRAM
-    use_one_read = False if x_fp32 else ((k_dim <= 3072) if one_read is None else bool(one_read))
 
     has_w = weights[0] is not None
     if nout > 1 and any(w is None for w in weights):
@@ -106,6 +105,7 @@ def _rms_norm_impl(
     if has_res and nout > 1:
         raise ValueError("fast_rmsnorm: residual is only supported for single output")
     res_fp32 = False
+    res_dram = False
     if has_res:
         if residual.layout != ttnn.TILE_LAYOUT or residual.dtype not in (ttnn.bfloat16, ttnn.float32):
             raise ValueError(f"fast_rmsnorm: residual must be bf16/fp32 TILE, got {residual.dtype} {residual.layout}")
@@ -114,6 +114,7 @@ def _rms_norm_impl(
         if list(residual.shape) != shape:
             raise ValueError(f"fast_rmsnorm: residual shape {list(residual.shape)} != {shape}")
         res_fp32 = residual.dtype == ttnn.float32
+        res_dram = residual.memory_config().buffer_type == ttnn.BufferType.DRAM
 
     sc_f = [float(v) for v in scalars]
     has_sc = [v != 1.0 for v in sc_f]
@@ -148,16 +149,18 @@ def _rms_norm_impl(
     x_cb_tb = FP32_TILE if x_fp32 else BF_TILE
     free = dev_mod.l1_free(device)
 
+    res_direct = (not res_dram) or res_fp32
+
     def _l1_calc(one_r):
+        x_direct = (not one_r) and ((not x_dram) or x_fp32)
         st = (1152 if x_fp32 else 576) if one_r else 128
         sb = (
-            kt0 * st
-            + max_own * st
+            (0 if x_direct else (kt0 + max_own) * st)
             + (nout * max_own * 64 if has_w else 0)
-            + (max_own * 128 if has_res else 0)
+            + (max_own * 128 if (has_res and not res_direct) else 0)
         )
-        sb = -(-sb // 64) * 64
-        sb1 = -(-(kt1 * st) // 64) * 64 if kt1 > 0 else 0
+        sb = max(64, -(-sb // 64) * 64)
+        sb1 = 0 if (x_direct or kt1 == 0) else -(-(kt1 * st) // 64) * 64
         need = (
             (np0 + np1 + nd_max) * x_cb_tb
             + (1 + (nout * nd_max if has_w else 0)) * BF_TILE
@@ -169,7 +172,7 @@ def _rms_norm_impl(
         )
         return sb, sb1, need
 
-    use_one_read = x_dram
+    use_one_read = bool(x_dram and not x_fp32) if one_read is None else bool(one_read)
     scr_bytes, scr1_bytes, l1_need = _l1_calc(use_one_read)
     if use_one_read and free is not None and l1_need + 65536 > free:
         use_one_read = False
@@ -234,14 +237,15 @@ def _rms_norm_impl(
         ]
         if kt1 > 0:
             cbs.append(_cb(crs, 9, x_cb_dt, x_cb_tb, np1))
-            cbs.append(_cb(crs, 10, ttnn.uint32, scr1_bytes, 1))
+            if scr1_bytes > 0:
+                cbs.append(_cb(crs, 10, ttnn.uint32, scr1_bytes, 1))
         if has_w:
             cbs.append(_cb(crs, 2, ttnn.bfloat16, BF_TILE, nout * nd_max))
         if has_res:
             cbs.append(_cb(crs, 8, residual.dtype, FP32_TILE if res_fp32 else BF_TILE, nd_max))
 
         ct_r = (
-            [kt, kt0, np0, int(has_w), int(has_res), int(res_fp32), int(x_dram), int(use_one_read), nout, int(x_fp32)]
+            [kt, kt0, np0, int(has_w), int(has_res), int(res_fp32), int(x_dram), int(use_one_read), nout, int(x_fp32), int(res_dram)]
             + list(ttnn.TensorAccessorArgs(x).get_compile_time_args())
             + list(ttnn.TensorAccessorArgs(w0_t).get_compile_time_args())
             + list(ttnn.TensorAccessorArgs(res_t).get_compile_time_args())

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Xylolabs
 //
-// Reader of paged_sdpa_sink_decode Split-K Stage 2 merge: reads S partial (m, l, acc[0..D_T-1])
-// FP32 tile records from L1 into cb_m, cb_l, cb_acc for KV group g.
+// Reader of paged_sdpa_sink_decode Split-K Stage 2 merge: reads all S partial (m, l, acc)
+// FP32 tile records from L1 into cb_m, cb_l, cb_acc for KV group g in two batched reads.
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
@@ -21,7 +21,7 @@ void kernel_main() {
     const uint32_t g = get_arg_val<uint32_t>(1);
     const auto p_acc = TensorAccessor(p_args, p_addr, FB);
 
-    // Push all S partial m tiles first so compute finds M = max_s m_s immediately
+    // Batch 1: read all S partial m tiles so compute starts M = max_s m_s immediately
     cb_reserve_back(cb_m, S);
     const uint32_t m_dst = get_write_ptr(cb_m);
     for (uint32_t s = 0; s < S; ++s) {
@@ -30,18 +30,19 @@ void kernel_main() {
     noc_async_read_barrier();
     cb_push_back(cb_m, S);
 
-    // Then stream (l_s, acc_s[0..D_T-1]) per split s
+    // Batch 2: read all S partial l tiles and all S * D_T partial acc tiles in one barrier
+    cb_reserve_back(cb_l, S);
+    cb_reserve_back(cb_acc, S * D_T);
+    const uint32_t l_dst = get_write_ptr(cb_l);
+    const uint32_t a_dst = get_write_ptr(cb_acc);
     for (uint32_t s = 0; s < S; ++s) {
         const uint32_t base = (g * S + s) * STRIDE;
-        cb_reserve_back(cb_l, 1);
-        cb_reserve_back(cb_acc, D_T);
-        noc_async_read_page(base + 1, p_acc, get_write_ptr(cb_l));
-        const uint32_t a_dst = get_write_ptr(cb_acc);
+        noc_async_read_page(base + 1, p_acc, l_dst + s * FB);
         for (uint32_t d = 0; d < D_T; ++d) {
-            noc_async_read_page(base + 2 + d, p_acc, a_dst + d * FB);
+            noc_async_read_page(base + 2 + d, p_acc, a_dst + (s * D_T + d) * FB);
         }
-        noc_async_read_barrier();
-        cb_push_back(cb_l, 1);
-        cb_push_back(cb_acc, D_T);
     }
+    noc_async_read_barrier();
+    cb_push_back(cb_l, S);
+    cb_push_back(cb_acc, S * D_T);
 }

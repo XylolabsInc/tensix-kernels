@@ -127,12 +127,18 @@ def pack_router_splitk(
     packed, t_bank = _pack_router_tiles(router_weight, shared_gate, banks, cores_per_bank)
     spec = ttnn.ShardSpec(bank_grid(banks), (t_bank * TILE, TILE), ttnn.ShardOrientation.ROW_MAJOR)
     mc = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, spec)
+    kw = (
+        {"mesh_mapper": ttnn.ReplicateTensorToMesh(device)}
+        if getattr(device, "get_num_devices", lambda: 1)() > 1
+        else {}
+    )
     return ttnn.from_torch(
         packed,
         dtype=ttnn.bfloat16,
         layout=ttnn.TILE_LAYOUT,
         device=device,
         memory_config=mc,
+        **kw,
     )
 
 
@@ -280,7 +286,12 @@ def moe_router_fused(
     w_page = _page_bytes(w_out, 2)
     ids_cb_bytes = -(-max(64, ids_page) // 64) * 64
     w_cb_bytes = -(-max(64, w_page) // 64) * 64
-    gather_raw = nt * 128 + (E * 4 + (8 + 8 + 4) * E if kind_id == 1 else 0)
+    et = E // TILE
+    rec_bytes = k * (24 if kind_id == 1 else 16)
+    rec_stride = -(-rec_bytes // 16) * 16
+    par_need = et * rec_stride + 64 + max(rec_stride + 128, 256)
+    ser_need = nt * 128 + 64 + (E * 4 if kind_id == 1 else 0)
+    gather_raw = max(par_need, ser_need)
     gather_bytes = -(-gather_raw // 64) * 64
 
     # Pick buffer depths (prefer 2 for full t=0 burst, step to 1 if L1 is tight)

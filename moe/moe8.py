@@ -266,6 +266,31 @@ def _sharded(device, data, banks):
     return ttnn.from_torch(t.contiguous(), dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=mc)
 
 
+def _sharded_mesh(device, data_list, banks):
+    """Shard a per-chip list of uint8 [banks, bytes] arrays across a MeshDevice along dim 0,
+    with each chip receiving its own DRAM width-sharded uint8 ROW_MAJOR buffer."""
+    nbytes = data_list[0].shape[1]
+    assert nbytes % 64 == 0
+    rows = nbytes // 64
+    parts = [
+        torch.from_numpy(np.ascontiguousarray(d.reshape(banks, rows, 64).transpose(1, 0, 2))).reshape(
+            rows, banks * 64
+        )
+        for d in data_list
+    ]
+    t_all = torch.cat(parts, dim=0).contiguous()
+    spec = ttnn.ShardSpec(bank_grid(banks), (rows, 64), ttnn.ShardOrientation.ROW_MAJOR)
+    mc = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, spec)
+    return ttnn.from_torch(
+        t_all,
+        dtype=ttnn.uint8,
+        layout=ttnn.ROW_MAJOR_LAYOUT,
+        device=device,
+        memory_config=mc,
+        mesh_mapper=ttnn.ShardTensorToMesh(device, dim=0),
+    )
+
+
 def gu_pairs(e, bank, banks, pairs=16):
     """(first pair, pairs) of expert e's gate/up tile pairs held by bank (rotating by expert)."""
     return _split(pairs, banks)[(bank - e) % banks]
@@ -656,6 +681,56 @@ def pack_upload(device, host):
         "dtype": _resolve_dtype(host.get("dtype", ttnn.bfloat4_b))[0],
         "tb": _resolve_dtype(host.get("dtype", ttnn.bfloat4_b))[1],
         "bytes": banks * (gu_data.shape[1] + dn_data.shape[1]),
+    }
+
+
+def pack_upload_mesh(device, hosts):
+    """Upload a list of per-chip pack_host dicts (e.g. TP-sharded along I) onto a MeshDevice."""
+    n = len(hosts)
+    if n < 2:
+        raise ValueError(f"pack_upload_mesh: expected >= 2 host shards, got {n}")
+    h0 = hosts[0]
+    banks, cpb = h0["banks"], h0["cpb"]
+    assert h0["version"] == PACK_VERSION, (h0["version"], PACK_VERSION)
+    assert banks <= dram_banks(device), (banks, dram_banks(device))
+    g = device.compute_with_storage_grid_size()
+    assert cpb == max(1, min(cpb, (g.x * g.y) // banks)), (cpb, g)
+    for r, h in enumerate(hosts[1:], 1):
+        for k in ("version", "E", "H", "I", "banks", "cpb", "dn_cols", "dn_core", "dn_width"):
+            assert h[k] == h0[k], f"shard {r} mismatch on {k}: {h[k]} vs {h0[k]}"
+        assert h["gu_data"].shape == h0["gu_data"].shape, f"shard {r} gu_data shape mismatch"
+        assert h["dn_data"].shape == h0["dn_data"].shape, f"shard {r} dn_data shape mismatch"
+    tables = torch.cat(
+        [torch.from_numpy(np.array(h["table"], copy=True).view(np.int32)).contiguous() for h in hosts],
+        dim=0,
+    ).contiguous()
+    tt = ttnn.from_torch(
+        tables,
+        dtype=ttnn.uint32,
+        layout=ttnn.ROW_MAJOR_LAYOUT,
+        device=device,
+        memory_config=ttnn.DRAM_MEMORY_CONFIG,
+        mesh_mapper=ttnn.ShardTensorToMesh(device, dim=0),
+    )
+    dt, tb = _resolve_dtype(h0.get("dtype", ttnn.bfloat4_b))
+    return {
+        "E": h0["E"],
+        "H": h0["H"],
+        "I": h0["I"],
+        "banks": banks,
+        "cpb": cpb,
+        "gu": _sharded_mesh(device, [h["gu_data"] for h in hosts], banks),
+        "gu_table": tt,
+        "dn": _sharded_mesh(device, [h["dn_data"] for h in hosts], banks),
+        "dn_cols": h0["dn_cols"],
+        "dn_core": h0["dn_core"],
+        "dn_width": h0["dn_width"],
+        "gu_bias": bool(h0.get("gu_bias", False)),
+        "kblock": bool(h0.get("kblock", False)),
+        "dtype": dt,
+        "tb": tb,
+        "bytes": banks * (h0["gu_data"].shape[1] + h0["dn_data"].shape[1]),
+        "mesh_chips": n,
     }
 
 

@@ -21,6 +21,26 @@ inline void zero_bytes(uint64_t z, uint32_t dst, uint32_t bytes) {
     }
 }
 
+template <uint32_t TILE_BYTES, uint32_t FACE_BYTES, uint32_t ROW_BYTES>
+FORCE_INLINE void zero_tail_rows(uint64_t z, uint32_t base, uint32_t valid_rows, uint32_t n_tiles) {
+    const uint32_t rem = valid_rows & 31u;
+    if (rem == 0) {
+        return;
+    }
+    const uint32_t tb = base + (n_tiles - 1u) * TILE_BYTES;
+    if (rem < 16u) {
+        const uint32_t top_bytes = (16u - rem) * ROW_BYTES;
+        zero_bytes(z, tb + rem * ROW_BYTES, top_bytes);
+        zero_bytes(z, tb + FACE_BYTES + rem * ROW_BYTES, top_bytes);
+        zero_bytes(z, tb + 2u * FACE_BYTES, 2u * FACE_BYTES);
+    } else {
+        const uint32_t fr = rem - 16u;
+        const uint32_t bot_bytes = (16u - fr) * ROW_BYTES;
+        zero_bytes(z, tb + 2u * FACE_BYTES + fr * ROW_BYTES, bot_bytes);
+        zero_bytes(z, tb + 3u * FACE_BYTES + fr * ROW_BYTES, bot_bytes);
+    }
+}
+
 template <bool X_DRAM, bool X_FP32>
 inline uint64_t next_x_addr(uint32_t x_addr, uint32_t& bank, uint32_t& boff) {
     constexpr uint32_t X_TILE = X_FP32 ? FP32_TILE : BF_TILE;
@@ -113,61 +133,75 @@ void kernel_main() {
     const uint64_t z = get_noc_addr(MEM_ZEROS_BASE);
 
     if constexpr (KT1 > 0) {
-        cb_reserve_back(cb_wscr1, 1);
-        const uint32_t lscr1 = get_write_ptr(cb_wscr1);
-        uint32_t bank = X_DRAM ? (KT0 % NUM_DRAM_BANKS) : (KT0 % NUM_L1_BANKS);
-        uint32_t boff = (X_DRAM ? (KT0 / NUM_DRAM_BANKS) : (KT0 / NUM_L1_BANKS)) * (X_FP32 ? frms_w::FP32_TILE : frms_w::BF_TILE);
-        for (uint32_t j = 0; j < KT1; ++j) {
-            const uint64_t xa = frms_w::next_x_addr<X_DRAM, X_FP32>(x_addr, bank, boff);
-            if constexpr (X_FP32 && ONE_READ) {
-                noc_async_read(xa, lscr1 + j * STRIDE, 1088);
-            } else if constexpr (X_FP32) {
-                noc_async_read(xa, lscr1 + j * STRIDE, 64);
-                noc_async_read(xa + 1024u, lscr1 + j * STRIDE + 64u, 64);
-            } else if constexpr (ONE_READ) {
-                noc_async_read(xa, lscr1 + j * STRIDE, 544);
-            } else {
-                noc_async_read(xa, lscr1 + j * STRIDE, 32);
-                noc_async_read(xa + 512u, lscr1 + j * STRIDE + 64u, 32);
-            }
-        }
         cb_reserve_back(cb_pack1, NP1);
         const uint32_t lp1 = get_write_ptr(cb_pack1);
-        frms_w::zero_bytes(z, lp1, NP1 * X_CB_TILE);
-        noc_async_read_barrier();
-        invalidate_l1_cache();
-
-        for (uint32_t j = 0; j < KT1; ++j) {
-            const uint32_t pt = j >> 5;
-            const uint32_t r = j & 31u;
-            const uint32_t fl = (r < 16u) ? 0u : 2u;
-            const uint32_t fr = r & 15u;
-            const tt_l1_ptr uint32_t* sl = reinterpret_cast<const tt_l1_ptr uint32_t*>(lscr1 + j * STRIDE);
-            const tt_l1_ptr uint32_t* sr = reinterpret_cast<const tt_l1_ptr uint32_t*>(lscr1 + j * STRIDE + R_OFF);
-            if constexpr (X_FP32) {
-                const uint32_t off_l = pt * frms_w::FP32_TILE + fl * 1024u + fr * 64u;
-                const uint32_t off_r = pt * frms_w::FP32_TILE + (fl + 1u) * 1024u + fr * 64u;
-                tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(lp1 + off_l);
-                tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(lp1 + off_r);
-#pragma GCC unroll 8
-                for (uint32_t q = 0; q < 16; ++q) {
-                    dl[q] = sl[q];
-                    dr[q] = sr[q];
-                }
-            } else {
-                const uint32_t off_l = pt * frms_w::BF_TILE + fl * 512u + fr * 32u;
-                const uint32_t off_r = pt * frms_w::BF_TILE + (fl + 1u) * 512u + fr * 32u;
-                tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(lp1 + off_l);
-                tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(lp1 + off_r);
-#pragma GCC unroll 8
-                for (uint32_t q = 0; q < 8; ++q) {
-                    dl[q] = sl[q];
-                    dr[q] = sr[q];
+        uint32_t bank = X_DRAM ? (KT0 % NUM_DRAM_BANKS) : (KT0 % NUM_L1_BANKS);
+        uint32_t boff = (X_DRAM ? (KT0 / NUM_DRAM_BANKS) : (KT0 / NUM_L1_BANKS)) * X_CB_TILE;
+        constexpr bool X_DIRECT = (!ONE_READ) && (!X_DRAM || X_FP32);
+        constexpr uint32_t X_FACE_B = X_FP32 ? 1024u : 512u;
+        constexpr uint32_t X_ROW_B = X_FP32 ? 64u : 32u;
+        if constexpr (X_DIRECT) {
+            for (uint32_t j = 0; j < KT1; ++j) {
+                const uint64_t xa = frms_w::next_x_addr<X_DRAM, X_FP32>(x_addr, bank, boff);
+                const uint32_t pt = j >> 5;
+                const uint32_t r = j & 31u;
+                const uint32_t fl = (r < 16u) ? 0u : 2u;
+                const uint32_t fr = r & 15u;
+                const uint32_t off_l = pt * X_CB_TILE + fl * X_FACE_B + fr * X_ROW_B;
+                noc_async_read(xa, lp1 + off_l, X_ROW_B);
+                noc_async_read(xa + X_FACE_B, lp1 + off_l + X_FACE_B, X_ROW_B);
+            }
+            frms_w::zero_tail_rows<X_CB_TILE, X_FACE_B, X_ROW_B>(z, lp1, KT1, NP1);
+            noc_async_read_barrier();
+            cb_push_back(cb_pack1, NP1);
+        } else {
+            cb_reserve_back(cb_wscr1, 1);
+            const uint32_t lscr1 = get_write_ptr(cb_wscr1);
+            for (uint32_t j = 0; j < KT1; ++j) {
+                const uint64_t xa = frms_w::next_x_addr<X_DRAM, X_FP32>(x_addr, bank, boff);
+                if constexpr (ONE_READ) {
+                    noc_async_read(xa, lscr1 + j * STRIDE, X_FP32 ? 1088u : 544u);
+                } else {
+                    noc_async_read(xa, lscr1 + j * STRIDE, X_ROW_B);
+                    noc_async_read(xa + X_FACE_B, lscr1 + j * STRIDE + R_OFF, X_ROW_B);
                 }
             }
+            frms_w::zero_tail_rows<X_CB_TILE, X_FACE_B, X_ROW_B>(z, lp1, KT1, NP1);
+            noc_async_read_barrier();
+            invalidate_l1_cache();
+
+            for (uint32_t j = 0; j < KT1; ++j) {
+                const uint32_t pt = j >> 5;
+                const uint32_t r = j & 31u;
+                const uint32_t fl = (r < 16u) ? 0u : 2u;
+                const uint32_t fr = r & 15u;
+                const tt_l1_ptr uint32_t* sl = reinterpret_cast<const tt_l1_ptr uint32_t*>(lscr1 + j * STRIDE);
+                const tt_l1_ptr uint32_t* sr = reinterpret_cast<const tt_l1_ptr uint32_t*>(lscr1 + j * STRIDE + R_OFF);
+                if constexpr (X_FP32) {
+                    const uint32_t off_l = pt * frms_w::FP32_TILE + fl * 1024u + fr * 64u;
+                    const uint32_t off_r = pt * frms_w::FP32_TILE + (fl + 1u) * 1024u + fr * 64u;
+                    tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(lp1 + off_l);
+                    tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(lp1 + off_r);
+#pragma GCC unroll 8
+                    for (uint32_t q = 0; q < 16; ++q) {
+                        dl[q] = sl[q];
+                        dr[q] = sr[q];
+                    }
+                } else {
+                    const uint32_t off_l = pt * frms_w::BF_TILE + fl * 512u + fr * 32u;
+                    const uint32_t off_r = pt * frms_w::BF_TILE + (fl + 1u) * 512u + fr * 32u;
+                    tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(lp1 + off_l);
+                    tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(lp1 + off_r);
+#pragma GCC unroll 8
+                    for (uint32_t q = 0; q < 8; ++q) {
+                        dl[q] = sl[q];
+                        dr[q] = sr[q];
+                    }
+                }
+            }
+            asm volatile("fence" ::: "memory");
+            cb_push_back(cb_pack1, NP1);
         }
-        asm volatile("fence" ::: "memory");
-        cb_push_back(cb_pack1, NP1);
     }
 
     // Zero staging buffer while compute finishes reduction & scaling.

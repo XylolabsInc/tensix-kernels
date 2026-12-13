@@ -49,8 +49,8 @@ S1_CB = {
 # Stage 2 merge CB indices (matches sdpa_sink_merge_{reader,compute}.cpp + sdpa_sink_writer.cpp)
 S2_CB = {
     "m": 0, "l": 1, "acc": 2,
-    "M": 10, "w": 11, "l_a": 12, "l_b": 13, "acc_a": 14, "acc_b": 15,
-    "out": 16, "inv_l": 17, "acc_sc": 18, "wscr": 24,
+    "M": 10, "w": 11, "l_a": 12, "l_b": 13, "acc_a": 14,
+    "out": 16, "inv_l": 17, "wscr": 24,
 }
 
 _S1_PROGS = {}
@@ -65,10 +65,21 @@ def _source(name: str) -> str:
     return src.load(KERNELS, name)
 
 
+B8 = 1088
+
+
+def _tile_bytes(dtype):
+    if dtype in (ttnn.float32, ttnn.uint32):
+        return FB
+    if dtype == ttnn.bfloat8_b:
+        return B8
+    return TB
+
+
 def _make_cbs(specs, grid):
     out = []
     for idx, tiles, dtype in specs:
-        pb = FB if dtype in (ttnn.float32, ttnn.uint32) else TB
+        pb = _tile_bytes(dtype)
         out.append(
             ttnn.CBDescriptor(
                 total_size=tiles * pb,
@@ -95,7 +106,7 @@ def _cores_list(device, n: int):
     return coords, ttnn.CoreRangeSet(set(ranges))
 
 
-def pack_sinks(device, sinks_1d: torch.Tensor, kv_heads: int, *, memory_config=None):
+def pack_sinks(device, sinks_1d: torch.Tensor, kv_heads: int, *, memory_config=None, mesh_shard: bool = False):
     """Pack per-head attention sinks [H] into [1, G, 32, 32] float32 TILE tensor for sdpa_sink."""
     s = sinks_1d.detach().to(torch.float32).reshape(-1)
     heads = s.numel()
@@ -109,7 +120,14 @@ def pack_sinks(device, sinks_1d: torch.Tensor, kv_heads: int, *, memory_config=N
         vals = s[g * gqa : (g + 1) * gqa].unsqueeze(1).expand(gqa, TILE)
         packed[0, g, :gqa, :] = vals
     mc = ttnn.L1_MEMORY_CONFIG if memory_config is None else memory_config
-    return ttnn.from_torch(packed, dtype=ttnn.float32, layout=ttnn.TILE_LAYOUT, device=device, memory_config=mc)
+    kw = {}
+    if getattr(device, "get_num_devices", lambda: 1)() > 1:
+        kw["mesh_mapper"] = (
+            ttnn.ShardTensorToMesh(device, dim=1) if mesh_shard else ttnn.ReplicateTensorToMesh(device)
+        )
+    return ttnn.from_torch(
+        packed, dtype=ttnn.float32, layout=ttnn.TILE_LAYOUT, device=device, memory_config=mc, **kw
+    )
 
 
 def paged_sdpa_sink_decode(
@@ -189,6 +207,8 @@ def paged_sdpa_sink_decode(
         has_sinks,
         blocks,
         _bits(scale),
+        str(k_cache.dtype),
+        str(v_cache.dtype),
         str(q.memory_config()),
         str(k_cache.memory_config()),
         str(v_cache.memory_config()),
@@ -201,8 +221,8 @@ def paged_sdpa_sink_decode(
     if entry1 is None:
         s1_specs = [
             (S1_CB["q"], d_t, ttnn.bfloat16),
-            (S1_CB["k"], 2 * d_t, ttnn.bfloat16),
-            (S1_CB["v"], 2 * d_t, ttnn.bfloat16),
+            (S1_CB["k"], 2 * d_t, k_cache.dtype),
+            (S1_CB["v"], 2 * d_t, v_cache.dtype),
             (S1_CB["m0"], 1, ttnn.float32),
             (S1_CB["l0"], 1, ttnn.float32),
             (S1_CB["mask"], 2, ttnn.float32),
@@ -228,7 +248,7 @@ def paged_sdpa_sink_decode(
         else:
             s1_specs.append((S1_CB["out"], d_t, ttnn.bfloat16))
             s1_specs.append((S1_CB["wscr"], 2, ttnn.bfloat16))
-        s1_bytes = sum(n * (FB if dt in (ttnn.float32, ttnn.uint32) else TB) for _, n, dt in s1_specs)
+        s1_bytes = sum(n * _tile_bytes(dt) for _, n, dt in s1_specs)
         if l1_limit is not None and s1_bytes > l1_limit:
             ttnn.deallocate(out1)
             raise ValueError(f"sdpa_sink: stage-1 CBs {s1_bytes} B exceed device L1 {l1_limit} B")
@@ -241,7 +261,7 @@ def paged_sdpa_sink_decode(
             + list(ttnn.TensorAccessorArgs(sinks_t).get_compile_time_args())
             + list(ttnn.TensorAccessorArgs(cur_pos).get_compile_time_args())
             + list(ttnn.TensorAccessorArgs(page_table).get_compile_time_args())
-            + [kv_heads, gqa, d_t, sliding_window, splits, has_sinks, t_bytes, blocks]
+            + [kv_heads, gqa, d_t, sliding_window, splits, has_sinks, t_bytes, blocks, _tile_bytes(k_cache.dtype)]
         )
         w_cta = list(ttnn.TensorAccessorArgs(out1).get_compile_time_args()) + [gqa, d_t, splits, split_out]
         c_cta = [d_t, _bits(scale), split_out]
@@ -313,17 +333,15 @@ def paged_sdpa_sink_decode(
     if entry2 is None:
         s2_specs = [
             (S2_CB["m"], splits, ttnn.float32),
-            (S2_CB["l"], 2, ttnn.float32),
-            (S2_CB["acc"], 2 * d_t, ttnn.float32),
+            (S2_CB["l"], splits, ttnn.float32),
+            (S2_CB["acc"], splits * d_t, ttnn.float32),
             (S2_CB["M"], 1, ttnn.float32),
-            (S2_CB["w"], 1, ttnn.float32),
+            (S2_CB["w"], splits, ttnn.float32),
             (S2_CB["l_a"], 1, ttnn.float32),
             (S2_CB["l_b"], 1, ttnn.float32),
             (S2_CB["acc_a"], d_t, ttnn.float32),
-            (S2_CB["acc_b"], d_t, ttnn.float32),
             (S2_CB["out"], d_t, ttnn.bfloat16),
             (S2_CB["inv_l"], 1, ttnn.float32),
-            (S2_CB["acc_sc"], d_t, ttnn.float32),
             (S2_CB["wscr"], 2, ttnn.bfloat16),
         ]
         s2_bytes = sum(n * (FB if dt == ttnn.float32 else TB) for _, n, dt in s2_specs)
