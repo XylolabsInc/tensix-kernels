@@ -3,7 +3,7 @@
 //
 // Compute of dense_reader/fast_rmsnorm.py: squares NP0+NP1 packed BF16 tiles from reader/writer
 // in FP32, reduces row+column sums via matmul_tiles with cb_one, computes rsqrt, and scales
-// this core's own n_own tiles by inv_rms (* gamma) in FP32 and rounds once to BF16.
+// this core's own n_own tiles by inv_rms (* gamma_o) for NOUT=1..3 outputs in FP32.
 
 #pragma GCC optimize("O2")
 
@@ -27,6 +27,9 @@ void kernel_main() {
     constexpr bool HAS_RES = get_compile_time_arg_val(3) != 0;
     constexpr bool HAS_SCALAR = get_compile_time_arg_val(4) != 0;
     constexpr bool OUT_FP32 = get_compile_time_arg_val(5) != 0;
+    constexpr uint32_t NOUT = get_compile_time_arg_val(6);
+    constexpr bool HAS_SCALAR1 = get_compile_time_arg_val(7) != 0;
+    constexpr bool HAS_SCALAR2 = get_compile_time_arg_val(8) != 0;
     constexpr uint32_t NP_TOT = NP0 + NP1;
 
     const uint32_t n_own = get_arg_val<uint32_t>(0);
@@ -34,6 +37,8 @@ void kernel_main() {
     const uint32_t eps_bits = get_arg_val<uint32_t>(1);
     const uint32_t inv_k_bits = get_arg_val<uint32_t>(2);
     const uint32_t scalar_bits = get_arg_val<uint32_t>(3);
+    const uint32_t scalar1_bits = get_arg_val<uint32_t>(4);
+    const uint32_t scalar2_bits = get_arg_val<uint32_t>(5);
 
     compute_kernel_hw_startup(cb_pack0, cb_pack0, cb_sq);
     cb_wait_front(cb_pack0, NP0);
@@ -105,57 +110,63 @@ void kernel_main() {
     cb_pop_front(cb_rsum, 1);
     cb_pop_front(cb_one, 1);
 
-    // 4. Scale own n_own tiles in FP32 and round once to BF16 -> cb_out
+    // 4. Scale own n_own tiles in FP32 for NOUT=1..3 outputs and round once to BF16 -> cb_out
     cb_wait_front(cb_f, 1);
     cb_wait_front(cb_xown, nd);
     if constexpr (HAS_W) {
-        cb_wait_front(cb_w, nd);
+        cb_wait_front(cb_w, NOUT * nd);
     }
     if constexpr (HAS_RES) {
         cb_wait_front(cb_res, nd);
     }
-    cb_reserve_back(cb_out, nd);
+    cb_reserve_back(cb_out, NOUT * nd);
     pack_reconfig_data_format(cb_out);
-    for (uint32_t i = 0; i < nd; ++i) {
-        tile_regs_acquire();
-        load_cb(cb_xown, i, 0);
-        load_cb(cb_f, 0, 1);
-        mul_binary_tile_init();
-        mul_binary_tile(0, 1, 0);
-        if constexpr (HAS_W) {
-            load_cb(cb_w, i, 1);
+    for (uint32_t o = 0; o < NOUT; ++o) {
+        const bool use_sc = (o == 0) ? HAS_SCALAR : ((o == 1) ? HAS_SCALAR1 : HAS_SCALAR2);
+        const uint32_t sc_bits = (o == 0) ? scalar_bits : ((o == 1) ? scalar1_bits : scalar2_bits);
+        for (uint32_t i = 0; i < nd; ++i) {
+            tile_regs_acquire();
+            load_cb(cb_xown, i, 0);
+            load_cb(cb_f, 0, 1);
             mul_binary_tile_init();
             mul_binary_tile(0, 1, 0);
-        }
-        if constexpr (HAS_RES) {
-            binop_with_scalar_tile_init();
-            tk::round_full(0);
-            load_cb(cb_res, i, 1);
-            add_binary_tile_init();
-            add_binary_tile(0, 1, 0);
-        }
-        if constexpr (HAS_SCALAR) {
+            if constexpr (HAS_W) {
+                load_cb(cb_w, o * nd + i, 1);
+                mul_binary_tile_init();
+                mul_binary_tile(0, 1, 0);
+            }
+            if constexpr (HAS_RES) {
+                if (o == 0) {
+                    binop_with_scalar_tile_init();
+                    tk::round_full(0);
+                    load_cb(cb_res, i, 1);
+                    add_binary_tile_init();
+                    add_binary_tile(0, 1, 0);
+                }
+            }
+            if (use_sc) {
+                if constexpr (!OUT_FP32) {
+                    binop_with_scalar_tile_init();
+                    tk::round_full(0);
+                }
+                binop_with_scalar_tile_init();
+                mul_unary_tile(0, sc_bits);
+            }
             if constexpr (!OUT_FP32) {
                 binop_with_scalar_tile_init();
                 tk::round_full(0);
             }
-            binop_with_scalar_tile_init();
-            mul_unary_tile(0, scalar_bits);
+            tile_regs_commit();
+            tile_regs_wait();
+            pack_tile(0, cb_out);
+            tile_regs_release();
         }
-        if constexpr (!OUT_FP32) {
-            binop_with_scalar_tile_init();
-            tk::round_full(0);
-        }
-        tile_regs_commit();
-        tile_regs_wait();
-        pack_tile(0, cb_out);
-        tile_regs_release();
     }
-    cb_push_back(cb_out, nd);
+    cb_push_back(cb_out, NOUT * nd);
     cb_pop_front(cb_f, 1);
     cb_pop_front(cb_xown, nd);
     if constexpr (HAS_W) {
-        cb_pop_front(cb_w, nd);
+        cb_pop_front(cb_w, NOUT * nd);
     }
     if constexpr (HAS_RES) {
         cb_pop_front(cb_res, nd);

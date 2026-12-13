@@ -21,7 +21,7 @@ from ..common import device as dev_mod  # noqa: E402
 from ..common import source as src_mod  # noqa: E402
 from ..moe import moe8, moe_fast  # noqa: E402
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 TILE = dev_mod.TILE
 TB = 576
 BF_TILE = 2048
@@ -309,8 +309,13 @@ def up_relu2_fast(
         fidelity = "hifi3"
 
     eff_cpb = P["cpb"] if cpb is None else int(cpb)
-    max_slots = -(-k // eff_cpb)
-    max_total = max_slots * G
+    group_split = G > 1 and eff_cpb > k
+    if group_split:
+        eff_cpb = min(eff_cpb, k * G)
+        max_total = -(-(k * G) // eff_cpb)
+    else:
+        max_slots = -(-k // eff_cpb)
+        max_total = max_slots * G
     if max_total > 64:
         raise ValueError(f"up_relu2_fast: max_total={max_total} > 64")
     sa = moe_fast.split_arg(share)
@@ -341,6 +346,7 @@ def up_relu2_fast(
         bool(swap_noc),
         G,
         ncmax,
+        bool(group_split),
         str(x.memory_config()),
         str(ids.memory_config()),
         str(w.memory_config()),
@@ -362,12 +368,12 @@ def up_relu2_fast(
             cbs.append(_cb(cores, 4, ttnn.bfloat4_b, TB, wch * kw * ncmax))
 
         ct_r = [
-            kt, kw, ncmax, k, eff_cpb, banks, it, int(ids32), int(contig), sa, ring, wch, max_req, xrows, G,
+            kt, kw, ncmax, k, eff_cpb, banks, it, int(ids32), int(contig), sa, ring, wch, max_req, xrows, G, int(group_split),
         ]
         for t in (x, ids, w, P["up_table"]):
             ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
         ct_w = [
-            ncmax, k, eff_cpb, banks, it, int(ids32), sa, kt, kw, int(contig), ring, wch, max_req, G,
+            ncmax, k, eff_cpb, banks, it, int(ids32), sa, kt, kw, int(contig), ring, wch, max_req, G, int(group_split),
         ]
         for t in (h, ids, P["up_table"]):
             ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
@@ -376,7 +382,7 @@ def up_relu2_fast(
         vcs = dev_mod.read_vcs([(c, (b,)) for c, b, _ in work])
         rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
         for (c, b, j), vc in zip(work, vcs):
-            slots = len(range(j, k, eff_cpb))
+            units = len(range(j, k * G, eff_cpb)) if group_split else (len(range(j, k, eff_cpb)) * G)
             rd[c.x][c.y] = [
                 x.buffer_address(),
                 P["up"].buffer_address(),
@@ -396,7 +402,7 @@ def up_relu2_fast(
                 P["up_table"].buffer_address(),
                 vc,
             ]
-            cp[c.x][c.y] = [slots * G]
+            cp[c.x][c.y] = [units]
 
         prog = ttnn.ProgramDescriptor(
             kernels=[

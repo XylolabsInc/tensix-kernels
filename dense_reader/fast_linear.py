@@ -317,7 +317,7 @@ def _choose_kw(kt, sbw, tb, target_bytes=20480):
     return best
 
 
-def _choose_config(device, packed, m_rows, has_res, out32, cpb, kw, ring, share):
+def _choose_config(device, packed, m_rows, has_res, out32, cpb, kw, ring, share, has_res2=False):
     banks = packed["banks"]
     bank_nsb = packed["bank_nsb"]
     kt = packed["kt"]
@@ -402,7 +402,7 @@ def _choose_config(device, packed, m_rows, has_res, out32, cpb, kw, ring, share)
         out_d_ = min(max_n_sb, max(8, math.ceil((r_ + 2) / max(1, ch_)) + 4))
         bx = (xch_ * mt * kw_ * BF_TILE) if xs_ else (kt * BF_TILE)
         bw = (2 if sa != 0 else 1) * wch_ * kw_ * sbw * tb
-        br = (max_n_sb * mt * sbw * BF_TILE) if has_res else 0
+        br = ((2 if has_res2 else 1) * max_n_sb * mt * sbw * BF_TILE) if has_res else 0
         bo = out_d_ * mt * out_sbw * out_tb
         return bx + bw + br + bo, wch_, xch_, out_d_
 
@@ -809,6 +809,7 @@ def matmul(
     fidelity="hifi4",
     glu_act=0,
     residual=None,
+    residual2=None,
     memory_config=None,
     out32=False,
     out=None,
@@ -841,6 +842,14 @@ def matmul(
             raise ValueError("fast_linear: residual must be bfloat16 TILE")
         if residual.memory_config().memory_layout != ttnn.TensorMemoryLayout.INTERLEAVED:
             raise ValueError("fast_linear: residual must be INTERLEAVED")
+    has_res2 = residual2 is not None
+    if has_res2:
+        if residual is None or glu or out32:
+            raise ValueError("fast_linear: residual2 requires residual, non-GLU, and bf16 output")
+        if residual2.dtype != ttnn.bfloat16 or residual2.layout != ttnn.TILE_LAYOUT:
+            raise ValueError("fast_linear: residual2 must be bfloat16 TILE")
+        if residual2.memory_config().memory_layout != ttnn.TensorMemoryLayout.INTERLEAVED:
+            raise ValueError("fast_linear: residual2 must be INTERLEAVED")
 
     x_in = x
     x_tmp = None
@@ -893,8 +902,10 @@ def matmul(
     math_fid = dev_mod.FIDELITY[eff_fid]
 
     cfg = _choose_config(
-        device, packed, m_rows, residual is not None, out32, cpb, kw, ring, share
+        device, packed, m_rows, residual is not None, out32, cpb, kw, ring, share, has_res2=has_res2
     )
+    if has_res2 and cfg["mt"] * packed["sbw"] > 7:
+        raise ValueError(f"fast_linear: residual2 requires mt*sbw<=7, got {cfg["mt"] * packed["sbw"]}")
     use_cpb = cfg["cpb"]
     mt = cfg["mt"]
     m_groups = cfg["m_groups"]
@@ -944,12 +955,19 @@ def matmul(
 
     n_passes = math.ceil(mt_all / mt)
     res_t = residual if residual is not None else y
+    res2_t = residual2 if has_res2 else res_t
     sc_t = scale_tensor if has_scale else x4
-    ios = [x4, packed["w"], y] + ([residual] if residual is not None else []) + ([scale_tensor] if has_scale else [])
+    ios = (
+        [x4, packed["w"], y]
+        + ([residual] if residual is not None else [])
+        + ([residual2] if has_res2 else [])
+        + ([scale_tensor] if has_scale else [])
+    )
     w_addr = packed["w"].buffer_address()
     x_addr = x4.buffer_address()
     y_addr = y.buffer_address()
     r_addr = residual.buffer_address() if residual is not None else 0
+    r2_addr = residual2.buffer_address() if has_res2 else 0
     sc_addr = scale_tensor.buffer_address() if has_scale else 0
     sc_col_i = int(scale_col) if has_scale else 0
 
@@ -984,6 +1002,7 @@ def matmul(
             int(glu_act) if (glu or glu_act == 2) else 0,
             glu_iter,
             int(residual is not None),
+            int(has_res2),
             int(out32),
             int(has_scale),
             eff_fid,
@@ -996,6 +1015,7 @@ def matmul(
             str(x4.memory_config()),
             str(y.memory_config()),
             str(residual.memory_config()) if residual is not None else "",
+            str(residual2.memory_config()) if has_res2 else "",
             str(scale_tensor.memory_config()) if has_scale else "",
         )
         prog = _PROGRAMS.get(key)
@@ -1012,6 +1032,8 @@ def matmul(
                 cbs.append(_cb(crs, 4, w_dtype, tb, wch * ch_tiles))
             if residual is not None:
                 cbs.append(_cb(crs, 8, ttnn.bfloat16, BF_TILE, max_n_sb * mt * sbw))
+            if has_res2:
+                cbs.append(_cb(crs, 9, ttnn.bfloat16, BF_TILE, max_n_sb * mt * sbw))
             if has_scale:
                 cbs.append(_cb(crs, 5, ttnn.bfloat16, BF_TILE, 1))
 
@@ -1021,9 +1043,10 @@ def matmul(
                 + list(ttnn.TensorAccessorArgs(sc_t).get_compile_time_args())
             )
             ct_w = (
-                [kt, use_kw, sbw, mt, tb, sa, use_ring, wch, max_req, int(glu), int(residual is not None)]
+                [kt, use_kw, sbw, mt, tb, sa, use_ring, wch, max_req, int(glu), int(residual is not None), int(has_res2)]
                 + list(ttnn.TensorAccessorArgs(y).get_compile_time_args())
                 + list(ttnn.TensorAccessorArgs(res_t).get_compile_time_args())
+                + list(ttnn.TensorAccessorArgs(res2_t).get_compile_time_args())
             )
             ct_c = [
                 kt,
@@ -1038,6 +1061,7 @@ def matmul(
                 int(residual is not None),
                 int(out32),
                 int(has_scale),
+                int(has_res2),
             ]
 
             rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
@@ -1056,6 +1080,7 @@ def matmul(
                     n_sb_c,
                     vc,
                     r_addr,
+                    r2_addr,
                 ]
                 cp[c.x][c.y] = [n_sb_c]
 
@@ -1063,7 +1088,7 @@ def matmul(
                 math_fidelity=math_fid,
                 math_approx_mode=False,
                 fp32_dest_acc_en=True,
-                dst_full_sync_en=(mt * sbw > 4),
+                dst_full_sync_en=((mt * sbw + (1 if has_res2 else 0)) > 4),
             )
             prog = ttnn.ProgramDescriptor(
                 kernels=[
@@ -1114,7 +1139,7 @@ def matmul(
                 if has_scale:
                     ra[8], ra[9] = sc_addr, sc_col_i
                 wa = wr[c.x][c.y]
-                wa[0], wa[1], wa[2], wa[3], wa[4], wa[5], wa[6], wa[7], wa[8], wa[9], wa[11] = (
+                wa[0], wa[1], wa[2], wa[3], wa[4], wa[5], wa[6], wa[7], wa[8], wa[9], wa[11], wa[12] = (
                     y_addr,
                     nt_out,
                     out_col0,
@@ -1126,6 +1151,7 @@ def matmul(
                     w_off,
                     n_sb_c,
                     r_addr,
+                    r2_addr,
                 )
                 cp[c.x][c.y][0] = n_sb_c
 

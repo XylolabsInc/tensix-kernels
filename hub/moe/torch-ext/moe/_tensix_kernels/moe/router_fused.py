@@ -31,7 +31,7 @@ from ..common.device import (
     resolve_banks,
 )
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 TB = 2048  # BF16 tile bytes
 FB = 4096  # FP32 tile bytes
 L1_MARGIN = 32 * 1024
@@ -142,7 +142,7 @@ def _page_bytes(t, elem_bytes):
     return int(t.padded_shape[-1]) * elem_bytes
 
 
-def moe_router_fused(x, w_sk, ids_out, w_out, *, e, k, slot_id=None, banks=None, cores_per_bank=2):
+def moe_router_fused(x, w_sk, ids_out, w_out, *, e, k, slot_id=None, bias=None, banks=None, cores_per_bank=2):
     """Fused Split-K decode router: computes logits = x @ W_sk in FP32, selects top-k experts (ties to lower ID),
     computes Q30 softmax weights (+ optional slot k = (slot_id, sigmoid_q30(logit[e]))), and writes ids_out (uint16)
     and w_out (bf16) in TILE or ROW_MAJOR layout, DRAM or L1. Returns (ids_out, w_out)."""
@@ -207,7 +207,16 @@ def moe_router_fused(x, w_sk, ids_out, w_out, *, e, k, slot_id=None, banks=None,
             f"moe_router_fused: outputs need width >= {k_eff}, got {ids_out.shape}, {w_out.shape}"
         )
 
+    has_bias = bias is not None
+    if has_bias:
+        if bias.dtype != ttnn.float32 or bias.layout != ttnn.TILE_LAYOUT:
+            raise ValueError(f"moe_router_fused: bias must be float32 TILE, got {bias.dtype} {bias.layout}")
+        if bias.memory_config().memory_layout != ttnn.TensorMemoryLayout.INTERLEAVED:
+            raise ValueError("moe_router_fused: bias must be interleaved")
+        if int(bias.padded_shape[-1]) < nt * TILE:
+            raise ValueError(f"moe_router_fused: bias width {bias.padded_shape[-1]} < {nt * TILE}")
     G = banks * cores_per_bank
+    g_sum = G + (1 if has_bias else 0)
     grid = device.compute_with_storage_grid_size()
     if G > grid.x * grid.y:
         raise ValueError(f"moe_router_fused: G={G} exceeds compute grid {grid.x}x{grid.y}")
@@ -247,7 +256,7 @@ def moe_router_fused(x, w_sk, ids_out, w_out, *, e, k, slot_id=None, banks=None,
             max_nk * TB
             + d0 * max_nk * sbw * TB
             + d1 * max_nk * sbw * TB
-            + G * FB
+            + g_sum * FB
             + gather_bytes
             + ids_cb_bytes
             + w_cb_bytes
@@ -286,6 +295,8 @@ def moe_router_fused(x, w_sk, ids_out, w_out, *, e, k, slot_id=None, banks=None,
         str(w_out.memory_config()),
         w_out.layout,
         w_page,
+        int(has_bias),
+        str(bias.memory_config()) if has_bias else "",
     )
     prog = _PROGRAMS.get(key)
     if prog is None:
@@ -305,7 +316,7 @@ def moe_router_fused(x, w_sk, ids_out, w_out, *, e, k, slot_id=None, banks=None,
             cb(0, bf, TB, max_nk),
             cb(1, bf, TB, depth0 * max_nk * sbw),
             cb(2, bf, TB, depth1 * max_nk * sbw),
-            cb(3, f32, FB, G),
+            cb(3, f32, FB, g_sum),
             cb(4, f32, gather_bytes, 1),
             cb(5, bf, ids_cb_bytes, 1),
             cb(6, bf, w_cb_bytes, 1),
@@ -332,10 +343,12 @@ def moe_router_fused(x, w_sk, ids_out, w_out, *, e, k, slot_id=None, banks=None,
             int(slot_id or 0),
             ids_page,
             w_page,
+            int(has_bias),
             *ttnn.TensorAccessorArgs(ids_out).get_compile_time_args(),
             *ttnn.TensorAccessorArgs(w_out).get_compile_time_args(),
+            *ttnn.TensorAccessorArgs(bias if has_bias else ids_out).get_compile_time_args(),
         ]
-        compute_ct = [nt, sbw, ns, G]
+        compute_ct = [nt, sbw, ns, g_sum]
 
         red_phys = []
         for n in range(nt):
@@ -355,6 +368,7 @@ def moe_router_fused(x, w_sk, ids_out, w_out, *, e, k, slot_id=None, banks=None,
                 ids_out.buffer_address(),
                 w_out.buffer_address(),
                 *red_phys,
+                bias.buffer_address() if has_bias else 0,
             ]
             cp[c.x][c.y] = [cid, nk_c]
 
@@ -416,6 +430,9 @@ def moe_router_fused(x, w_sk, ids_out, w_out, *, e, k, slot_id=None, banks=None,
             wr[c.x][c.y][1] = wa
             wr[c.x][c.y][6] = ia
             wr[c.x][c.y][7] = oa
+            if has_bias:
+                wr[c.x][c.y][-1] = bias.buffer_address()
 
-    ttnn.generic_op([x, w_sk, ids_out, w_out], prog)
+    ios = [x, w_sk, ids_out, w_out] + ([bias] if has_bias else [])
+    ttnn.generic_op(ios, prog)
     return ids_out, w_out

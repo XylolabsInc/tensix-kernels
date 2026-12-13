@@ -27,6 +27,7 @@ void kernel_main() {
     constexpr bool HAS_RES = get_compile_time_arg_val(9) != 0;
     constexpr bool OUT32 = get_compile_time_arg_val(10) != 0;
     constexpr bool HAS_SCALE = get_compile_time_arg_val(11) != 0;
+    constexpr bool HAS_RES2 = get_compile_time_arg_val(12) != 0;
 
     constexpr uint32_t CHUNKS = KT / KW;
     constexpr uint32_t CH_TILES = KW * SBW;
@@ -34,10 +35,11 @@ void kernel_main() {
     constexpr uint32_t OUT_SBW = GLU ? (SBW / 2) : SBW;
     static_assert(KT % KW == 0 && MT * SBW <= 8, "fast_linear compute: KT % KW == 0 and MT * SBW <= 8");
     static_assert(!GLU || (SBW % 2 == 0 && !HAS_RES), "fast_linear compute: GLU requires even SBW and no HAS_RES");
+    static_assert(!HAS_RES2 || (HAS_RES && !GLU && !OUT32 && MT * SBW <= 7), "fast_linear compute: HAS_RES2 requires HAS_RES, !GLU, !OUT32, MT*SBW<=7");
 
     const uint32_t n_sb = get_arg_val<uint32_t>(0);
 
-    constexpr uint32_t cb_x = 0, cb_w = 1, cb_w2 = 4, cb_sc = 5, cb_res = 8, cb_out = 16;
+    constexpr uint32_t cb_x = 0, cb_w = 1, cb_w2 = 4, cb_sc = 5, cb_res = 8, cb_res2 = 9, cb_out = 16;
 
     tk::mm_init(cb_x, cb_w, cb_out, SBW, MT, X_STRIDE);
     if constexpr (!X_STREAM) {
@@ -145,6 +147,21 @@ void kernel_main() {
             silu_tile_init();
             for (uint32_t idx = 0; idx < MT * SBW; ++idx) {
                 tk::round_full(idx);
+            }
+            if constexpr (HAS_RES2) {
+                constexpr uint32_t R2_DST = MT * SBW;
+                cb_wait_front(cb_res2, MT * SBW);
+                reconfig_data_format_srca(cb_w, cb_res2);
+                for (uint32_t idx = 0; idx < MT * SBW; ++idx) {
+                    tk::copy_init(cb_res2);
+                    copy_tile(cb_res2, idx, R2_DST);
+                    add_binary_tile_init();
+                    add_binary_tile(idx, R2_DST, idx);
+                    silu_tile_init();
+                    tk::round_full(idx);
+                }
+                cb_pop_front(cb_res2, MT * SBW);
+                reconfig_data_format_srca(cb_res2, cb_w);
             }
         }
 

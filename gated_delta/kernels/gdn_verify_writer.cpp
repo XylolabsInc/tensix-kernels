@@ -156,7 +156,8 @@ void kernel_main() {
         const auto cs_acc = TensorAccessor(cs_a, cs_addr, tx);
         const auto wb_acc = TensorAccessor(wb_a, wb_addr, tx);
         (void)wb_acc;
-        const uint32_t G0 = HV / H, f_nk = nh / G0, f_nc = f_nk * 2 * Kt + nh * Vt;
+        const uint32_t G0 = HV / H, f_nk = (nh >= G0) ? (nh / G0) : 1u, f_nc = f_nk * 2 * Kt + nh * Vt;
+        const bool write_qk = (nh >= G0) || ((h0 % G0) == 0);
         const uint32_t rb = get_write_ptr(cb_rbuf);
         const uint32_t fx = rb + GDN_FOLD_FX, fs = fx + GDN_FOLD_NCMAX * tx;  // the reader's staging
         const uint32_t ws = rb + GDN_FOLD_WS, ww = ws + GDN_FOLD_NCMAX * tx;  // this kernel's
@@ -169,6 +170,9 @@ void kernel_main() {
         invalidate_l1_cache();
         DeviceZoneScopedN("W-fshift");
         for (uint32_t c = 0; c < f_nc; c++) {
+            if (!write_qk && c < f_nk * 2 * Kt) {
+                continue;
+            }
             noc_async_read(get_noc_addr(fs + c * tx), ws + c * tx, tx);
         }
 #if GDN_FOLD_WINDOW
@@ -177,6 +181,9 @@ void kernel_main() {
         noc_async_read_barrier();
         invalidate_l1_cache();
         for (uint32_t c = 0; c < f_nc; c++) {
+            if (!write_qk && c < f_nk * 2 * Kt) {
+                continue;
+            }
             uint32_t b, col;
             if (c < f_nk * 2 * Kt) {
                 const uint32_t bh = h0 + (c / (2 * Kt)) * G0;

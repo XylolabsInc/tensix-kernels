@@ -37,8 +37,10 @@ void kernel_main() {
     constexpr uint32_t MAX_REQ = get_compile_time_arg_val(8);
     constexpr bool GLU = get_compile_time_arg_val(9) != 0;
     constexpr bool HAS_RES = get_compile_time_arg_val(10) != 0;
-    constexpr auto y_args = TensorAccessorArgs<11>();
+    constexpr bool HAS_RES2 = get_compile_time_arg_val(11) != 0;
+    constexpr auto y_args = TensorAccessorArgs<12>();
     constexpr auto res_args = TensorAccessorArgs<y_args.next_compile_time_args_offset()>();
+    constexpr auto res2_args = TensorAccessorArgs<res_args.next_compile_time_args_offset()>();
 
     constexpr uint32_t CHUNKS = KT / KW;
     constexpr uint32_t CH_TILES = KW * SBW;
@@ -48,7 +50,7 @@ void kernel_main() {
     constexpr uint32_t TID0 = 8;
     static_assert(RING >= 1 && RING <= 6 && WCH >= RING + 1, "fast_linear writer: ring/WCH");
 
-    constexpr uint32_t cb_w2 = 4, cb_res = 8, cb_out = 16;
+    constexpr uint32_t cb_w2 = 4, cb_res = 8, cb_res2 = 9, cb_out = 16;
 
     uint32_t a = 0;
     const uint32_t y_addr = get_arg_val<uint32_t>(a++);
@@ -63,6 +65,7 @@ void kernel_main() {
     const uint32_t n_sb = get_arg_val<uint32_t>(a++);
     const uint32_t vc = get_arg_val<uint32_t>(a++);
     const uint32_t res_addr = get_arg_val<uint32_t>(a++);
+    const uint32_t res2_addr = get_arg_val<uint32_t>(a++);
 
     bool res_pushed = !HAS_RES;
     if constexpr (HAS_RES) {
@@ -72,13 +75,23 @@ void kernel_main() {
         cb_reserve_back(cb_res, res_tot);
         const uint32_t rb = get_write_ptr(cb_res);
         noc_async_read_set_trid(7);
+        uint32_t rb2 = 0;
+        if constexpr (HAS_RES2) {
+            cb_reserve_back(cb_res2, res_tot);
+            rb2 = get_write_ptr(cb_res2);
+        }
+        [[maybe_unused]] const auto res2_acc = TensorAccessor(res2_args, res2_addr, tr);
         for (uint32_t s = 0; s < n_sb; ++s) {
             for (uint32_t m = 0; m < mt_valid; ++m) {
                 for (uint32_t j = 0; j < SBW; ++j) {
                     const uint32_t col = s * SBW + j;
                     if (col < nv_out) {
-                        noc_async_read_page(
-                            (mt0 + m) * nt_out + out_col0 + col, res_acc, rb + ((s * MT + m) * SBW + j) * tr);
+                        const uint32_t page = (mt0 + m) * nt_out + out_col0 + col;
+                        const uint32_t off = ((s * MT + m) * SBW + j) * tr;
+                        noc_async_read_page(page, res_acc, rb + off);
+                        if constexpr (HAS_RES2) {
+                            noc_async_read_page(page, res2_acc, rb2 + off);
+                        }
                     }
                 }
             }
@@ -88,6 +101,9 @@ void kernel_main() {
             }
             noc_async_read_barrier_with_trid(7);
             cb_push_back(cb_res, res_tot);
+            if constexpr (HAS_RES2) {
+                cb_push_back(cb_res2, res_tot);
+            }
             res_pushed = true;
         }
     }
@@ -141,6 +157,9 @@ void kernel_main() {
                     }
                     noc_async_read_barrier_with_trid(7);
                     cb_push_back(cb_res, n_sb * MT * SBW);
+                    if constexpr (HAS_RES2) {
+                        cb_push_back(cb_res2, n_sb * MT * SBW);
+                    }
                     res_pushed = true;
                 }
             }
@@ -166,6 +185,9 @@ void kernel_main() {
                 }
                 noc_async_read_barrier_with_trid(7);
                 cb_push_back(cb_res, n_sb * MT * SBW);
+                if constexpr (HAS_RES2) {
+                    cb_push_back(cb_res2, n_sb * MT * SBW);
+                }
                 res_pushed = true;
             }
         }

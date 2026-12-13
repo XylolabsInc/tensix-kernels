@@ -264,7 +264,7 @@ void kernel_main() {
     // tiles: per key head on this core (its value heads are all here: gdn_verify.py) q's Kt then k's Kt, then each
     // head's v Vt. The conv's output (cb_co) holds channel tile c in row c of tile r for token r.
     const uint32_t G0 = HV / H;
-    const uint32_t f_nk = nh / G0;
+    const uint32_t f_nk = (nh >= G0) ? (nh / G0) : 1u;
     const uint32_t f_nc = f_nk * 2 * Kt + nh * Vt;
     const uint32_t fx = vg + Vt * tx, fs = fx + GDN_FOLD_NCMAX * tx;
     const uint32_t sga = fs + GDN_FOLD_NCMAX * tx;  // every head's gate tiles (GNORM), read with the conv's inputs

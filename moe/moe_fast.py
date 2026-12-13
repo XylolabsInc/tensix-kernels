@@ -113,9 +113,10 @@ def gate_up_fast(
     )
     work = moe8._work(device, P, eff_cpb)
     use_split_last = bool(split_last) and eff_cpb == 2 and (k % 2 == 1) and G == 1
+    use_group_split = (G > 1) and (eff_cpb > k) and not use_split_last
     use_compact = bool(compact) and (act == "silu") and (ncmax <= 8) and G == 1 and not has_bias and not is_kblock
     max_units = -(-k // eff_cpb)
-    max_total = max_units * G
+    max_total = -(-(k * G) // eff_cpb) if use_group_split else max_units * G
     if has_bias and max_total * ncmax > 96:
         raise ValueError(
             f"gate_up_fast: bias CB needs {max_total * ncmax} tiles (> 96) for k={k}, cpb={eff_cpb}, G={G}, nc={ncmax}"
@@ -141,6 +142,7 @@ def gate_up_fast(
         act,
         bool(swap_noc),
         use_split_last,
+        use_group_split,
         use_compact,
         G,
         has_bias,
@@ -175,13 +177,13 @@ def gate_up_fast(
 
         ct_r = [
             kt, kw, ncmax, k, eff_cpb, banks, it, int(ids32), int(contig), sa, ring, wch, max_req, xrows,
-            int(use_split_last), int(use_compact), G, int(has_bias), tb,
+            int(use_split_last), int(use_compact), G, int(has_bias), tb, int(use_group_split),
         ]
         for t in (x, ids, w, P["gu_table"]):
             ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
         ct_w = [
             ncmax, k, eff_cpb, banks, it, int(ids32), sa, kt, kw, int(contig), ring, wch, max_req,
-            int(use_split_last), int(use_compact), G, tb,
+            int(use_split_last), int(use_compact), G, tb, int(use_group_split),
         ]
         for t in (h, ids, P["gu_table"]):
             ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
@@ -198,7 +200,7 @@ def gate_up_fast(
         vcs = dev_mod.read_vcs([(c, (b,)) for c, b, _ in work])
         rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
         for (c, b, j), vc in zip(work, vcs):
-            units = max_units if use_split_last else len(range(j, k, eff_cpb))
+            total_u = len(range(j, k * G, eff_cpb)) if use_group_split else (max_units if use_split_last else len(range(j, k, eff_cpb))) * G
             rd[c.x][c.y] = [
                 x.buffer_address(),
                 P["gu"].buffer_address(),
@@ -218,7 +220,7 @@ def gate_up_fast(
                 P["gu_table"].buffer_address(),
                 vc,
             ]
-            cp[c.x][c.y] = [units * G]
+            cp[c.x][c.y] = [total_u]
 
         prog = ttnn.ProgramDescriptor(
             kernels=[

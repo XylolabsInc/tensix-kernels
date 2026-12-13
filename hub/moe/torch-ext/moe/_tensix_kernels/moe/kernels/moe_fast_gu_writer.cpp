@@ -52,7 +52,8 @@ void kernel_main() {
     constexpr bool COMPACT = get_compile_time_arg_val(14) != 0;
     constexpr uint32_t G = get_compile_time_arg_val(15);
     constexpr uint32_t TB = get_compile_time_arg_val(16);
-    constexpr auto h_args = TensorAccessorArgs<17>();
+    constexpr bool GROUP_SPLIT = get_compile_time_arg_val(17) != 0;
+    constexpr auto h_args = TensorAccessorArgs<18>();
     constexpr auto i_args = TensorAccessorArgs<h_args.next_compile_time_args_offset()>();
     constexpr auto t_args = TensorAccessorArgs<i_args.next_compile_time_args_offset()>();
 
@@ -91,6 +92,8 @@ void kernel_main() {
 
     constexpr uint32_t MAX_UNITS = (K + CPB - 1u) / CPB;
     const uint32_t my_units = SPLIT_LAST ? MAX_UNITS : ((j < K) ? ((K - 1u - j) / CPB + 1u) : 0u);
+    constexpr uint32_t KG = K * G;
+    const uint32_t my_total = GROUP_SPLIT ? ((j < KG) ? ((KG - 1u - j) / CPB + 1u) : 0u) : (my_units * G);
     auto slot_of = [&](uint32_t u) -> uint32_t {
         if constexpr (SPLIT_LAST) {
             return (u + 1u == MAX_UNITS) ? (K - 1u) : (j + u * CPB);
@@ -98,12 +101,19 @@ void kernel_main() {
             return j + u * CPB;
         }
     };
+    auto wi_slot = [&](uint32_t wi) -> uint32_t {
+        return GROUP_SPLIT ? ((j + wi * CPB) / G) : slot_of(wi / G);
+    };
+    auto wi_group = [&](uint32_t wi) -> uint32_t {
+        return GROUP_SPLIT ? ((j + wi * CPB) % G) : (wi % G);
+    };
 
     if constexpr (SPLIT) {
         const auto t_acc = TensorAccessor(t_args, t_addr, 64);
         const uint32_t rows = scr + 64;
-        for (uint32_t u = 0; u < my_units; ++u) {
-            const uint32_t s = slot_of(u);
+        const uint32_t tbl_n = GROUP_SPLIT ? my_total : my_units;
+        for (uint32_t u = 0; u < tbl_n; ++u) {
+            const uint32_t s = GROUP_SPLIT ? wi_slot(u) : slot_of(u);
             noc_async_read_page(IDS32 ? ids32[s] : ids16[s], t_acc, rows + u * 64);
         }
         noc_async_read_barrier();
@@ -118,14 +128,16 @@ void kernel_main() {
         }
 
         uint32_t g = 0;
-        for (uint32_t u = 0; u < my_units; ++u) {
-            const uint32_t s = slot_of(u);
+        for (uint32_t wi = 0; wi < my_total; ++wi) {
+            const uint32_t u = GROUP_SPLIT ? wi : (wi / G);
+            const uint32_t s = wi_slot(wi);
+            const uint32_t gi = wi_group(wi);
             const uint32_t e = IDS32 ? ids32[s] : ids16[s];
             const uint32_t off = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(rows + u * 64)[bank];
             const uint32_t rank = (bank + BANKS - (e % BANKS)) % BANKS;
             const uint32_t pc = Q + (rank < R ? 1u : 0u);
             const uint32_t cnt = 2u * pc;
-            for (uint32_t gi = 0; gi < G; ++gi) {
+            {
                 const uint32_t gcnt = (G == 1u)
                     ? cnt
                     : ((cnt > gi * NC) ? ((cnt - gi * NC < NC) ? (cnt - gi * NC) : NC) : 0u);
@@ -214,13 +226,15 @@ void kernel_main() {
     uint32_t total_pages = 0;
     uint32_t rd_base = 0;
     bool have_base = false;
-    for (uint32_t u = 0; u < my_units; ++u) {
-        const uint32_t s = slot_of(u);
+    for (uint32_t wi = 0; wi < my_total; ++wi) {
+        const uint32_t u = GROUP_SPLIT ? wi : (wi / G);
+        const uint32_t s = wi_slot(wi);
+        const uint32_t gi = wi_group(wi);
         const uint32_t e = IDS32 ? ids32[s] : ids16[s];
         const uint32_t rank = (bank + BANKS - (e % BANKS)) % BANKS;
         const uint32_t pc = Q + (rank < R ? 1u : 0u);
         const uint32_t p0 = rank * Q + (rank < R ? rank : R);
-        for (uint32_t gi = 0; gi < G; ++gi) {
+        {
             uint32_t p_off = 0u;
             uint32_t p_take = (G == 1u)
                 ? pc

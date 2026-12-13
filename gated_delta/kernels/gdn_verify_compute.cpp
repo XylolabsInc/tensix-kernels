@@ -1357,7 +1357,7 @@ __attribute__((noinline)) void row_ssm(uint32_t Kt, uint32_t Vt, uint32_t s_in, 
 // bit for bit:
 //   out_t = silu(((w3 * w(t+3) + w0 * w(t)) + w1 * w(t+1)) + w2 * w(t+2) + bias)
 constexpr uint32_t cb_co = 28;  // the conv's output (bf16, R tiles; the writer's staging moved into cb_rbuf)
-constexpr uint32_t cb_fa = cb_t1a, cb_fb = cb_t1b, cb_fc = cb_qk;
+constexpr uint32_t cb_fa = SSM ? cb_t4a : cb_t1a, cb_fb = SSM ? cb_t4b : cb_t1b, cb_fc = SSM ? cb_t4c : cb_qk;
 constexpr int F_ADD = 0, F_MUL = 2;
 
 // o = a[ia] (op) b[ib], one tile (the inputs available; o pushed): gdn_conv_compute.cpp's binop.

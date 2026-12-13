@@ -63,7 +63,8 @@ void kernel_main() {
     constexpr uint32_t G = get_compile_time_arg_val(16);
     constexpr bool BIAS = get_compile_time_arg_val(17) != 0;
     constexpr uint32_t TB = get_compile_time_arg_val(18);
-    constexpr auto x_args = TensorAccessorArgs<19>();
+    constexpr bool GROUP_SPLIT = get_compile_time_arg_val(19) != 0;
+    constexpr auto x_args = TensorAccessorArgs<20>();
     constexpr auto i_args = TensorAccessorArgs<x_args.next_compile_time_args_offset()>();
     constexpr auto w_args = TensorAccessorArgs<i_args.next_compile_time_args_offset()>();
     constexpr auto t_args = TensorAccessorArgs<w_args.next_compile_time_args_offset()>();
@@ -75,7 +76,7 @@ void kernel_main() {
     constexpr uint32_t TID0 = 1;
     static_assert(
         KT % KW == 0 && K <= 16 && RING >= 1 && RING <= 4 && WCH >= RING + 1 && G >= 1
-            && (!COMPACT || (G == 1 && !BIAS)) && (!SPLIT_LAST || G == 1),
+            && (!COMPACT || (G == 1 && !BIAS)) && (!SPLIT_LAST || G == 1) && (!GROUP_SPLIT || (G > 1 && !SPLIT_LAST && !COMPACT)),
         "moe_fast_gu reader");
 
     constexpr uint32_t cb_x = 0, cb_w = 1, cb_ws = 2, cb_meta = 3, cb_b = 5, cb_bst = 6, cb_scr = 9;
@@ -105,6 +106,8 @@ void kernel_main() {
     constexpr uint32_t Q = PAIRS / BANKS, R = PAIRS % BANKS;
     constexpr uint32_t MAX_UNITS = (K + CPB - 1u) / CPB;
     const uint32_t my_units = SPLIT_LAST ? MAX_UNITS : ((j < K) ? ((K - 1u - j) / CPB + 1u) : 0u);
+    constexpr uint32_t KG = K * G;
+    const uint32_t my_total = GROUP_SPLIT ? ((j < KG) ? ((KG - 1u - j) / CPB + 1u) : 0u) : (my_units * G);
     auto slot_of = [&](uint32_t u) -> uint32_t {
         if constexpr (SPLIT_LAST) {
             return (u + 1u == MAX_UNITS) ? (K - 1u) : (j + u * CPB);
@@ -112,7 +115,13 @@ void kernel_main() {
             return j + u * CPB;
         }
     };
-    constexpr uint32_t MAX_TOTAL = MAX_UNITS * G;
+    auto wi_slot = [&](uint32_t wi) -> uint32_t {
+        return GROUP_SPLIT ? ((j + wi * CPB) / G) : slot_of(wi / G);
+    };
+    auto wi_group = [&](uint32_t wi) -> uint32_t {
+        return GROUP_SPLIT ? ((j + wi * CPB) % G) : (wi % G);
+    };
+    constexpr uint32_t MAX_TOTAL = GROUP_SPLIT ? ((KG + CPB - 1u) / CPB) : (MAX_UNITS * G);
     if constexpr (!COMPACT) {
         cb_reserve_back(cb_ws, MAX_TOTAL);
     }
@@ -150,8 +159,9 @@ void kernel_main() {
 
     const uint32_t rows = scr + 128;
     noc_async_read_set_trid(7);
-    for (uint32_t u = 0; u < my_units; ++u) {
-        const uint32_t s = slot_of(u);
+    const uint32_t tbl_n = GROUP_SPLIT ? my_total : my_units;
+    for (uint32_t u = 0; u < tbl_n; ++u) {
+        const uint32_t s = GROUP_SPLIT ? wi_slot(u) : slot_of(u);
         noc_async_read_page(IDS32 ? ids32[s] : ids16[s], t_acc, rows + u * 64);
     }
 
@@ -197,21 +207,19 @@ void kernel_main() {
     cb_push_back(cb_x, KT);
 
     if constexpr (!COMPACT) {
-        for (uint32_t u = 0; u < my_units; ++u) {
-            const uint32_t s = slot_of(u);
+        for (uint32_t wi = 0; wi < my_total; ++wi) {
+            const uint32_t s = wi_slot(wi);
             const uint16_t wv = wts[s];
-            for (uint32_t gi = 0; gi < G; ++gi) {
-                const uint32_t t = lws_base + (u * G + gi) * mfast::BF_TILE;
-                volatile tt_l1_ptr uint16_t* r0 = reinterpret_cast<volatile tt_l1_ptr uint16_t*>(t);
-                for (uint32_t c = 0; c < 16; ++c) {
-                    r0[c] = wv;
-                    r0[256 + c] = wv;
-                }
+            const uint32_t t = lws_base + wi * mfast::BF_TILE;
+            volatile tt_l1_ptr uint16_t* r0 = reinterpret_cast<volatile tt_l1_ptr uint16_t*>(t);
+            for (uint32_t c = 0; c < 16; ++c) {
+                r0[c] = wv;
+                r0[256 + c] = wv;
             }
         }
         asm volatile("fence" ::: "memory");
-        if (my_units > 0u) {
-            cb_push_back(cb_ws, my_units * G);
+        if (my_total > 0u) {
+            cb_push_back(cb_ws, my_total);
         }
     } else {
         (void)cb_ws;
@@ -223,17 +231,21 @@ void kernel_main() {
         cb_reserve_back(cb_bst, BST_PAGES);
         const uint32_t stg_base = get_write_ptr(cb_bst);
         noc_async_read_set_trid(7);
-        for (uint32_t u = 0; u < my_units; ++u) {
-            const uint32_t s = slot_of(u);
+        for (uint32_t wi = 0; wi < my_total; ++wi) {
+            const uint32_t s = wi_slot(wi);
+            const uint32_t gi = wi_group(wi);
             const uint32_t e = IDS32 ? ids32[s] : ids16[s];
-            const uint32_t off = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(rows + u * 64)[bank];
+            const uint32_t row_i = GROUP_SPLIT ? wi : (wi / G);
+            const uint32_t off = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(rows + row_i * 64)[bank];
             const uint32_t rank = (bank + BANKS - (e % BANKS)) % BANKS;
             const uint32_t cnt = 2u * (Q + (rank < R ? 1u : 0u));
-            if (cnt > 0u) {
+            const uint32_t gcnt =
+                (cnt > gi * NC) ? ((cnt - gi * NC < NC) ? (cnt - gi * NC) : NC) : 0u;
+            if (gcnt > 0u) {
                 noc_async_read(
-                    get_noc_addr_from_bank_id<true>(bank, gu_addr + off + KT * cnt * TB),
-                    stg_base + u * G * NC * 64u,
-                    cnt * 64u,
+                    get_noc_addr_from_bank_id<true>(bank, gu_addr + off + KT * cnt * TB + gi * NC * 64u),
+                    stg_base + wi * NC * 64u,
+                    gcnt * 64u,
                     noc_index,
                     vc);
             }
@@ -241,33 +253,32 @@ void kernel_main() {
         while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
         }
         noc_async_read_barrier_with_trid(7);
-        for (uint32_t u = 0; u < my_units; ++u) {
-            const uint32_t s = slot_of(u);
+        for (uint32_t wi = 0; wi < my_total; ++wi) {
+            const uint32_t s = wi_slot(wi);
+            const uint32_t gi = wi_group(wi);
             const uint32_t e = IDS32 ? ids32[s] : ids16[s];
             const uint32_t rank = (bank + BANKS - (e % BANKS)) % BANKS;
             const uint32_t cnt = 2u * (Q + (rank < R ? 1u : 0u));
-            for (uint32_t gi = 0; gi < G; ++gi) {
-                const uint32_t gcnt =
-                    (cnt > gi * NC) ? ((cnt - gi * NC < NC) ? (cnt - gi * NC) : NC) : 0u;
-                const uint32_t bt_base = lb_base + (u * G + gi) * NC * mfast::BF_TILE;
-                const uint32_t stg = stg_base + (u * G * NC + gi * NC) * 64u;
-                for (uint32_t t = 0; t < gcnt; ++t) {
-                    const volatile tt_l1_ptr uint32_t* s0 =
-                        reinterpret_cast<const volatile tt_l1_ptr uint32_t*>(stg + t * 64u);
-                    volatile tt_l1_ptr uint32_t* d0 =
-                        reinterpret_cast<volatile tt_l1_ptr uint32_t*>(bt_base + t * mfast::BF_TILE);
-                    volatile tt_l1_ptr uint32_t* d1 =
-                        reinterpret_cast<volatile tt_l1_ptr uint32_t*>(bt_base + t * mfast::BF_TILE + 512u);
-                    for (uint32_t q = 0; q < 8u; ++q) {
-                        d0[q] = s0[q];
-                        d1[q] = s0[8u + q];
-                    }
+            const uint32_t gcnt =
+                (cnt > gi * NC) ? ((cnt - gi * NC < NC) ? (cnt - gi * NC) : NC) : 0u;
+            const uint32_t bt_base = lb_base + wi * NC * mfast::BF_TILE;
+            const uint32_t stg = stg_base + wi * NC * 64u;
+            for (uint32_t t = 0; t < gcnt; ++t) {
+                const volatile tt_l1_ptr uint32_t* s0 =
+                    reinterpret_cast<const volatile tt_l1_ptr uint32_t*>(stg + t * 64u);
+                volatile tt_l1_ptr uint32_t* d0 =
+                    reinterpret_cast<volatile tt_l1_ptr uint32_t*>(bt_base + t * mfast::BF_TILE);
+                volatile tt_l1_ptr uint32_t* d1 =
+                    reinterpret_cast<volatile tt_l1_ptr uint32_t*>(bt_base + t * mfast::BF_TILE + 512u);
+                for (uint32_t q = 0; q < 8u; ++q) {
+                    d0[q] = s0[q];
+                    d1[q] = s0[8u + q];
                 }
             }
         }
         asm volatile("fence" ::: "memory");
-        if (my_units > 0u) {
-            cb_push_back(cb_b, my_units * G * NC);
+        if (my_total > 0u) {
+            cb_push_back(cb_b, my_total * NC);
         }
     } else {
         (void)cb_b;
@@ -285,14 +296,16 @@ void kernel_main() {
     }
 
     uint32_t g = 0;
-    for (uint32_t u = 0; u < my_units; ++u) {
-        const uint32_t s = slot_of(u);
+    for (uint32_t wi = 0; wi < my_total; ++wi) {
+        const uint32_t u = GROUP_SPLIT ? wi : (wi / G);
+        const uint32_t s = wi_slot(wi);
+        const uint32_t gi = wi_group(wi);
         const uint32_t e = IDS32 ? ids32[s] : ids16[s];
         const uint32_t off = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(rows + u * 64)[bank];
         const uint32_t rank = (bank + BANKS - (e % BANKS)) % BANKS;
         const uint32_t pc = Q + (rank < R ? 1u : 0u);
         const uint32_t cnt = 2u * pc;
-        for (uint32_t gi = 0; gi < G; ++gi) {
+        {
             const uint32_t gcnt = (G == 1u)
                 ? cnt
                 : ((cnt > gi * NC) ? ((cnt - gi * NC < NC) ? (cnt - gi * NC) : NC) : 0u);

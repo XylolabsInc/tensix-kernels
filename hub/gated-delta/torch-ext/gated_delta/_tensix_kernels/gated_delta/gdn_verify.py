@@ -394,7 +394,6 @@ def _fold_plan(x, conv, plan, H, HV, kt, vt, R, cols, ssm, tiles, fmt, rbuf, out
     state, taps, bias, window = conv
     B = math.prod(list(x.shape)[:-2])
     C = list(state.shape)[-1]
-    assert not ssm, "gdn_verify conv fold: the DeltaNet's mode only"
     assert x.dtype == ttnn.bfloat16, (
         f"gdn_verify conv fold: x (the mega output) in bf16, got {x.dtype}"
     )
@@ -684,7 +683,8 @@ def gated_delta_verify(
         plan = fast_plan
         state_ring = eff_ring
     else:
-        plan = _fold_cores(device, BH, HV // H) if fold else head_cores(device, BH)
+        split_fold = fold and _can_split_fold(device, BH, HV // H, kt, vt)
+        plan = _plan(device, BH, HV // H, fold, split_fold=split_fold)
     if fold:
         fx = _fold_plan(
             x, conv, plan, H, HV, kt, vt, R, cols, ssm, tiles, fmt, rbuf, out_dtype, gnorm

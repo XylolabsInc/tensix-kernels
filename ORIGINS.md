@@ -728,3 +728,14 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 tt-metal's `chunk_gated_delta_rule` op is itself derived from flash-linear-attention's `naive_chunk_gated_delta_rule`
 (https://github.com/fla-org/flash-linear-attention, MIT); [NOTICE](NOTICE) reproduces that license. No model code or
 model configuration is included.
+| `attention/sdpa_sink.py` | Original | Single-dispatch paged GQA decode attention with optional per-head sinks |
+| `attention/kernels/sdpa_sink_reader.cpp` | Original | Stage-1 paged KV and optional sink reader for `attention/sdpa_sink.py` |
+| `attention/kernels/sdpa_sink_compute.cpp` | Original | Stage-1 online FP32 FlashAttention compute for `attention/sdpa_sink.py` |
+| `attention/kernels/sdpa_sink_writer.cpp` | Original | Concatenated L1 head writer and Split-K partial writer for `attention/sdpa_sink.py` |
+| `attention/kernels/sdpa_sink_merge_reader.cpp` | Original | Stage-2 Split-K partial state reader for `attention/sdpa_sink.py` |
+| `attention/kernels/sdpa_sink_merge_compute.cpp` | Original | Stage-2 Split-K FP32 merge compute for `attention/sdpa_sink.py` |
+| `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/attention/kernels/sdpa_sink_reader.cpp` | Original | Hub mirror of `attention/kernels/sdpa_sink_reader.cpp` |
+| `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/attention/kernels/sdpa_sink_compute.cpp` | Original | Hub mirror of `attention/kernels/sdpa_sink_compute.cpp` |
+| `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/attention/kernels/sdpa_sink_writer.cpp` | Original | Hub mirror of `attention/kernels/sdpa_sink_writer.cpp` |
+| `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/attention/kernels/sdpa_sink_merge_reader.cpp` | Original | Hub mirror of `attention/kernels/sdpa_sink_merge_reader.cpp` |
+| `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/attention/kernels/sdpa_sink_merge_compute.cpp` | Original | Hub mirror of `attention/kernels/sdpa_sink_merge_compute.cpp` |

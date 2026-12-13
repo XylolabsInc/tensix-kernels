@@ -39,8 +39,10 @@ void kernel_main() {
     constexpr uint32_t SLOT_ID = get_compile_time_arg_val(8);
     constexpr uint32_t IDS_PAGE = get_compile_time_arg_val(9);
     constexpr uint32_t W_PAGE = get_compile_time_arg_val(10);
-    constexpr auto i_args = TensorAccessorArgs<11>();
+    constexpr bool HAS_BIAS = get_compile_time_arg_val(11) != 0;
+    constexpr auto i_args = TensorAccessorArgs<12>();
     constexpr auto w_args = TensorAccessorArgs<i_args.next_compile_time_args_offset()>();
+    constexpr auto b_args = TensorAccessorArgs<w_args.next_compile_time_args_offset()>();
 
     uint32_t a = 0;
     const uint32_t cid = get_arg_val<uint32_t>(a++);
@@ -56,6 +58,7 @@ void kernel_main() {
         red_x[n] = get_arg_val<uint32_t>(a++);
         red_y[n] = get_arg_val<uint32_t>(a++);
     }
+    const uint32_t bias_addr = get_arg_val<uint32_t>(a++);
 
     const uint32_t sem_part_addr = get_semaphore(0);
     const uint32_t sem_red_addr = get_semaphore(1);
@@ -63,8 +66,15 @@ void kernel_main() {
     volatile tt_l1_ptr uint32_t* sem_red = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(sem_red_addr);
 
     // Every core has identical CB descriptors so cb_recv and cb_gather share identical base addresses across cores.
-    cb_reserve_back(cb_recv, G);
+    constexpr uint32_t G_SUM = G + (HAS_BIAS ? 1u : 0u);
+    cb_reserve_back(cb_recv, G_SUM);
     const uint32_t recv_base = get_write_ptr(cb_recv);
+    if constexpr (HAS_BIAS) {
+        if (cid < NT) {
+            const auto b_acc = TensorAccessor(b_args, bias_addr, FB);
+            noc_async_read_page(cid, b_acc, recv_base + G * FB);
+        }
+    }
     cb_reserve_back(cb_gather, 1);
     const uint32_t gather_base = get_write_ptr(cb_gather);
 
@@ -139,7 +149,10 @@ void kernel_main() {
     if (cid < NT) {
         noc_semaphore_wait(sem_part, G);
         noc_semaphore_set(sem_part, 0);
-        cb_push_back(cb_recv, G);
+        if constexpr (HAS_BIAS) {
+            noc_async_read_barrier();
+        }
+        cb_push_back(cb_recv, G_SUM);
 
         cb_wait_front(cb_red_out, 1);
         const uint32_t rptr = get_read_ptr(cb_red_out);
