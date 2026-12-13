@@ -4,3 +4,4 @@ __pycache__/
 logs/
 hub/*/build/
 hub/*/result
+.hub-stage/
