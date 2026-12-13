@@ -96,8 +96,35 @@ void kernel_main() {
     };
     const uint32_t r0 = h0 % 32, r1 = r0 + (h1 - h0);  // the group's rows
     const uint32_t scr = get_write_ptr(cb_scr);
+    // Rows 0..3 of a bf16 tile lie in bytes [0, 640) (face 0 rows 0..3 and face 1 rows 0..3; 64 B aligned).
+    const uint32_t tok_span = (tok < 4) ? 640u : TB;
 
-    if (norm) {
+    // the staging set: every head's row of every tile
+    cb_reserve_back(cb_x, NT);
+    const uint32_t x = get_write_ptr(cb_x);
+    zero_tiles(x, NT);
+    bool one_done = false;
+    for (uint32_t h = h0; h < h1; h++) {
+        for (uint32_t c = 0; c < NT; c++) {
+            noc_async_read(s_acc.get_noc_addr(base + h * stride + c, 0), scr + c * TB, tok_span);
+        }
+        if (norm && !one_done) {
+            cb_reserve_back(cb_one, 1);
+            volatile tt_l1_ptr uint32_t* o = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(get_write_ptr(cb_one));
+            for (uint32_t k = 0; k < TB / 4; k++) {
+                o[k] = ONES;
+            }
+            asm volatile("fence" ::: "memory");
+            cb_push_back(cb_one, 1);
+            one_done = true;
+        }
+        noc_async_read_barrier();
+        invalidate_l1_cache();
+        for (uint32_t c = 0; c < NT; c++) {
+            move_row(scr + c * TB, tok, x + c * TB, h % 32);
+        }
+    }
+    if (norm && !one_done) {
         cb_reserve_back(cb_one, 1);
         volatile tt_l1_ptr uint32_t* o = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(get_write_ptr(cb_one));
         for (uint32_t k = 0; k < TB / 4; k++) {
@@ -105,21 +132,6 @@ void kernel_main() {
         }
         asm volatile("fence" ::: "memory");
         cb_push_back(cb_one, 1);
-    }
-
-    // the staging set: every head's row of every tile
-    cb_reserve_back(cb_x, NT);
-    const uint32_t x = get_write_ptr(cb_x);
-    zero_tiles(x, NT);
-    for (uint32_t h = h0; h < h1; h++) {
-        for (uint32_t c = 0; c < NT; c++) {
-            noc_async_read_page(base + h * stride + c, s_acc, scr + c * TB);
-        }
-        noc_async_read_barrier();
-        invalidate_l1_cache();
-        for (uint32_t c = 0; c < NT; c++) {
-            move_row(scr + c * TB, tok, x + c * TB, h % 32);
-        }
     }
     noc_async_read_barrier();  // the zeros, when the group is empty of reads
     asm volatile("fence" ::: "memory");
@@ -133,7 +145,7 @@ void kernel_main() {
         if (w_addr) {
             const auto w_acc = TensorAccessor(w_args, w_addr, TB);
             for (uint32_t i = 0; i < m; i++) {
-                noc_async_read_page(tile_of(i), w_acc, scr + i * TB);
+                noc_async_read(w_acc.get_noc_addr(tile_of(i), 0), scr + i * TB, 576u);
             }
         }
         noc_async_read_barrier();
@@ -166,9 +178,9 @@ void kernel_main() {
             zero_tiles(t, 2 * np);
             for (uint32_t i = 0; i < 2 * np; i++) {
                 if (k) {
-                    noc_async_read_page(tile_of(i), n_acc, scr + i * TB);
+                    noc_async_read(n_acc.get_noc_addr(tile_of(i), 0), scr + i * TB, tok_span);
                 } else {
-                    noc_async_read_page(tile_of(i), c_acc, scr + i * TB);
+                    noc_async_read(c_acc.get_noc_addr(tile_of(i), 0), scr + i * TB, tok_span);
                 }
             }
             noc_async_read_barrier();

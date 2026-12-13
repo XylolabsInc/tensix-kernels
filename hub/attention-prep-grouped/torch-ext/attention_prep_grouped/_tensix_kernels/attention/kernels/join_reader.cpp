@@ -53,6 +53,7 @@ void kernel_main() {
     const auto o_acc = TensorAccessor(o_args, o_addr, TB);
     const auto g_acc = TensorAccessor(g_args, g_addr, TB);
     const uint32_t scr = get_write_ptr(cb_scr);
+    const uint32_t g_span = (T <= 4) ? 640u : TB;
     for (uint32_t c = c0; c < c1; c++) {
         const uint32_t h = c / NT, j = c % NT;
         cb_reserve_back(cb_o, 1);
@@ -60,6 +61,15 @@ void kernel_main() {
         zero_tile(ot);
         for (uint32_t t = 0; t < T; t++) {
             noc_async_read_page((t * HR + h / 32) * NT + j, o_acc, scr + t * TB);
+        }
+        const bool overlap_g = (mode != 0 && T <= 3);
+        uint32_t gt = 0;
+        const uint32_t g_scr = overlap_g ? (scr + 3 * TB) : scr;
+        if (overlap_g) {
+            cb_reserve_back(cb_g, 1);
+            gt = get_write_ptr(cb_g);
+            zero_tile(gt);
+            noc_async_read(g_acc.get_noc_addr(mode == 1 ? off + c : off + h / 32, 0), g_scr, g_span);
         }
         noc_async_read_barrier();
         invalidate_l1_cache();
@@ -71,13 +81,15 @@ void kernel_main() {
         if (mode == 0) {
             continue;
         }
-        cb_reserve_back(cb_g, 1);
-        const uint32_t gt = get_write_ptr(cb_g);
-        zero_tile(gt);
-        noc_async_read_page(mode == 1 ? off + c : off + h / 32, g_acc, scr);
-        noc_async_read_barrier();
-        invalidate_l1_cache();
-        volatile tt_l1_ptr uint32_t* s = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(scr);
+        if (!overlap_g) {
+            cb_reserve_back(cb_g, 1);
+            gt = get_write_ptr(cb_g);
+            zero_tile(gt);
+            noc_async_read(g_acc.get_noc_addr(mode == 1 ? off + c : off + h / 32, 0), g_scr, g_span);
+            noc_async_read_barrier();
+            invalidate_l1_cache();
+        }
+        volatile tt_l1_ptr uint32_t* s = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(g_scr);
         volatile tt_l1_ptr uint32_t* d = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(gt);
         if (mode == 1) {
             for (uint32_t k = 0; k < 8 * T; k++) {  // rows 0 .. T - 1 of faces 0 and 1
@@ -86,7 +98,7 @@ void kernel_main() {
             }
         } else {
             const uint32_t col = h % 32;
-            volatile tt_l1_ptr uint16_t* s16 = reinterpret_cast<volatile tt_l1_ptr uint16_t*>(scr);
+            volatile tt_l1_ptr uint16_t* s16 = reinterpret_cast<volatile tt_l1_ptr uint16_t*>(g_scr);
             for (uint32_t t = 0; t < T; t++) {
                 const uint32_t v = s16[2 * row_word(t) + (col >= 16 ? 256 : 0) + (col & 15)];
                 const uint32_t w = v | (v << 16);

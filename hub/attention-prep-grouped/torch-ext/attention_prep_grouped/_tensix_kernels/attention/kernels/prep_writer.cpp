@@ -16,22 +16,6 @@ constexpr uint32_t TB = 2048;
 
 inline uint32_t row_word(uint32_t r) { return ((r >> 4) << 8) | ((r & 15) << 3); }
 
-FORCE_INLINE void move_row(uint32_t from, uint32_t r, uint32_t to, uint32_t q) {
-    volatile tt_l1_ptr uint32_t* s = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(from) + row_word(r);
-    volatile tt_l1_ptr uint32_t* d = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(to) + row_word(q);
-    uint32_t v[16];
-#pragma GCC unroll 8
-    for (uint32_t k = 0; k < 8; k++) {
-        v[k] = s[k];
-        v[8 + k] = s[128 + k];
-    }
-#pragma GCC unroll 8
-    for (uint32_t k = 0; k < 8; k++) {
-        d[k] = v[k];
-        d[128 + k] = v[8 + k];
-    }
-}
-
 // Rows q0 .. q1 - 1 of the bf16 tile at l1 into the same rows of page `page`: per face row band, its left and right
 // face pieces (32 bytes a row).
 template <typename Acc>
@@ -95,6 +79,35 @@ void kernel_main() {
     };
     const uint32_t cb = copy ? cb_x : cb_out;
     const uint32_t n = copy ? NT : m;
+
+    // Fetch position and paged block index ahead of cb_wait_front so metadata reads overlap compute.
+    uint32_t blk = 0, prow = 0;
+    bool ok = false;
+    if (cache) {
+        const uint32_t scr = get_write_ptr(cb_wscr);  // scratch for position and page table
+        const uint32_t sw = scr + TB;
+        const auto p_acc = TensorAccessor(p_args, p_addr, 4);
+        const int32_t pos = static_cast<int32_t>(read_word(p_acc, 0, 0, sw, 4));
+        if (pos >= 0) {
+            const uint32_t p = ring ? static_cast<uint32_t>(pos) % ring : static_cast<uint32_t>(pos);
+            prow = p;
+            ok = true;
+            if (paged) {
+                const uint32_t bs = 32 * BR;
+                const uint32_t e = p / bs;
+                if (e < t_n) {
+                    const auto t_acc = TensorAccessor(t_args, t_addr, t_bytes);
+                    blk = read_word(t_acc, 0, 4 * e, sw + 128, t_bytes);
+                    prow = p % bs;
+                } else {
+                    ok = false;
+                }
+            } else if (p >= 32 * BR) {
+                ok = false;  // past the cache: nothing written
+            }
+        }
+    }
+
     cb_wait_front(cb, n);
     const uint32_t rd = get_read_ptr(cb);
     auto l1_of = [&](uint32_t i) -> uint32_t { return rd + (copy ? tile_of(i) : i) * TB; };
@@ -109,43 +122,23 @@ void kernel_main() {
             }
         }
         noc_async_write_barrier();
-    } else {
-        const uint32_t scr = get_write_ptr(cb_wscr);  // a cache tile, then the position and the page table
-        const uint32_t sw = scr + TB;
-        const auto p_acc = TensorAccessor(p_args, p_addr, 4);
-        const int32_t pos = static_cast<int32_t>(read_word(p_acc, 0, 0, sw, 4));
-        if (pos >= 0) {
-            const uint32_t p = ring ? static_cast<uint32_t>(pos) % ring : static_cast<uint32_t>(pos);
-            uint32_t blk = 0, prow = p;  // the block and the row in it
-            bool ok = true;
-            if (paged) {
-                const uint32_t bs = 32 * BR;
-                const uint32_t e = p / bs;
-                if (e < t_n) {
-                    const auto t_acc = TensorAccessor(t_args, t_addr, t_bytes);
-                    blk = read_word(t_acc, 0, 4 * e, sw + 128, t_bytes);
-                    prow = p % bs;
-                } else {
-                    ok = false;
-                }
-            } else if (p >= 32 * BR) {
-                ok = false;  // past the cache: nothing written
-            }
-            const auto k_acc = TensorAccessor(k_args, k_addr, TB);
-            for (uint32_t j = 0; ok && j < nh; j++) {
-                const uint32_t head = h0 + j;
-                for (uint32_t i = 0; i < m; i++) {
-                    const uint32_t page = ((blk * G + head) * BR + prow / 32) * NT + tile_of(i);
-                    noc_async_read_page(page, k_acc, scr);
-                    noc_async_read_barrier();
-                    invalidate_l1_cache();
-                    move_row(l1_of(i), r0 + j, scr, prow % 32);
-                    asm volatile("fence" ::: "memory");
-                    noc_async_write_page(page, k_acc, scr);
-                    noc_async_write_barrier();
-                }
+    } else if (ok) {
+        // Direct 32-byte row writes for face left/right halves (aligned to 32 B >= 16 B DRAM write alignment).
+        const uint32_t dst_off = 4 * row_word(prow % 32);
+        const uint32_t tile_row = prow / 32;
+        const auto k_acc = TensorAccessor(k_args, k_addr, TB);
+        for (uint32_t j = 0; j < nh; j++) {
+            const uint32_t head = h0 + j;
+            const uint32_t src_off = 4 * row_word(r0 + j);
+            const uint32_t row_base = ((blk * G + head) * BR + tile_row) * NT;
+            for (uint32_t i = 0; i < m; i++) {
+                const uint32_t page = row_base + tile_of(i);
+                const uint32_t l1 = l1_of(i);
+                noc_async_write(l1 + src_off, k_acc.get_noc_addr(page, dst_off), 32);
+                noc_async_write(l1 + src_off + 512, k_acc.get_noc_addr(page, dst_off + 512), 32);
             }
         }
+        noc_async_write_barrier();
     }
     cb_pop_front(cb, n);
 }

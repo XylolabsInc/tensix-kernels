@@ -556,6 +556,37 @@ def test_cache(device):
         cache_case(device, name)
 
 
+def test_gate_out_false(device):
+    """Verify gate_out=False keeps exact Q/K/V while skipping gate copy so gated_join reads raw directly."""
+    c = cfg("qwen35_9b")
+    inp = Inputs("qwen35_9b", 1)
+    src = dev(device, inp.x, ttnn.L1_MEMORY_CONFIG)
+    cos = dev(device, torch.tensor(inp.cos))
+    sin = dev(device, torch.tensor(inp.sin))
+    wq = dev(device, inp.wq.reshape(1, -1))
+    wk = dev(device, inp.wk.reshape(1, -1))
+    kw = dict(
+        heads=c["H"],
+        kv_heads=c["G"],
+        head_dim=c["D"],
+        rotary_dim=c["R"],
+        gate="blocked",
+        q_norm=c["norms"],
+        k_norm=c["norms"],
+    )
+    q1, k1, v1, g1 = prep.attention_prep(src, cos, sin, wq, wk, **kw, gate_out=True)
+    q2, k2, v2, g2 = prep.attention_prep(src, cos, sin, wq, wk, **kw, gate_out=False)
+    assert g2 is None, "gate_out=False must return gate=None"
+    same_words("gate_out=False q", ttnn.to_torch(q2), ttnn.to_torch(q1))
+    same_words("gate_out=False k", ttnn.to_torch(k2), ttnn.to_torch(k1))
+    same_words("gate_out=False v", ttnn.to_torch(v2), ttnn.to_torch(v1))
+    y1 = prep.gated_join(q1, g1, heads=c["H"], head_dim=c["D"], gate_mode="vector")
+    y2 = prep.gated_join(
+        q2, src, heads=c["H"], head_dim=c["D"], gate_mode="vector", gate_offset=c["H"] * (c["D"] // 32)
+    )
+    same_words("gate_out=False gated_join raw", ttnn.to_torch(y2), ttnn.to_torch(y1))
+
+
 def test_refusals(device):
     """Each a ValueError before any device allocation."""
     D, H, G = 128, 8, 2

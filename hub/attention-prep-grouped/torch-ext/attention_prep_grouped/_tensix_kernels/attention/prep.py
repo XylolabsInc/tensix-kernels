@@ -231,6 +231,7 @@ def attention_prep(
     heads_per_core=32,
     col_split=1,
     gate_cores=None,
+    gate_out=True,
 ):
     """(q, k, v, gate) for the T token rows of src (module docstring). Every refusal is a ValueError raised before
     any device allocation."""
@@ -329,7 +330,7 @@ def attention_prep(
                 for h in range(row, end, hpc):
                     for u0, u1 in _split(units, cs):
                         sets.append((ri, t, h, min(h + hpc, end), u0, u1))
-    gout = gate != "none"
+    gout = (gate != "none") and bool(gate_out)
     gtiles = H * nt
     ng = 0
     if gout:

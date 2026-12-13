@@ -251,7 +251,7 @@ def paged_sdpa_sink_decode(
             s1_specs.append((S1_CB["out"], 2 + d_t, ttnn.float32))
         else:
             s1_specs.append((S1_CB["out"], d_t, ttnn.bfloat16))
-            s1_specs.append((S1_CB["wscr"], 2, ttnn.bfloat16))
+            s1_specs.append((S1_CB["wscr"], 4, ttnn.bfloat16))
         s1_bytes = sum(n * _tile_bytes(dt) for _, n, dt in s1_specs)
         if l1_limit is not None and s1_bytes > l1_limit:
             ttnn.deallocate(out1)
@@ -267,7 +267,7 @@ def paged_sdpa_sink_decode(
             + list(ttnn.TensorAccessorArgs(page_table).get_compile_time_args())
             + [kv_heads, gqa, d_t, sliding_window, splits, has_sinks, t_bytes, blocks, _tile_bytes(k_cache.dtype)]
         )
-        w_cta = list(ttnn.TensorAccessorArgs(out1).get_compile_time_args()) + [gqa, d_t, splits, split_out]
+        w_cta = list(ttnn.TensorAccessorArgs(out1).get_compile_time_args()) + [gqa, d_t, splits, split_out, d_t]
         c_cta = [d_t, _bits(scale), split_out]
 
         r_rta, w_rta = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
@@ -322,7 +322,7 @@ def paged_sdpa_sink_decode(
     if not split_out:
         return res1
 
-    # Stage 2: G cores merge S partial records and write concatenated o [1, 1, 1, H * D]
+    # Stage 2: G * d_splits cores merge S partial records and write concatenated o [1, 1, 1, H * D]
     out2 = ttnn.allocate_tensor_on_device(
         ttnn.Shape([1, 1, 1, heads * head_dim]),
         ttnn.bfloat16,
@@ -330,23 +330,31 @@ def paged_sdpa_sink_decode(
         dev,
         mc_out,
     )
+    g2 = dev.compute_with_storage_grid_size()
+    cap2 = min(g2.x * g2.y, 64)
+    d_splits = 1
+    for ds in range(d_t, 0, -1):
+        if d_t % ds == 0 and kv_heads * ds <= cap2:
+            d_splits = ds
+            break
+    d_cnt = d_t // d_splits
     io2 = [res1, out2]
     p_a2, o2_a = res1.buffer_address(), out2.buffer_address()
-    k2 = (dev.id(), kv_heads, gqa, d_t, splits, str(res1.memory_config()), str(out2.memory_config()))
+    k2 = (dev.id(), kv_heads, gqa, d_t, splits, d_splits, str(res1.memory_config()), str(out2.memory_config()))
     entry2 = _S2_PROGS.get(k2)
     if entry2 is None:
         s2_specs = [
             (S2_CB["m"], splits, ttnn.float32),
             (S2_CB["l"], splits, ttnn.float32),
-            (S2_CB["acc"], splits * d_t, ttnn.float32),
+            (S2_CB["acc"], splits * d_cnt, ttnn.float32),
             (S2_CB["M"], 1, ttnn.float32),
             (S2_CB["w"], splits, ttnn.float32),
             (S2_CB["l_a"], 1, ttnn.float32),
             (S2_CB["l_b"], 1, ttnn.float32),
-            (S2_CB["acc_a"], d_t, ttnn.float32),
-            (S2_CB["out"], d_t, ttnn.bfloat16),
+            (S2_CB["acc_a"], d_cnt, ttnn.float32),
+            (S2_CB["out"], d_cnt, ttnn.bfloat16),
             (S2_CB["inv_l"], 1, ttnn.float32),
-            (S2_CB["wscr"], 2, ttnn.bfloat16),
+            (S2_CB["wscr"], 4, ttnn.bfloat16),
         ]
         s2_bytes = sum(n * (FB if dt == ttnn.float32 else TB) for _, n, dt in s2_specs)
         if l1_limit is not None and s2_bytes > l1_limit:
@@ -354,14 +362,16 @@ def paged_sdpa_sink_decode(
             ttnn.deallocate(out2)
             raise ValueError(f"sdpa_sink: stage-2 CBs {s2_bytes} B exceed device L1 {l1_limit} B")
 
-        coords2, grid2 = _cores_list(dev, kv_heads)
-        r2_cta = list(ttnn.TensorAccessorArgs(res1).get_compile_time_args()) + [d_t, splits]
-        w2_cta = list(ttnn.TensorAccessorArgs(out2).get_compile_time_args()) + [gqa, d_t, 1, 0]
-        c2_cta = [d_t, splits]
+        coords2, grid2 = _cores_list(dev, kv_heads * d_splits)
+        r2_cta = list(ttnn.TensorAccessorArgs(res1).get_compile_time_args()) + [d_t, splits, d_cnt]
+        w2_cta = list(ttnn.TensorAccessorArgs(out2).get_compile_time_args()) + [gqa, d_t, 1, 0, d_cnt]
+        c2_cta = [d_cnt, splits]
         r2_rta, w2_rta = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
-        for g, c in enumerate(coords2):
-            r2_rta[c.x][c.y] = [p_a2, g]
-            w2_rta[c.x][c.y] = [o2_a, g, 0]
+        for idx2, c in enumerate(coords2):
+            g = idx2 // d_splits
+            d_off = (idx2 % d_splits) * d_cnt
+            r2_rta[c.x][c.y] = [p_a2, g, d_off]
+            w2_rta[c.x][c.y] = [o2_a, g, d_off]
         utd2 = [ttnn.UnpackToDestMode.Default] * 64
         for name in ("m", "l", "M", "l_a", "l_b"):
             utd2[S2_CB[name]] = ttnn.UnpackToDestMode.UnpackToDestFp32

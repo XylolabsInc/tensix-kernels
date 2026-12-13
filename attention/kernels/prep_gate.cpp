@@ -27,23 +27,36 @@ void kernel_main() {
     const uint32_t scr = get_write_ptr(cb_scr);
     const uint32_t out = get_write_ptr(cb_x);
     const uint64_t z = get_noc_addr(MEM_ZEROS_BASE);
-    for (uint32_t c = c0; c < c1; c++) {
-        const uint32_t h = c / NT, j = c % NT;
-        noc_async_read_page(base + h * stride + j, s_acc, scr);
-        for (uint32_t off = 0; off < TB; off += MEM_ZEROS_SIZE) {
-            noc_async_read(z, out + off, MEM_ZEROS_SIZE);
+    const uint32_t total = (c1 > c0) ? (c1 - c0) : 0u;
+    const uint32_t batch_cap = (total < NT) ? total : NT;
+    for (uint32_t off = 0; off < batch_cap * TB; off += MEM_ZEROS_SIZE) {
+        noc_async_read(z, out + off, MEM_ZEROS_SIZE);
+    }
+    for (uint32_t c = c0; c < c1; c += NT) {
+        const uint32_t n = (c1 - c < NT) ? (c1 - c) : NT;
+        for (uint32_t i = 0; i < n; i++) {
+            const uint32_t ci = c + i;
+            const uint32_t h = ci / NT, j = ci % NT;
+            noc_async_read(s_acc.get_noc_addr(base + h * stride + j, 0), scr + i * TB, 640u);
         }
         noc_async_read_barrier();
         invalidate_l1_cache();
+        if (c > c0) {
+            noc_async_writes_flushed();
+        }
         // rows 0 .. T - 1 (T <= 4): the first T face rows of faces 0 and 1, 8 words a face row
-        volatile tt_l1_ptr uint32_t* s = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(scr);
-        volatile tt_l1_ptr uint32_t* d = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(out);
-        for (uint32_t k = 0; k < 8 * T; k++) {
-            d[k] = s[k];
-            d[128 + k] = s[128 + k];
+        for (uint32_t i = 0; i < n; i++) {
+            volatile tt_l1_ptr uint32_t* s = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(scr + i * TB);
+            volatile tt_l1_ptr uint32_t* d = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(out + i * TB);
+            for (uint32_t k = 0; k < 8 * T; k++) {
+                d[k] = s[k];
+                d[128 + k] = s[128 + k];
+            }
         }
         asm volatile("fence" ::: "memory");
-        noc_async_write_page(c, g_acc, out);
-        noc_async_write_barrier();
+        for (uint32_t i = 0; i < n; i++) {
+            noc_async_write_page(c + i, g_acc, out + i * TB);
+        }
     }
+    noc_async_write_barrier();
 }

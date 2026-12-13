@@ -40,50 +40,52 @@ void kernel_main() {
     constexpr uint32_t D_T = get_compile_time_arg_val(ct0 + 1);
     constexpr uint32_t S = get_compile_time_arg_val(ct0 + 2);
     constexpr bool SPLIT_OUT = get_compile_time_arg_val(ct0 + 3) != 0;
+    constexpr uint32_t D_CNT = get_compile_time_arg_val(ct0 + 4);
 
     const uint32_t o_addr = get_arg_val<uint32_t>(0);
     const uint32_t g = get_arg_val<uint32_t>(1);
-    const uint32_t s = get_arg_val<uint32_t>(2);
+    const uint32_t s_or_doff = get_arg_val<uint32_t>(2);
 
     if constexpr (SPLIT_OUT) {
         constexpr uint32_t STRIDE = 2 + D_T;
         const auto o_acc = TensorAccessor(o_args, o_addr, FB);
         cb_wait_front(cb_out, STRIDE);
         const uint32_t rd = get_read_ptr(cb_out);
-        const uint32_t base = (g * S + s) * STRIDE;
+        const uint32_t base = (g * S + s_or_doff) * STRIDE;
         for (uint32_t t = 0; t < STRIDE; ++t) {
             noc_async_write_page(base + t, o_acc, rd + t * FB);
         }
         noc_async_write_barrier();
         cb_pop_front(cb_out, STRIDE);
     } else {
+        constexpr uint32_t WBUF = 4;
         const auto o_acc = TensorAccessor(o_args, o_addr, TB);
-        const uint32_t w0 = get_write_ptr(cb_wscr);
-        const uint32_t w1 = w0 + TB;
-        zero_tile_bf16(w0);
-        zero_tile_bf16(w1);
+        const uint32_t wbase = get_write_ptr(cb_wscr);
+        for (uint32_t b = 0; b < WBUF; ++b) {
+            zero_tile_bf16(wbase + b * TB);
+        }
         noc_async_read_barrier();
 
-        cb_wait_front(cb_out, D_T);
+        cb_wait_front(cb_out, D_CNT);
         invalidate_l1_cache();
         const uint32_t rd = get_read_ptr(cb_out);
         uint32_t buf = 0;
         uint32_t n_sent = 0;
         for (uint32_t r = 0; r < GQA; ++r) {
-            const uint32_t page_base = (g * GQA + r) * D_T;
-            for (uint32_t d = 0; d < D_T; ++d) {
-                const uint32_t dst = buf ? w1 : w0;
-                if (n_sent >= 2) {
+            const uint32_t page_base = (g * GQA + r) * D_T + s_or_doff;
+            for (uint32_t d = 0; d < D_CNT; ++d) {
+                const uint32_t dst = wbase + buf * TB;
+                if (n_sent >= WBUF) {
                     noc_async_writes_flushed();
                 }
                 copy_bf16_row0(rd + d * TB, r, dst);
                 asm volatile("fence" ::: "memory");
                 noc_async_write_page(page_base + d, o_acc, dst);
                 ++n_sent;
-                buf ^= 1;
+                buf = (buf + 1u) & (WBUF - 1u);
             }
         }
         noc_async_write_barrier();
-        cb_pop_front(cb_out, D_T);
+        cb_pop_front(cb_out, D_CNT);
     }
 }
