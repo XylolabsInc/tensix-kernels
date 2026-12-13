@@ -3,10 +3,14 @@
 """pytest: the repository root on sys.path, hub/ left out, and one device for the session (the tests' `device`
 argument)."""
 
+import os
 import sys
 from pathlib import Path
 
 import pytest
+
+if not os.environ.get("TT_VISIBLE_DEVICES") and os.environ.get("TENSIX_DEVICE_ID"):
+    os.environ["TT_VISIBLE_DEVICES"] = os.environ["TENSIX_DEVICE_ID"]
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 

@@ -27,6 +27,9 @@ import sys
 import time
 from pathlib import Path
 
+if not os.environ.get("TT_VISIBLE_DEVICES") and os.environ.get("TENSIX_DEVICE_ID"):
+    os.environ["TT_VISIBLE_DEVICES"] = os.environ["TENSIX_DEVICE_ID"]
+
 import torch
 import ttnn
 
@@ -57,9 +60,8 @@ def words(t):
     return h.view(torch.int16) if h.dtype == torch.bfloat16 else h.float().view(torch.int32)
 
 
-def same(what, a, b):
-    """Two device tensors word for word."""
-    wa, wb = words(a), words(b)
+def same_words(what, wa, wb):
+    """Two host word tensors word for word."""
     n = int((wa != wb).sum()) if wa.shape == wb.shape else -1
     _state["seen"] += 1
     if n:
@@ -68,6 +70,11 @@ def same(what, a, b):
         f"  {what} fast vs the existing path: {'bit-identical' if n == 0 else f'DIFFERENT ({n} words)'}",
         flush=True,
     )
+
+
+def same(what, a, b):
+    """Two device tensors word for word."""
+    same_words(what, words(a), words(b))
 
 
 class Inputs:
@@ -325,6 +332,25 @@ def trace(device, name):
     """One eager call, a captured step replayed three times on fresh inputs written into the same buffers, each
     against an eager call on the same inputs."""
     inp = Inputs(name, 1, 1, "fp32", False, False, True, "bf16", False, seed=79)
+    # Run eager references and stage host inputs before capture so no device buffers are allocated while
+    # the trace is active.
+    replays = []
+    for i in range(3):
+        fresh = Inputs(name, 1, 1, "fp32", False, False, True, "bf16", False, seed=80 + i)
+        fresh.a_neg, fresh.dt, fresh.w = inp.a_neg, inp.dt, inp.w
+        fa, fkw, fkeep = fresh.device(device)
+        eo = gdn_verify.gated_delta_verify(*fa, **fkw, fast=True)
+        replays.append(
+            (
+                ttnn.from_torch(fresh.x.contiguous(), dtype=DT[fresh.xdt], layout=ttnn.TILE_LAYOUT),
+                ttnn.from_torch(fresh.ab.contiguous(), dtype=DT[fresh.xdt], layout=ttnn.TILE_LAYOUT),
+                ttnn.from_torch(fresh.s0.contiguous(), dtype=DT[fresh.sdt], layout=ttnn.TILE_LAYOUT),
+                ttnn.from_torch(fresh.gate.contiguous(), dtype=DT[fresh.xdt], layout=ttnn.TILE_LAYOUT),
+                words(eo),
+                words(fkeep["state"]),
+            )
+        )
+        del fa, fkw, fkeep, eo
     args, kw, keep = inp.device(device)
     gdn_verify.gated_delta_verify(*args, **kw, fast=True)
     try:
@@ -332,24 +358,24 @@ def trace(device, name):
     except RuntimeError as e:
         print(f"SKIP {name} trace: {e}; no result claimed", flush=True)
         return
-    o = gdn_verify.gated_delta_verify(*args, **kw, fast=True)
-    ttnn.end_trace_capture(device, tid, cq_id=0)
-    for i in range(3):
-        fresh = Inputs(name, 1, 1, "fp32", False, False, True, "bf16", False, seed=80 + i)
-        fresh.a_neg, fresh.dt, fresh.w = inp.a_neg, inp.dt, inp.w
-        fa, fkw, fkeep = fresh.device(device)
-        for src, dst in (
-            (fa[0], args[0]),
-            (fa[1], args[1]),
-            (fa[3], args[3]),
-            (fkw["gate"], kw["gate"]),
-        ):
-            ttnn.copy(src, dst)
-        ttnn.execute_trace(device, tid, cq_id=0, blocking=True)
-        eo = gdn_verify.gated_delta_verify(*fa, **fkw, fast=True)
-        same(f"trace replay {i} o", eo, o)
-        same(f"trace replay {i} state", fkeep["state"], args[3])
-    ttnn.release_trace(device, tid)
+    try:
+        o = gdn_verify.gated_delta_verify(*args, **kw, fast=True)
+    finally:
+        ttnn.end_trace_capture(device, tid, cq_id=0)
+    try:
+        for i, (hx, hab, hs, hgate, ref_o, ref_s) in enumerate(replays):
+            for src, dst in (
+                (hx, args[0]),
+                (hab, args[1]),
+                (hs, args[3]),
+                (hgate, kw["gate"]),
+            ):
+                ttnn.copy_host_to_device_tensor(src, dst)
+            ttnn.execute_trace(device, tid, cq_id=0, blocking=True)
+            same_words(f"trace replay {i} o", ref_o, words(o))
+            same_words(f"trace replay {i} state", ref_s, words(args[3]))
+    finally:
+        ttnn.release_trace(device, tid)
 
 
 def refused(what, fn):
