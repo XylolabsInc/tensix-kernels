@@ -187,6 +187,8 @@ void kernel_main() {
                 binop_with_scalar_tile_init();
                 mul_unary_tile(1, scalar_bits);
             }
+            binop_with_scalar_tile_init();
+            tk::round_full(1);
             tile_regs_commit();
             tile_regs_wait();
             pack_tile(1, cb_out);
@@ -212,6 +214,8 @@ void kernel_main() {
                     binop_with_scalar_tile_init();
                     mul_unary_tile(0, scalar_bits);
                 }
+                binop_with_scalar_tile_init();
+                tk::round_full(0);
                 tile_regs_commit();
                 tile_regs_wait();
                 pack_tile(0, cb_out);
@@ -245,18 +249,28 @@ void kernel_main() {
                     mul_binary_tile_init();
                     mul_binary_tile(0, 1, 0);
                 }
+                if constexpr (HAS_RES) {
+                    if (o == 0) {
+                        if constexpr (!OUT_FP32) {
+                            binop_with_scalar_tile_init();
+                            tk::round_full(0);
+                        }
+                        load_cb(cb_res, i, 1);
+                        add_binary_tile_init();
+                        add_binary_tile(0, 1, 0);
+                    }
+                }
                 if (use_sc) {
+                    if constexpr (HAS_RES && !OUT_FP32) {
+                        binop_with_scalar_tile_init();
+                        tk::round_full(0);
+                    }
                     binop_with_scalar_tile_init();
                     mul_unary_tile(0, sc_bits);
                 }
-                if constexpr (HAS_RES) {
-                    if constexpr (!OUT_FP32) {
-                        silu_tile_init();
-                        tk::round_full(0);
-                    }
-                    load_cb(cb_res, i, 1);
-                    add_binary_tile_init();
-                    add_binary_tile(0, 1, 0);
+                if constexpr (!OUT_FP32) {
+                    binop_with_scalar_tile_init();
+                    tk::round_full(0);
                 }
                 tile_regs_commit();
                 tile_regs_wait();
