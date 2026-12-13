@@ -49,6 +49,7 @@ void kernel_main() {
     // KBLOCK: the pack holds each 32 x 32 block of G and U transposed (moe8.pack(kblock=True): BFP4 exponent blocks along
     // K, as GPTQ along K exports them); the matmul takes in1 transposed within the tile.
     constexpr uint32_t KBLOCK = get_compile_time_arg_val(8);
+    constexpr bool X_INCR = get_compile_time_arg_val(9) != 0;
     static_assert(KBLOCK <= 1, "moe8: KBLOCK is 0 or 1");
     constexpr uint32_t H = NC / 2;
     static_assert(NC % 2 == 0 && NC <= 8 && KT % KW == 0, "moe8: gate/up pairs in dest");
@@ -61,8 +62,16 @@ void kernel_main() {
         units = get_arg_val<uint32_t>(0);
     }
 
+    if constexpr (X_INCR) {
+        if (units == 0u) {
+            return;
+        }
+    }
+
     tk::mm_init(cb_x, cb_w, cb_out, NC, 1, KT, KBLOCK);
-    cb_wait_front(cb_x, KT);
+    if constexpr (!X_INCR) {
+        cb_wait_front(cb_x, KT);
+    }
     uint32_t g = 0;  // the running chunk index (SPLIT: the writer's in c_4)
     for (uint32_t u = 0; u < units; ++u) {
         tile_regs_acquire();
@@ -79,6 +88,11 @@ void kernel_main() {
             tk::mm_init_short(cb_x, cb_w, NC, 1, KT, KBLOCK);
         }
         for (uint32_t c = 0; c < KT / KW; ++c, ++g) {
+            if constexpr (X_INCR) {
+                if (u == 0u) {
+                    cb_wait_front(cb_x, (c + 1u) * KW);
+                }
+            }
             const uint32_t cw = (SPLIT && tk::split_writer<SPLIT_ARG>(g)) ? cb_w2 : cb_w;
             cb_wait_front(cw, KW * NC);
             for (uint32_t k = 0; k < KW; ++k) {

@@ -999,7 +999,7 @@ def gate_up(x, P, ids, w, k, *, ids32=False, kw=8, fidelity="hifi2", memory_conf
         for t in (h, ids, P["gu_table"]) if split else (h, ids):
             writer_ct.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
         # one row of x: the SFPU stages on its tiles' top half, over 2 iterations (4 rows)
-        compute_ct = [kt, kw, ncmax, 2 if ROWS_SFPU else 0, 0, sa, ACTS[act], int(bias), int(P.get("kblock", False))]
+        compute_ct = [kt, kw, ncmax, 2 if ROWS_SFPU else 0, 0, sa, ACTS[act], int(bias), int(P.get("kblock", False)), 0]
         vcs = read_vcs([(c, (b,)) for c, b, _ in work])
         rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
         for (c, b, j), vc in zip(work, vcs):
@@ -1225,7 +1225,7 @@ def gate_up_rows(
         for t in (h, ids, P["gu_table"]) if split else (h, ids):
             writer_ct.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
         # whole tiles (ITER 0), the unit count from the reader (DYN)
-        compute_ct = [kt, kw, ncmax, 0, 1, sa, ACTS[act], int(bias), int(P.get("kblock", False))]
+        compute_ct = [kt, kw, ncmax, 0, 1, sa, ACTS[act], int(bias), int(P.get("kblock", False)), 0]
         vcs = read_vcs([(c, (b,)) for c, b, _ in work])
         rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
         for (c, b, j), vc in zip(work, vcs):

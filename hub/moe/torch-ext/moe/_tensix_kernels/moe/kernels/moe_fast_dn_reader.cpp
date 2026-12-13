@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Xylolabs
 //
-// Reader of moe/moe_fast.py's TRID-ring down_fast kernel: streams h activations (with optional
-// XROWS=1 row-0-only reads into a pre-zeroed ring buffer) alongside a continuous TRID-ring
-// stream of moe8.pack() down weights across all k chosen experts. Optional HAS_BIAS packs the
-// k expert scores into ET sparse BF16 row-0 tiles (cb_bscale) for fused weighted down_bias.
+// Reader of moe/moe_fast.py down_fast kernel: streams h activations (with optional XROWS=1
+// row-0 reads via zero-division bank stepping into a pre-zeroed ring buffer) overlapped with a
+// continuous TRID-ring stream of moe8.pack() down weights across all k chosen experts. Issues
+// DRAM weight reads ahead of L1 activation reads to hide DRAM startup latency. Optional
+// HAS_BIAS packs the k expert scores into ET sparse BF16 row-0 tiles (cb_bscale).
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
@@ -32,11 +33,25 @@ inline void zero_bytes(uint64_t z, uint32_t dst, uint32_t bytes) {
     }
 }
 
-template <typename Acc>
-inline void read_x_row0(uint32_t page, const Acc& acc, uint32_t dst) {
-    const uint64_t a = acc.get_noc_addr(page);
-    noc_async_read(a, dst, 32);
-    noc_async_read(a + 512, dst + 512, 32);
+template <uint32_t H_MODE, typename Acc>
+FORCE_INLINE uint64_t next_h_addr(uint32_t page, uint32_t h_addr, uint32_t& hb, uint32_t& hoff, const Acc& acc) {
+    if constexpr (H_MODE == 1) {
+        const uint64_t a = get_noc_addr_from_bank_id<false>(hb, h_addr + hoff);
+        if (++hb == NUM_L1_BANKS) {
+            hb = 0;
+            hoff += BF_TILE;
+        }
+        return a;
+    } else if constexpr (H_MODE == 2) {
+        const uint64_t a = get_noc_addr_from_bank_id<true>(hb, h_addr + hoff);
+        if (++hb == NUM_DRAM_BANKS) {
+            hb = 0;
+            hoff += BF_TILE;
+        }
+        return a;
+    } else {
+        return acc.get_noc_addr(page);
+    }
 }
 
 }  // namespace mfast
@@ -58,7 +73,8 @@ void kernel_main() {
     constexpr uint32_t TB = get_compile_time_arg_val(12);
     constexpr bool HAS_BIAS = get_compile_time_arg_val(13) != 0;
     constexpr uint32_t ET = get_compile_time_arg_val(14);
-    constexpr auto h_args = TensorAccessorArgs<15>();
+    constexpr uint32_t H_MODE = get_compile_time_arg_val(15);
+    constexpr auto h_args = TensorAccessorArgs<16>();
     constexpr auto i_args = TensorAccessorArgs<h_args.next_compile_time_args_offset()>();
     constexpr auto s_args = TensorAccessorArgs<i_args.next_compile_time_args_offset()>();
 
@@ -84,7 +100,7 @@ void kernel_main() {
     const uint32_t vc = get_arg_val<uint32_t>(a++);
     const uint32_t scores_addr = HAS_BIAS ? get_arg_val<uint32_t>(a++) : 0;
 
-    const auto h_acc = TensorAccessor(h_args, h_addr, mfast::BF_TILE);
+    [[maybe_unused]] const auto h_acc = TensorAccessor(h_args, h_addr, mfast::BF_TILE);
     const auto i_acc = TensorAccessor(i_args, ids_addr, 64);
     const uint64_t z = get_noc_addr(MEM_ZEROS_BASE);
 
@@ -128,6 +144,10 @@ void kernel_main() {
     uint32_t x_inflight = 0;
     uint32_t slot_units[RING];
     uint32_t mine = 0;
+    uint32_t s_cur = 0;
+    uint32_t c_cur = 0;
+    uint32_t hb = 0;
+    uint32_t hoff = 0;
 
     for (uint32_t g = 0; g < G_TOT;) {
         const uint32_t n = (SPLIT && g + 1 < G_TOT && tk::split_writer<SPLIT_ARG>(g + 1)) ? 2u : 1u;
@@ -142,25 +162,8 @@ void kernel_main() {
         }
 
         noc_async_read_set_trid(TID0 + ring_head);
-        for (uint32_t q = 0; q < n; ++q) {
-            uint32_t lq = x_wp + (x_inflight + q) * KW * mfast::BF_TILE;
-            if (lq >= x_base + X_BYTES) {
-                lq -= X_BYTES;
-            }
-            const uint32_t h_page0 = (g + q) * KW;
-            for (uint32_t k = 0; k < KW; ++k) {
-                if constexpr (XROWS > 0) {
-                    mfast::read_x_row0(h_page0 + k, h_acc, lq + k * mfast::BF_TILE);
-                } else {
-                    noc_async_read_page(h_page0 + k, h_acc, lq + k * mfast::BF_TILE);
-                }
-            }
-        }
-
-        const uint32_t s = g / CH_PER_E;
-        const uint32_t c = g % CH_PER_E;
-        const uint32_t e = IDS32 ? ids32[s] : ids16[s];
-        const uint32_t src = dn_addr + e * estride + coff + c * KW * ncols * TB;
+        const uint32_t e = IDS32 ? ids32[s_cur] : ids16[s_cur];
+        const uint32_t src = dn_addr + e * estride + coff + c_cur * KW * ncols * TB;
         if (CONTIG && ncols == NC) {
             mfast::read_dram_chunked<MAX_REQ>(bank, src, w_dst, CH_BYTES, vc);
         } else {
@@ -179,6 +182,24 @@ void kernel_main() {
             }
         }
         ++mine;
+
+        for (uint32_t q = 0; q < n; ++q) {
+            uint32_t lq = x_wp + (x_inflight + q) * KW * mfast::BF_TILE;
+            if (lq >= x_base + X_BYTES) {
+                lq -= X_BYTES;
+            }
+            const uint32_t h_page0 = (g + q) * KW;
+            for (uint32_t k = 0; k < KW; ++k) {
+                const uint64_t ha = mfast::next_h_addr<H_MODE>(h_page0 + k, h_addr, hb, hoff, h_acc);
+                const uint32_t dst = lq + k * mfast::BF_TILE;
+                if constexpr (XROWS > 0) {
+                    noc_async_read(ha, dst, 32);
+                    noc_async_read(ha + 512, dst + 512, 32);
+                } else {
+                    noc_async_read(ha, dst, mfast::BF_TILE);
+                }
+            }
+        }
 
         slot_units[ring_head] = n;
         x_inflight += n;
@@ -199,6 +220,11 @@ void kernel_main() {
             --ring_n;
         }
         g += n;
+        c_cur += n;
+        while (c_cur >= CH_PER_E) {
+            c_cur -= CH_PER_E;
+            ++s_cur;
+        }
     }
 
     noc_async_read_barrier();

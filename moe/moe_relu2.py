@@ -283,7 +283,7 @@ def up_relu2_fast(
     *,
     cpb=None,
     kw=6,
-    ring=2,
+    ring=1,
     share=0.5714285714285714,
     contig=True,
     max_req=16384,
@@ -368,8 +368,10 @@ def up_relu2_fast(
         if sa != 0:
             cbs.append(_cb(cores, 4, ttnn.bfloat4_b, TB, wch * kw * ncmax))
 
+        x_mode = moe_fast._interleaved_mode(x)
+        x_incr = 1
         ct_r = [
-            kt, kw, ncmax, k, eff_cpb, banks, it, int(ids32), int(contig), sa, ring, wch, max_req, xrows, G, int(group_split),
+            kt, kw, ncmax, k, eff_cpb, banks, it, int(ids32), int(contig), sa, ring, wch, max_req, xrows, G, int(group_split), x_mode, x_incr,
         ]
         for t in (x, ids, w, P["up_table"]):
             ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
@@ -378,7 +380,7 @@ def up_relu2_fast(
         ]
         for t in (h, ids, P["up_table"]):
             ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
-        ct_c = [kt, kw, ncmax, 2, sa]
+        ct_c = [kt, kw, ncmax, 2, sa, x_incr]
 
         vcs = dev_mod.read_vcs([(c, (b,)) for c, b, _ in work])
         rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()

@@ -40,6 +40,13 @@ def _cb(cores, index, dtype, page_size, pages):
     )
 
 
+
+def _interleaved_mode(t):
+    mc = t.memory_config()
+    if mc.memory_layout != ttnn.TensorMemoryLayout.INTERLEAVED:
+        return 0
+    return 2 if mc.buffer_type == ttnn.BufferType.DRAM else 1
+
 def split_arg(share):
     """Encode reader weight-chunk share in [0.5, 0.95] or 1.0 (reader-only 0) for split.h."""
     s = float(share)
@@ -67,7 +74,7 @@ def gate_up_fast(
     *,
     cpb=None,
     kw=8,
-    ring=2,
+    ring=None,
     share=0.5714285714285714,
     contig=True,
     max_req=16384,
@@ -91,6 +98,8 @@ def gate_up_fast(
         raise ValueError(f"gate_up_fast: k must be in 1..16, got {k!r}")
     if kw < 1 or kt % kw != 0:
         raise ValueError(f"gate_up_fast: kw={kw} must divide H//32={kt}")
+    if ring is None:
+        ring = 2 if bool(P.get("gu_bias", False)) else 1
     if not 1 <= ring <= 4:
         raise ValueError(f"gate_up_fast: ring must be in 1..4, got {ring!r}")
     if fidelity not in dev_mod.FIDELITY:
@@ -175,9 +184,11 @@ def gate_up_fast(
             cbs.append(_cb(cores, 5, ttnn.bfloat16, BF_TILE, max_total * ncmax))
             cbs.append(_cb(cores, 6, ttnn.bfloat16, BF_TILE, bst_pages))
 
+        x_mode = _interleaved_mode(x)
+        x_incr = 1
         ct_r = [
             kt, kw, ncmax, k, eff_cpb, banks, it, int(ids32), int(contig), sa, ring, wch, max_req, xrows,
-            int(use_split_last), int(use_compact), G, int(has_bias), tb, int(use_group_split),
+            int(use_split_last), int(use_compact), G, int(has_bias), tb, int(use_group_split), x_mode, x_incr,
         ]
         for t in (x, ids, w, P["gu_table"]):
             ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
@@ -188,12 +199,12 @@ def gate_up_fast(
         for t in (h, ids, P["gu_table"]):
             ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
         if use_compact:
-            ct_c = [kt, kw, ncmax, 2, sa]
+            ct_c = [kt, kw, ncmax, 2, sa, x_incr]
             c_src = _source("moe_fast_gu_compute.cpp")
         else:
             ct_c = [
                 kt, kw, ncmax, 2 if moe8.ROWS_SFPU else 0, 0, sa,
-                moe8.ACTS[act], int(has_bias), int(is_kblock),
+                moe8.ACTS[act], int(has_bias), int(is_kblock), x_incr,
             ]
             c_src = moe8.source("moe_gu_compute.cpp")
 
@@ -420,7 +431,7 @@ def down_fast(
                 if has_bias:
                     cbs.append(_cb(gcores, 6, ttnn.bfloat16, BF_TILE, et))
                     cbs.append(_cb(gcores, 7, ttnn.bfloat16, BF_TILE, et * nc_grp))
-                ct_r = [k, it, kw, nc_grp, int(ids32), int(contig), sa, ring, wch, x_pages, max_req, xrows, tb, int(has_bias), et]
+                ct_r = [k, it, kw, nc_grp, int(ids32), int(contig), sa, ring, wch, x_pages, max_req, xrows, tb, int(has_bias), et, _interleaved_mode(h)]
                 for t in (h, ids, sc_t):
                     ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
                 ct_w = [nc_grp, sa, k, it, kw, int(contig), int(ids32), ring, wch, max_req, tb, int(has_res), int(has_bias), et, nt]
@@ -496,7 +507,7 @@ def down_fast(
                 cbs.append(_cb(cores, 6, ttnn.bfloat16, BF_TILE, et))
                 cbs.append(_cb(cores, 7, ttnn.bfloat16, BF_TILE, et * ncmax))
 
-            ct_r = [k, it, kw, ncmax, int(ids32), int(contig), sa, ring, wch, x_pages, max_req, xrows, tb, int(has_bias), et]
+            ct_r = [k, it, kw, ncmax, int(ids32), int(contig), sa, ring, wch, x_pages, max_req, xrows, tb, int(has_bias), et, _interleaved_mode(h)]
             for t in (h, ids, sc_t):
                 ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
             ct_w = [ncmax, sa, k, it, kw, int(contig), int(ids32), ring, wch, max_req, tb, int(has_res), int(has_bias), et, nt]

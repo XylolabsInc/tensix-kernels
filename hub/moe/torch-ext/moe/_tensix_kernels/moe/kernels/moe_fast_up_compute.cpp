@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Xylolabs
 //
-// Compact compute of moe/moe_relu2.py's up_relu2_fast kernel: reads each unit's exact tile count
-// gcnt (<= 4) and routing weight scalar bits from cb_meta, accumulates exact-width matmul_block
-// into FP32 Dst (half-sync double-buffered!), fuses ReLU^2 and scalar routing weight multiply
-// over the active row iterations, and packs gcnt tiles to cb_out.
+// Compact compute of moe/moe_relu2.py up_relu2_fast kernel: reads each unit tile count gcnt
+// (<= 4) and routing weight scalar bits from cb_meta, accumulates exact-width matmul_block into
+// FP32 Dst, fuses ReLU^2 and scalar routing weight multiply over the active row iterations, and
+// packs gcnt tiles to cb_out. Supports incremental KW-tile cb_x streaming on the first unit.
 
 #pragma GCC optimize("O2")
 
@@ -36,6 +36,7 @@ void kernel_main() {
     constexpr int ITER = get_compile_time_arg_val(3);
     constexpr uint32_t SPLIT_ARG = get_compile_time_arg_val(4);
     constexpr bool SPLIT = SPLIT_ARG != 0;
+    constexpr bool X_INCR = get_compile_time_arg_val(5) != 0;
     static_assert(NC >= 1 && NC <= 4 && KT % KW == 0 && ITER >= 1, "moe_fast_up compute");
 
     constexpr uint32_t cb_x = 0, cb_w = 1, cb_meta = 3, cb_w2 = 4, cb_out = 16;
@@ -57,14 +58,27 @@ void kernel_main() {
     }
     cb_pop_front(cb_meta, 1);
 
+    if constexpr (X_INCR) {
+        if (units == 0u) {
+            return;
+        }
+    }
+
     tk::mm_init(cb_x, cb_w, cb_out, sg_prev, 1, KT);
-    cb_wait_front(cb_x, KT);
+    if constexpr (!X_INCR) {
+        cb_wait_front(cb_x, KT);
+    }
 
     uint32_t g = 0;
     for (uint32_t u = 0; u < units; ++u) {
         const uint32_t sg = nc_arr[u];
         if (sg == 0u) {
             for (uint32_t c = 0; c < KT / KW; ++c, ++g) {
+                if constexpr (X_INCR) {
+                    if (u == 0u) {
+                        cb_wait_front(cb_x, (c + 1u) * KW);
+                    }
+                }
                 const uint32_t cw = (SPLIT && tk::split_writer<SPLIT_ARG>(g)) ? cb_w2 : cb_w;
                 cb_wait_front(cw, KW * NC);
                 cb_pop_front(cw, KW * NC);
@@ -77,6 +91,11 @@ void kernel_main() {
         }
         tile_regs_acquire();
         for (uint32_t c = 0; c < KT / KW; ++c, ++g) {
+            if constexpr (X_INCR) {
+                if (u == 0u) {
+                    cb_wait_front(cb_x, (c + 1u) * KW);
+                }
+            }
             const uint32_t cw = (SPLIT && tk::split_writer<SPLIT_ARG>(g)) ? cb_w2 : cb_w;
             cb_wait_front(cw, KW * NC);
             for (uint32_t k = 0; k < KW; ++k) {
