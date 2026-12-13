@@ -269,7 +269,7 @@ def paged_sdpa_sink_decode(
             + [kv_heads, gqa, d_t, sliding_window, splits, has_sinks, t_bytes, blocks, _tile_bytes(k_cache.dtype)]
         )
         w_cta = list(ttnn.TensorAccessorArgs(out1).get_compile_time_args()) + [gqa, d_t, splits, split_out, d_t]
-        c_cta = [d_t, _bits(scale), split_out]
+        c_cta = [d_t, _bits(scale), split_out, gqa]
 
         r_rta, w_rta = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
         for i, c in enumerate(coords):
@@ -366,7 +366,7 @@ def paged_sdpa_sink_decode(
         coords2, grid2 = _cores_list(dev, kv_heads * d_splits)
         r2_cta = list(ttnn.TensorAccessorArgs(res1).get_compile_time_args()) + [d_t, splits, d_cnt]
         w2_cta = list(ttnn.TensorAccessorArgs(out2).get_compile_time_args()) + [gqa, d_t, 1, 0, d_cnt]
-        c2_cta = [d_cnt, splits]
+        c2_cta = [d_cnt, splits, gqa]
         r2_rta, w2_rta = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
         for idx2, c in enumerate(coords2):
             g = idx2 // d_splits

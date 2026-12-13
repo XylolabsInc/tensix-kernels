@@ -32,8 +32,9 @@ void kernel_main() {
     cb_wait_front(cb_pz, NP);
     cb_wait_front(cb_one, 1);
 
-    // 1. gated = y * silu(z) in FP32 -> cb_gated (NP FP32 tiles)
+    // 1+2. Fused gated = y * silu(z) and sq = gated * gated in FP32 -> cb_gated, cb_sq
     cb_reserve_back(cb_gated, NP);
+    cb_reserve_back(cb_sq, NP);
     pack_reconfig_data_format(cb_gated);
     for (uint32_t p = 0; p < NP; ++p) {
         tile_regs_acquire();
@@ -43,33 +44,20 @@ void kernel_main() {
         load_cb(cb_py, p, 1);
         mul_binary_tile_init();
         mul_binary_tile(0, 1, 0);
+        mul_binary_tile(0, 0, 1);
         tile_regs_commit();
         tile_regs_wait();
         pack_tile(0, cb_gated);
+        pack_tile(1, cb_sq);
         tile_regs_release();
     }
     cb_push_back(cb_gated, NP);
+    cb_push_back(cb_sq, NP);
     cb_pop_front(cb_py, NP);
     cb_pop_front(cb_pz, NP);
 
-    // 2. sq = gated * gated in FP32 -> cb_sq (NP FP32 tiles)
+    // 3. Row sums: sum_p (cb_sq[p] @ cb_one) -> cb_rsum
     cb_wait_front(cb_gated, NP);
-    cb_reserve_back(cb_sq, NP);
-    pack_reconfig_data_format(cb_sq);
-    for (uint32_t p = 0; p < NP; ++p) {
-        tile_regs_acquire();
-        load_cb(cb_gated, p, 0);
-        load_cb(cb_gated, p, 1);
-        mul_binary_tile_init();
-        mul_binary_tile(0, 1, 0);
-        tile_regs_commit();
-        tile_regs_wait();
-        pack_tile(0, cb_sq);
-        tile_regs_release();
-    }
-    cb_push_back(cb_sq, NP);
-
-    // 3. Row sums: sum_p (cb_sq[p] @ cb_one) -> cb_rsum (1 FP32 tile)
     cb_wait_front(cb_sq, NP);
     cb_reserve_back(cb_rsum, 1);
     pack_reconfig_data_format(cb_rsum);

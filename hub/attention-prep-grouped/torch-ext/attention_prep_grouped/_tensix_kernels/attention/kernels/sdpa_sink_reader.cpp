@@ -37,6 +37,22 @@ FORCE_INLINE void copy_bf16_row(uint32_t src, uint32_t sr, uint32_t dst, uint32_
     }
 }
 
+FORCE_INLINE void zero_tile_fp32(uint32_t addr) {
+    const uint64_t z = get_noc_addr(MEM_ZEROS_BASE);
+    for (uint32_t off = 0; off < FB; off += MEM_ZEROS_SIZE) {
+        noc_async_read(z, addr + off, MEM_ZEROS_SIZE);
+    }
+}
+
+FORCE_INLINE void fill_fp32_col0(uint32_t addr, uint32_t bits) {
+    tt_l1_ptr uint32_t* p = reinterpret_cast<tt_l1_ptr uint32_t*>(addr);
+#pragma GCC unroll 16
+    for (uint32_t r = 0; r < 16; ++r) {
+        p[r * 16] = bits;
+        p[512 + r * 16] = bits;
+    }
+}
+
 FORCE_INLINE void fill_fp32_tile(uint32_t addr, uint32_t bits) {
     tt_l1_ptr uint32_t* p = reinterpret_cast<tt_l1_ptr uint32_t*>(addr);
 #pragma GCC unroll 16
@@ -147,10 +163,10 @@ void kernel_main() {
         zero_tile_bf16(q_dst + d * TB);
     }
     if (owns_sink) {
-        fill_fp32_tile(l0_dst, ONE_BITS);
+        zero_tile_fp32(l0_dst);
     } else {
-        fill_fp32_tile(m0_dst, NEG_LARGE_BITS);
-        fill_fp32_tile(l0_dst, 0u);
+        zero_tile_fp32(m0_dst);
+        zero_tile_fp32(l0_dst);
     }
     cb_reserve_back(cb_one, 1);
     fill_fp32_tile(get_write_ptr(cb_one), ONE_BITS);
@@ -160,6 +176,13 @@ void kernel_main() {
     noc_async_read_barrier();
     invalidate_l1_cache();
 
+    if (owns_sink) {
+        fill_fp32_col0(l0_dst, ONE_BITS);
+        asm volatile("fence" ::: "memory");
+    } else {
+        fill_fp32_col0(m0_dst, NEG_LARGE_BITS);
+        asm volatile("fence" ::: "memory");
+    }
     cb_push_back(cb_m0, 1);
     cb_push_back(cb_l0, 1);
 

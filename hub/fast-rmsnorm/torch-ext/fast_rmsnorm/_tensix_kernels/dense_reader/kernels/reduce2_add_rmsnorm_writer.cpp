@@ -101,8 +101,6 @@ inline void zero_bytes(uint64_t z, uint32_t dst, uint32_t bytes) {
 
 inline void unpack_write_l1(uint32_t rd, uint32_t lscr, uint32_t out_addr, uint32_t t0, uint32_t n_own) {
     const uint32_t r0 = t0 & 31u;
-    uint32_t bank = t0 % NUM_L1_BANKS;
-    uint32_t boff = (t0 / NUM_L1_BANKS) * BF_TILE;
     for (uint32_t i = 0; i < n_own; ++i) {
         const uint32_t r = r0 + i;
         const uint32_t fl = (r < 16u) ? 0u : 2u;
@@ -119,9 +117,13 @@ inline void unpack_write_l1(uint32_t rd, uint32_t lscr, uint32_t out_addr, uint3
             dl[q] = sl[q];
             dr[q] = sr[q];
         }
-        asm volatile("fence" ::: "memory");
+    }
+    asm volatile("fence" ::: "memory");
+    uint32_t bank = t0 % NUM_L1_BANKS;
+    uint32_t boff = (t0 / NUM_L1_BANKS) * BF_TILE;
+    for (uint32_t i = 0; i < n_own; ++i) {
         const uint64_t oa = next_l1_addr(out_addr, bank, boff);
-        noc_async_write(dst, oa, BF_TILE);
+        noc_async_write(lscr + i * BF_TILE, oa, BF_TILE);
     }
 }
 
@@ -161,15 +163,14 @@ void kernel_main() {
     const uint32_t lscr_h = DENSE_X_OUT ? lscr_base : (lscr_base + n_own * r2n_w::BF_TILE);
     const uint32_t lwscr  = lscr_h + n_own * r2n_w::BF_TILE;
 
+    // 1. Fetch L1 rank-1 partial first and build cb_one concurrently so compute starts immediately
+    //    without stalling on DRAM gamma reads.
     if constexpr (TWO_RANKS) {
         if constexpr (DENSE_IN) {
             r2n_w::read_dense_direct<KT, NP, NP>(y_addr, get_write_ptr(cb_y1), z, p0);
         } else {
             r2n_w::read_vec_direct<KT, NP, KT>(y_addr, get_write_ptr(cb_y1), z, t0);
         }
-    }
-    for (uint32_t i = 0; i < n_own; ++i) {
-        noc_async_read(w_acc.get_noc_addr(t0 + i), lwscr + i * 64u, 64u);
     }
 
     cb_reserve_back(cb_one, 1);
@@ -180,14 +181,19 @@ void kernel_main() {
     asm volatile("fence" ::: "memory");
     cb_push_back(cb_one, 1);
 
-    noc_async_read_barrier();
     if constexpr (TWO_RANKS) {
+        noc_async_read_barrier();
         cb_push_back(cb_y1, NP);
     }
 
+    // 2. Overlap gamma weight reads, cb_w zeroing, and output scratch zeroing with compute Steps 1-3.
     cb_reserve_back(cb_w, 1);
     const uint32_t lw = get_write_ptr(cb_w);
+    for (uint32_t i = 0; i < n_own; ++i) {
+        noc_async_read(w_acc.get_noc_addr(t0 + i), lwscr + i * 64u, 64u);
+    }
     noc_async_read(z, lw, r2n_w::BF_TILE);
+    r2n_w::zero_bytes(z, lscr_base, (DENSE_X_OUT ? n_own : (2u * n_own)) * r2n_w::BF_TILE);
     noc_async_read_barrier();
     invalidate_l1_cache();
     for (uint32_t i = 0; i < n_own; ++i) {
@@ -209,28 +215,24 @@ void kernel_main() {
     asm volatile("fence" ::: "memory");
     cb_push_back(cb_w, 1);
 
-    r2n_w::zero_bytes(z, lscr_base, (DENSE_X_OUT ? n_own : (2u * n_own)) * r2n_w::BF_TILE);
-    noc_async_read_barrier();
-
-    // Pipelined x_new writeback
+    // Pipelined x_new writeback (overlapped with compute Step 4 and h_norm writeback)
     cb_wait_front(cb_out_x, 1);
     if constexpr (DENSE_X_OUT) {
         if (r0 == 0u) {
             const uint64_t oa = get_noc_addr_from_bank_id<false>(
                 my_pt % NUM_L1_BANKS, ox_addr + (my_pt / NUM_L1_BANKS) * r2n_w::BF_TILE);
             noc_async_write(get_read_ptr(cb_out_x), oa, r2n_w::BF_TILE);
-            noc_async_write_barrier();
         }
     } else {
         invalidate_l1_cache();
         r2n_w::unpack_write_l1(get_read_ptr(cb_out_x), lscr_x, ox_addr, t0, n_own);
     }
-    cb_pop_front(cb_out_x, 1);
 
     // h_norm writeback
     cb_wait_front(cb_out_h, 1);
     invalidate_l1_cache();
     r2n_w::unpack_write_l1(get_read_ptr(cb_out_h), lscr_h, oh_addr, t0, n_own);
     noc_async_write_barrier();
+    cb_pop_front(cb_out_x, 1);
     cb_pop_front(cb_out_h, 1);
 }

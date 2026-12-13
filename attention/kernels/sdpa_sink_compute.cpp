@@ -29,6 +29,16 @@ void kernel_main() {
     constexpr uint32_t D_T = get_compile_time_arg_val(0);
     constexpr uint32_t SCALE_BITS = get_compile_time_arg_val(1);
     constexpr bool SPLIT_OUT = get_compile_time_arg_val(2) != 0;
+    constexpr uint32_t GQA = get_compile_time_arg_val(3);
+    constexpr int EXP_ITER = (GQA <= 16) ? static_cast<int>(2u * ((GQA + 3u) / 4u)) : 0;
+
+    auto exp_narrow = [](uint32_t idst) {
+        if constexpr (EXP_ITER > 0) {
+            exp_tile<false, false, InputClamping::ClampToNegative, EXP_ITER>(idst, VectorMode::R);
+        } else {
+            exp_tile(idst);
+        }
+    };
 
     compute_kernel_hw_startup(cb_q, cb_k, cb_s);
 
@@ -174,7 +184,7 @@ void kernel_main() {
         sub_binary_tile_init();
         sub_binary_tile(0, 2, 3);
         exp_tile_init();
-        exp_tile(3);
+        exp_narrow(3);
         tile_regs_commit();
         tile_regs_wait();
         pack_tile(2, nxt_m);
@@ -197,7 +207,7 @@ void kernel_main() {
         tile_regs_acquire();
         sub_tiles_bcast_cols(cb_s, cb_m_fpu, 0, 0, 0);
         exp_tile_init();
-        exp_tile(0);
+        exp_narrow(0);
         tile_regs_commit();
         tile_regs_wait();
         pack_tile(0, cb_p);

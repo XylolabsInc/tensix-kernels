@@ -17,7 +17,8 @@ void kernel_main() {
     constexpr uint32_t DT = get_compile_time_arg_val(0);
     constexpr uint32_t CW = get_compile_time_arg_val(1);
     constexpr bool ROUND = get_compile_time_arg_val(2) != 0;
-    static_assert(DT % CW == 0, "head_pick: whole blocks");
+    constexpr uint32_t XBLK = get_compile_time_arg_val(3);
+    static_assert(DT % CW == 0 && XBLK >= 1, "head_pick: whole blocks");
 
     // the hardware for the matmul (in0 x, in1 the candidates' tiles; the pack for c_2 first)
     compute_kernel_hw_startup<SrcOrder::Reverse>(cb_x, cb_cand, cb_cand);
@@ -38,10 +39,13 @@ void kernel_main() {
     matmul_block_init(cb_x, cb_cand, 1, 1, 1, 1);
     pack_reconfig_data_format(cb_out);
     tile_regs_acquire();
-    for (uint32_t t = 0; t < DT; ++t) {
-        cb_wait_front(cb_x, 1);
-        matmul_block(cb_x, cb_cand, 0, t, 0, 1, 1, 1, 1);
-        tk::pop(cb_x, 1);
+    for (uint32_t t0 = 0; t0 < DT; t0 += XBLK) {
+        const uint32_t cnt = (DT - t0 < XBLK) ? (DT - t0) : XBLK;
+        cb_wait_front(cb_x, cnt);
+        for (uint32_t j = 0; j < cnt; ++j) {
+            matmul_block(cb_x, cb_cand, j, t0 + j, 0, 1, 1, 1, 1);
+        }
+        tk::pop(cb_x, cnt);
     }
     if constexpr (ROUND) {
         silu_tile_init();  // (an SFPU init; the round is a plain unary SFPU op)

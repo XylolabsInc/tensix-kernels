@@ -500,7 +500,8 @@ def gated_join(
             raise ValueError(f"{op}: the gate is {wg} wide, {need} columns are read")
     device = o.device()
     ntiles = H * nt
-    n = int(cores) if cores else min(ntiles, 32)
+    g = device.compute_with_storage_grid_size()
+    n = int(cores) if cores else min(ntiles, 64, int(g.x) * int(g.y))
     if not 1 <= n <= ntiles:
         raise ValueError(f"{op}: cores {n} over {ntiles} output tiles")
     cl = _cores(device, n, op)

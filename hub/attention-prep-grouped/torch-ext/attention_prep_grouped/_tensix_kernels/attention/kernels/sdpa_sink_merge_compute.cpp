@@ -22,6 +22,16 @@ ALWI void load_fp32(uint32_t cb, uint32_t idx, uint32_t dst) {
 void kernel_main() {
     constexpr uint32_t D_T = get_compile_time_arg_val(0);
     constexpr uint32_t S = get_compile_time_arg_val(1);
+    constexpr uint32_t GQA = get_compile_time_arg_val(2);
+    constexpr int EXP_ITER = (GQA <= 16) ? static_cast<int>(2u * ((GQA + 3u) / 4u)) : 0;
+
+    auto exp_narrow = [](uint32_t idst) {
+        if constexpr (EXP_ITER > 0) {
+            exp_tile<false, false, InputClamping::ClampToNegative, EXP_ITER>(idst, VectorMode::R);
+        } else {
+            exp_tile(idst);
+        }
+    };
 
     compute_kernel_hw_startup(cb_acc, cb_w, cb_acc_a);
 
@@ -62,13 +72,13 @@ void kernel_main() {
         sub_binary_tile_init();
         sub_binary_tile(0, 3, 0);
         exp_tile_init();
-        exp_tile(0);
+        exp_narrow(0);
         if (has2) {
             load_fp32(cb_m, s0 + 1, 1);
             sub_binary_tile_init();
             sub_binary_tile(1, 3, 1);
             exp_tile_init();
-            exp_tile(1);
+            exp_narrow(1);
         }
         load_fp32(cb_l, s0, 2);
         mul_binary_tile_init();

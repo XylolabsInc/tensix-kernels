@@ -38,9 +38,11 @@ void kernel_main() {
     const auto da = TensorAccessor(d_args, d_addr, 32);
 
     cb_wait_front(cb_ids, 1);
+    invalidate_l1_cache();
     volatile tt_l1_ptr uint32_t* cand = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(get_read_ptr(cb_ids));
     const uint32_t n = cand[0];
     cb_wait_front(cb_out, 1);
+    invalidate_l1_cache();
     const uint32_t lo = get_read_ptr(cb_out);
     // row r, columns 0 .. 15: face (r / 16) * 2, row r % 16 (a face is 16 x 16 values)
     uint32_t best = 0xFFFFFFFFu, best_key = 0;

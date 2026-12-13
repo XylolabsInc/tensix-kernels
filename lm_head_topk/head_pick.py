@@ -104,8 +104,11 @@ def check_out(t):
 
 
 def _cw(dt):
-    """A gathered block's tiles: the largest of 8, 4, 2, 1 that divides the row's tiles."""
-    return next(c for c in (8, 4, 2, 1) if dt % c == 0)
+    """A gathered block's tiles: the largest divisor of dt up to 32."""
+    for c in range(min(dt, 32), 0, -1):
+        if dt % c == 0:
+            return c
+    return 1
 
 
 def _out_page(device):
@@ -176,8 +179,9 @@ def pick(records, x, rows_t, nrows, k, top=16, logits="bf16", out=None, valid=No
                 format_descriptors=[ttnn.CBFormatDescriptor(buffer_index=index, data_format=fmt, page_size=page_size)],
             )
 
+        xblk = min(dt, 16)
         cbs = [
-            cb(0, bf, 2048, 2),  # x, a tile at a time
+            cb(0, bf, 2048, 2 * xblk),  # x, double-buffered blocks of xblk tiles
             cb(1, bf, 2048, 2 * cw),  # two gathered blocks of 32 row-major rows
             cb(2, bf, 2048, dt),  # the candidates' tiles
             cb(3, ttnn.uint32, -(-(4 * (1 + 2 * top)) // 64) * 64, 1),  # the candidates, to the writer
@@ -185,7 +189,7 @@ def pick(records, x, rows_t, nrows, k, top=16, logits="bf16", out=None, valid=No
             cb(9, ttnn.uint32, nrec * (-(-page // 64) * 64), 1),  # the records
             cb(16, bf if rnd else ttnn.float32, 2048 if rnd else 4096, 1),  # the logits' tile
         ]
-        reader_ct = [dt, cw, top, k, nrows, nrec, vocab]
+        reader_ct = [dt, cw, top, k, nrows, nrec, vocab, xblk]
         for t in (records, rows_t, x):
             reader_ct.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
         writer_ct = [
@@ -216,7 +220,7 @@ def pick(records, x, rows_t, nrows, k, top=16, logits="bf16", out=None, valid=No
                 kernel("head_pick_writer.cpp", writer_ct, wr, ttnn.WriterConfigDescriptor()),
                 kernel(
                     "head_pick_compute.cpp",
-                    [dt, cw, int(rnd)],
+                    [dt, cw, int(rnd), xblk],
                     ttnn.RuntimeArgs(),
                     ttnn.ComputeConfigDescriptor(
                         math_fidelity=ttnn.MathFidelity.HiFi4, math_approx_mode=False, fp32_dest_acc_en=True
