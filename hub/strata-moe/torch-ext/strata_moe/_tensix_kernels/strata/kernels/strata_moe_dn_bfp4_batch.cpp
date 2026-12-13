@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Xylolabs
 // strata_moe_dn_bfp4_batch.cpp: Batched 32-row BFP4_R down_proj kernel for Blackhole prefill.
 //
 // Reads the EXACT SAME .bh_ep4/.bh_ep2/.bh_ep1 BFP4_R down_proj DRAM weight layout as decode!

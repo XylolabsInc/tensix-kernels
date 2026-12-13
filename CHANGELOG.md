@@ -4,6 +4,7 @@
 ### Fixed
 - `hub/sync.py`, `hub/upload.py`: disabled bytecode emission (`PYTHONDONTWRITEBYTECODE=1`), excluded and pruned `__pycache__` / `*.pyc` artifacts during sync and staging, and enforced `ignore_patterns` plus remote tree checks on Hub uploads.
 ### Added
+- `strata/`: added hardware-FPU 1-pass and 2-pass KDA recurrence (`bh_kda_fast.py`, `bh_kda_{1pass,step,gnorm}_*.cpp`), hardware-FPU 4x4 Sinkhorn reduction (`bh_sinkhorn_fpu_*.cpp`), fused 4-chip mHC injection (`mhc_inject_reduce4`), dual-NOC reduce-add-RMSNorm (`bh_rar_v2_*.cpp`, `bh_reduce_add_rmsnorm_*.cpp`, `reduce4`, `reduce_add_rmsnorm`, `reduce_add_rmsnorm_v2`), MLA Q/KV prep/pack (`bh_mla_prep_pack.cpp`), fused SFPU clamped SwiGLU (`bh_clamped_swiglu_*.cpp`), gated shared-expert add (`bh_gated_add.cpp`), per-chip vocabulary argmax (`bh_local_max16.cpp`), direct-logits group-limited router (`bh_group_router_logits.cpp`), fused shared-expert decode and `gu_ps` paired splitting in `strata_moe` / `strata_moe_prefill`, and updated `hub/{strata-moe,sinkhorn-mhc,gdn-gates-sfpu}`.
 - `dense_reader/fast_rmsnorm`, `moe/moe_fast`, `moe/kernels/moe_route.cpp`, `gated_delta/gdn_verify.py`, `lm_head_topk/{fast_head,head_pick}.py`: added two-RISC zero-modulo row-0 streaming in `fast_rmsnorm`, fused FP32 residual preload and weighted `down_bias` accumulation in `moe_fast.down_fast` (`moe_fast_dn_compute.cpp`), piecewise-linear sigmoid bounds in `moe_route.cpp`, one-head-per-core folded-convolution planning in `gated_delta`, multi-chip `1xN` mesh sharding in `FastDeviceHead` / `head_pick`, and symlink-safe `Path(__file__).parent` kernel path resolution.
 - `strata/`: added zero-semaphore Strata v1.2 mixed-precision MoE decode and batched prefill kernels (`strata_format.py`, `strata_moe.py`, `strata_moe_prefill.py`, `strata_fwht128.cpp`, `strata_moe_{gu,dn}*.cpp`, `bh_moe_{bucket,scatter}.cpp`), 4-stream Sinkhorn-Knopp mHC kernels (`bh_sinkhorn_mhc.py`, `bh_sinkhorn_mhc*.cpp`, `bh_glm53_mhc_{collapse,inject}.cpp`, `bh_sinkhorn_reduce_4x4.cpp`, `bh_mhc_*`), SFPU/BRISC GDN gates, KDA f-scale concat, group/softmax top-k routers (`bh_fast_aux.py`, `bh_group_router.py`), and 160-dim INT4/INT2 PLE gather (`ple_gather_160.py`).
 - `hub/` projects (`hub/sync.py`): added Hugging Face Kernel Hub projects for `strata-moe`, `sinkhorn-mhc`, and `gdn-gates-sfpu`.
@@ -30,7 +31,7 @@
   1-head paged caches over the existing prep and join kernels.
 - `moe/moe_relu2.py` (`moe/kernels/moe_fast_up_*.cpp`, `moe/kernels/moe_upr*.cpp`): banked BFP4_b
   non-gated ReLU-squared MoE (`up -> relu(x)^2 * w -> down`) sharing `moe8`/`moe_fast` down layout
-  with verified host disk cache (`pack_relu2_host`, `pack_relu2_cached`).
+  with host disk cache (`pack_relu2_host`, `pack_relu2_cached`).
 - `moe/moe_fast.py` (`moe/kernels/moe_fast_gu_{reader,writer}.cpp`): added multi-group (`G <= 4`),
   inline per-expert `gu_bias`, `kblock=True`, and `swiglu_oai` clamped activation support.
 - `dense_reader/fast_linear.py` (`dense_reader/kernels/fast_linear_prefill_*.cpp`): K-chunked M-blocked

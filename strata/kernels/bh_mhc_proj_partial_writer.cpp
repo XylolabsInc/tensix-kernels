@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Xylolabs
 // 0-semaphore Writer for GLM-5.3 algebraic MHC partials: emits 128 B (24 proj + 1 sum_sq) per core.
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"

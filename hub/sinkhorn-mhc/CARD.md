@@ -11,9 +11,9 @@ tags:
 
 Zero-semaphore 4-stream Sinkhorn-Knopp manifold Hyper-Connections (mHC) kernels for Tenstorrent Tensix devices:
 single-row and batched 4x4 Sinkhorn projection (`sinkhorn_mhc_4x4`, `sinkhorn_mhc_4x4_batch`), fused RMS-flatten
-(`mhc_rms_flat`), fused projection and fixed-point Sinkhorn reduction (`mhc_proj_sinkhorn`), and FPU/BRISC stream
-collapse and residual injection (`mhc_collapse`, `mhc_inject`, `glm53_mhc_collapse_fused`,
-`glm53_mhc_inject_fused`), from the `strata` package of
+(`mhc_rms_flat`), fused projection and FPU/fixed-point Sinkhorn reduction (`mhc_proj_sinkhorn`), and FPU/BRISC
+stream collapse and residual injection (`mhc_collapse`, `mhc_inject`, `mhc_inject_reduce4`,
+`glm53_mhc_collapse_fused`, `glm53_mhc_inject_fused`), from the `strata` package of
 [tensix-kernels](https://github.com/XylolabsInc/tensix-kernels).
 
 ## Requirements
@@ -53,7 +53,7 @@ when `trust_remote_code` names it, as above.
 | `mhc_rms_flat(hyper_4xh, *, eps=1e-20)` | `[1,1,4,H]` BF16 TILE | `[1,1,1,4*H]` BF16 TILE | Fused 4-stream RMSNorm and stream flatten |
 | `mhc_proj_sinkhorn(hyper_4xh, phi_w, params_rm, *, eps=1e-20, iters=20)` | hyper streams, projection weight, params | `(pre, post, comb)` BF16 TILE | Two-dispatch projection and fixed-point Sinkhorn reduction |
 | `mhc_collapse(pre_row, hyper_4xh)` | pre weights and `[1,1,4,H]` streams | `[1,1,1,H]` BF16 TILE | 32-core FPU 4-stream collapse |
-| `mhc_inject(hyper_4xh, branch, post_col, comb_t)` | streams, branch output, post/comb weights | `[1,1,4,H]` BF16 TILE | 32-core FPU fused stream mixing and residual inject |
+| `mhc_inject(hyper_4xh, branch, post_col, comb_t)`, `mhc_inject_reduce4(...)` | streams, branch output (or 4-chip gather), post/comb weights | `[1,1,4,H]` BF16 TILE | FPU fused stream mixing and residual inject (with optional 4-chip reduction) |
 | `glm53_mhc_collapse_fused(...)`, `glm53_mhc_inject_fused(...)` | hyper streams and mHC coefficients | BF16 TILE | Trace-safe BRISC 4-stream collapse and residual inject |
 
 ## Supported dtypes

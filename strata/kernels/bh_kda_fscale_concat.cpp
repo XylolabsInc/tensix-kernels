@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Xylolabs
 // 0-semaphore multicore BRISC KDA fused f-scale + concat kernel for Blackhole.
 // Inputs:
 //   conv_3d [1, 1, 3*QL] BF16 TILE (3*QT tiles)
@@ -54,6 +55,7 @@ void kernel_main() {
     const uint32_t out_addr = get_arg_val<uint32_t>(a++);
     const uint32_t t0 = get_arg_val<uint32_t>(a++);
     const uint32_t n_tiles = get_arg_val<uint32_t>(a++);
+    const uint32_t f_tile_off = get_arg_val<uint32_t>(a++);
 
     constexpr uint32_t BF_TILE = 2048;
     constexpr uint32_t C_TILES = 3u * QT;
@@ -85,8 +87,10 @@ void kernel_main() {
         } else {
             const uint32_t ft = t - C_TILES;
             // Zero output tile then compute row 0 of scaled f
-            noc_async_read(z, buf_l1, BF_TILE);
-            const uint64_t fa = f_acc.get_noc_addr(ft);
+            for (uint32_t zo = 0; zo < BF_TILE; zo += MEM_ZEROS_SIZE) {
+                noc_async_read(z, buf_l1 + zo, (BF_TILE - zo < MEM_ZEROS_SIZE) ? (BF_TILE - zo) : MEM_ZEROS_SIZE);
+            }
+            const uint64_t fa = f_acc.get_noc_addr(f_tile_off + ft);
             noc_async_read(fa, f0_l1, 64u);
             noc_async_read(fa + 512u, f1_l1, 64u);
             noc_async_read(dt_acc.get_noc_addr(ft), dt_l1, 128u);

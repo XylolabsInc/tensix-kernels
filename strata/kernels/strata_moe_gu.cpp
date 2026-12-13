@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Xylolabs
 //
 // strata_moe_gu.cpp: Generalized 100% on-NPU mixed-precision Strata v1.2 gate_up + SwiGLU * w_s kernel
 // for Blackhole (8 DRAM banks, 11x10 grid) supporting arbitrary (H, I, E, k):
@@ -214,12 +215,30 @@ void kernel_main() {
     const volatile tt_l1_ptr uint32_t* ids32 = reinterpret_cast<const volatile tt_l1_ptr uint32_t*>(ids_l1);
     const volatile tt_l1_ptr uint16_t* w16 = reinterpret_cast<const volatile tt_l1_ptr uint16_t*>(w_l1);
 
+    uint32_t s_eid[16];
+    for (uint32_t s = 0; s < K; ++s) {
+        const uint32_t e = IDS32 ? ids32[s] : ids16[s];
+        s_eid[s] = e;
+        if (e != 0xFFFFu) {
+            noc_async_read_page(e * BANKS + bank, m_acc, meta_l1 + s * 64u);
+        }
+    }
+    noc_async_read_barrier();
+
     uint32_t u_slot[16], u_codec[16], u_pc[16], u_bcols[16], u_coloff[16];
     uint32_t u_woff[16], u_soff[16], u_hoff[16], u_wbits[16];
+    bool need_x = false, need_xs = false, need_s15 = false;
     uint32_t n_units = 0;
-    for (uint32_t s = j_exp; s < K; s += EXP_CPB) {
-        const uint32_t e = IDS32 ? ids32[s] : ids16[s];
+    uint32_t act_idx = 0;
+    for (uint32_t s = 0; s < K; ++s) {
+        const uint32_t e = s_eid[s];
         if (e == 0xFFFFu) continue;
+        const volatile tt_l1_ptr uint32_t* m =
+            reinterpret_cast<const volatile tt_l1_ptr uint32_t*>(meta_l1 + s * 64u);
+        const uint32_t c = m[0];
+        if (c == CODEC_SKIP) continue;
+        const uint32_t cur_act = act_idx++;
+        if ((cur_act % EXP_CPB) != j_exp) continue;
         const uint32_t rank = smoe::rank_of<BANKS>(bank, e);
         const uint32_t b_pairs = Q + (rank < R ? 1u : 0u);
         const uint32_t sub_q = b_pairs / GU_PS;
@@ -232,36 +251,18 @@ void kernel_main() {
         u_bcols[n_units] = b_pairs * 2u;
         u_coloff[n_units] = local_p0 * 2u;
         u_wbits[n_units] = smoe::bf16_to_f32_bits(w16[s]);
-        noc_async_read_page(e * BANKS + bank, m_acc, meta_l1 + n_units * 64u);
-        ++n_units;
-    }
-    noc_async_read_barrier();
-
-    bool need_x = false, need_xs = false, need_s15 = false;
-    uint32_t a_units = 0;
-    for (uint32_t u = 0; u < n_units; ++u) {
-        const volatile tt_l1_ptr uint32_t* m =
-            reinterpret_cast<const volatile tt_l1_ptr uint32_t*>(meta_l1 + u * 64u);
-        const uint32_t c = m[0];
-        if (c == CODEC_SKIP) continue;
-        u_slot[a_units] = u_slot[u];
-        u_pc[a_units] = u_pc[u];
-        u_bcols[a_units] = u_bcols[u];
-        u_coloff[a_units] = u_coloff[u];
-        u_wbits[a_units] = u_wbits[u];
-        u_codec[a_units] = c;
-        u_woff[a_units] = m[1];
-        u_soff[a_units] = m[2];
-        u_hoff[a_units] = m[3];
+        u_codec[n_units] = c;
+        u_woff[n_units] = m[1];
+        u_soff[n_units] = m[2];
+        u_hoff[n_units] = m[3];
         if (c == CODEC_BFP4_R) {
             need_x = true;
         } else {
             need_xs = true;
             if (c == CODEC_S15) need_s15 = true;
         }
-        ++a_units;
+        ++n_units;
     }
-    n_units = a_units;
 
     cb_reserve_back(cb_meta, 1);
     {
@@ -281,7 +282,6 @@ void kernel_main() {
     if (need_x) {
         cb_reserve_back(cb_x, KT);
         x_ptr = get_write_ptr(cb_x);
-        smoe::zero_l1(z, x_ptr, KT * BF_TILE);
     }
     if (need_xs) {
         cb_reserve_back(cb_xs, KT);
@@ -293,7 +293,7 @@ void kernel_main() {
     if (need_s15) {
         smoe::init_bfp2_exponents(cb_w2, W2_PAGES);
     }
-    if (need_x || need_xs) {
+    if (need_xs) {
         noc_async_read_barrier();
     }
 
@@ -520,11 +520,29 @@ void kernel_main() {
     const volatile tt_l1_ptr uint16_t* ids16 = reinterpret_cast<const volatile tt_l1_ptr uint16_t*>(ids_l1);
     const volatile tt_l1_ptr uint32_t* ids32 = reinterpret_cast<const volatile tt_l1_ptr uint32_t*>(ids_l1);
 
-    uint32_t u_slot[16], u_pc[16], u_p0[16], u_coloff[16], u_codec[16], u_woff[16];
-    uint32_t n_units = 0;
-    for (uint32_t s = j_exp; s < K; s += EXP_CPB) {
+    uint32_t s_eid[16];
+    for (uint32_t s = 0; s < K; ++s) {
         const uint32_t e = IDS32 ? ids32[s] : ids16[s];
+        s_eid[s] = e;
+        if (e != 0xFFFFu) {
+            noc_async_read_page(e * BANKS + bank, m_acc, meta_l1 + s * 64u);
+        }
+    }
+    noc_async_read_barrier();
+
+    uint32_t u_slot[16], u_pc[16], u_p0[16], u_coloff[16], u_codec[16], u_woff[16];
+    bool need_s15 = false;
+    uint32_t n_units = 0;
+    uint32_t act_idx = 0;
+    for (uint32_t s = 0; s < K; ++s) {
+        const uint32_t e = s_eid[s];
         if (e == 0xFFFFu) continue;
+        const volatile tt_l1_ptr uint32_t* m =
+            reinterpret_cast<const volatile tt_l1_ptr uint32_t*>(meta_l1 + s * 64u);
+        const uint32_t c = m[0];
+        if (c == CODEC_SKIP) continue;
+        const uint32_t cur_act = act_idx++;
+        if ((cur_act % EXP_CPB) != j_exp) continue;
         const uint32_t rank = smoe::rank_of<BANKS>(bank, e);
         const uint32_t b_pairs = Q + (rank < R ? 1u : 0u);
         const uint32_t b_p0 = rank * Q + (rank < R ? rank : R);
@@ -537,27 +555,11 @@ void kernel_main() {
         u_pc[n_units] = pc;
         u_p0[n_units] = b_p0 + local_p0;
         u_coloff[n_units] = local_p0 * 2u;
-        noc_async_read_page(e * BANKS + bank, m_acc, meta_l1 + n_units * 64u);
+        u_codec[n_units] = c;
+        u_woff[n_units] = m[1];
+        if (c == CODEC_S15) need_s15 = true;
         ++n_units;
     }
-    noc_async_read_barrier();
-
-    bool need_s15 = false;
-    uint32_t a_units = 0;
-    for (uint32_t u = 0; u < n_units; ++u) {
-        const volatile tt_l1_ptr uint32_t* m =
-            reinterpret_cast<const volatile tt_l1_ptr uint32_t*>(meta_l1 + u * 64u);
-        if (m[0] == CODEC_SKIP) continue;
-        u_slot[a_units] = u_slot[u];
-        u_pc[a_units] = u_pc[u];
-        u_p0[a_units] = u_p0[u];
-        u_coloff[a_units] = u_coloff[u];
-        u_codec[a_units] = m[0];
-        u_woff[a_units] = m[1];
-        if (m[0] == CODEC_S15) need_s15 = true;
-        ++a_units;
-    }
-    n_units = a_units;
     if (need_s15) {
         smoe::init_bfp2_exponents(cb_w2b, W2_PAGES);
     }

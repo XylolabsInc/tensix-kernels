@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Xylolabs
 // Generalized multi-core batched FWHT-128 (+ optional SmoothQuant inv_sxd[ids]) for Blackhole.
 #include <cstdint>
 

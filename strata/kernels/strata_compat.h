@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Tt-metal v0.83+ Blackhole compute helpers for Strata-NPU MoE kernels.
+// Copyright 2026 Xylolabs
+// tt-metal v0.83+ Blackhole compute helpers for Strata-NPU MoE kernels.
 #pragma once
 
 #include <cstdint>

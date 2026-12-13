@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Xylolabs
 // 0-semaphore FPU Compute for GLM-5.3 algebraic MHC (proj_partial[0..31] + partial_sum_sq).
 #include <cstdint>
 #include "api/compute/common.h"

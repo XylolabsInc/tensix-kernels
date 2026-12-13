@@ -77,7 +77,7 @@ def bucket_local_experts(ids_rm, w_rm, P: dict, *, T: int, k: int, max_buckets: 
     """1-core BRISC on-NPU local expert bucketer -> (bkt_hdr, bkt_desc, bkt_w)."""
     dev = ids_rm.device()
     E, banks = int(P["E"]), int(P["banks"])
-    assert T <= 512 and max_buckets <= 768
+    assert E <= 576 and T <= 512 and max_buckets <= 768
     hdr = ttnn.allocate_tensor_on_device(ttnn.Shape([1, 1, 1, 32]), ttnn.uint32, ttnn.ROW_MAJOR_LAYOUT, dev, ttnn.DRAM_MEMORY_CONFIG)
     desc = ttnn.allocate_tensor_on_device(ttnn.Shape([1, 1, max_buckets, 64]), ttnn.uint16, ttnn.ROW_MAJOR_LAYOUT, dev, ttnn.DRAM_MEMORY_CONFIG)
     bw = ttnn.allocate_tensor_on_device(ttnn.Shape([1, 1, max_buckets, 32]), ttnn.bfloat16, ttnn.ROW_MAJOR_LAYOUT, dev, ttnn.DRAM_MEMORY_CONFIG)
@@ -91,7 +91,7 @@ def bucket_local_experts(ids_rm, w_rm, P: dict, *, T: int, k: int, max_buckets: 
     if prog is None:
         c0 = ttnn.CoreCoord(0, 0)
         cores = ttnn.CoreRangeSet([ttnn.CoreRange(c0, c0)])
-        cbs = [_cb(cores, 0, ttnn.uint32, 4096, 64)]
+        cbs = [_cb(cores, 0, ttnn.uint32, 4096, 68)]
         ct = [E, int(k), banks, int(max_buckets)]
         for t in (ids_rm, w_rm, P["gu_meta"], hdr, desc, bw):
             ct.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
@@ -132,7 +132,8 @@ def _gate_up_bfp4_batch(x_rot_rm, P: dict, hdr, desc, *, max_buckets: int, exp_c
         ttnn.Shape([1, 1, max_buckets * TILE, I]), ttnn.bfloat16, ttnn.TILE_LAYOUT, dev, ttnn.DRAM_MEMORY_CONFIG
     )
     work = sm._place_cores(dev, banks, exp_cpb)
-    key = ("strata_bgu_bfp4", id(dev), H, I, banks, exp_cpb, max_buckets, lim_bits)
+    gu_ps = int(P.get("gu_ps", 1))
+    key = ("strata_bgu_bfp4", id(dev), H, I, banks, exp_cpb, max_buckets, lim_bits, gu_ps)
     prog = _PROGRAMS.get(key)
     if prog is None:
         cores = ttnn.CoreRangeSet([ttnn.CoreRange(c, c) for c, _, _ in work])
@@ -148,13 +149,13 @@ def _gate_up_bfp4_batch(x_rot_rm, P: dict, hdr, desc, *, max_buckets: int, exp_c
             _cb(cores, 13, ttnn.bfloat4_b, BFP4_TB, w_step),
             _cb(cores, 16, ttnn.bfloat16, BF_TILE, 6),
         ]
-        ct_r = [kt, kw, nc, exp_cpb, banks, pairs]
+        ct_r = [kt, kw, nc, exp_cpb, banks, pairs, gu_ps]
         for t in (x_rot_rm, P["gu_meta"], hdr, desc):
             ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
-        ct_w = [exp_cpb, banks, pairs]
+        ct_w = [exp_cpb, banks, pairs, gu_ps]
         for t in (h_bkt, hdr, desc):
             ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
-        ct_c = [kt, kw, lim_bits]
+        ct_c = [kt, kw, lim_bits, gu_ps]
 
         rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
         for c, b, j in work:

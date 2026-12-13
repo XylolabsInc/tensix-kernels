@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Xylolabs
 //
 // strata_moe_dn.cpp: Generalized 100% on-NPU mixed-precision Strata v1.2 down_proj + expert reduction
 // for Blackhole (8 DRAM banks, 11x10 grid) supporting arbitrary (H, I, E, k):
@@ -244,8 +245,8 @@ void kernel_main() {
     }
     cb_push_back(cb_meta, 1);
 
-    if (need_x || n_active == 0u) {
-        smdn::zero_l1(z, get_write_ptr(cb_x), (need_x ? IT : 1u) * BF_TILE);
+    if (n_active == 0u) {
+        smdn::zero_l1(z, get_write_ptr(cb_x), BF_TILE);
     }
     if (need_xs) {
         smdn::zero_l1(z, get_write_ptr(cb_xs), IT * BF_TILE);
@@ -256,7 +257,7 @@ void kernel_main() {
     if (need_s15) {
         smdn::init_bfp2_exponents(cb_w2, W2_PAGES);
     }
-    if (need_x || need_xs || n_active == 0u) {
+    if (need_xs || n_active == 0u) {
         noc_async_read_barrier();
     }
     if (n_active == 0u) {

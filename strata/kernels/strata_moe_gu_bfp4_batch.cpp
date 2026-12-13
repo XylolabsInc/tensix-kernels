@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Xylolabs
 // strata_moe_gu_bfp4_batch.cpp: Batched 32-row BFP4_R gate_up + SwiGLU kernel for Blackhole prefill.
 //
 // Reads the EXACT SAME .bh_ep4/.bh_ep2/.bh_ep1 BFP4_R DRAM weight layout as decode!
@@ -73,7 +74,8 @@ void kernel_main() {
     constexpr uint32_t EXP_CPB = get_compile_time_arg_val(3);
     constexpr uint32_t BANKS = get_compile_time_arg_val(4);
     constexpr uint32_t PAIRS = get_compile_time_arg_val(5);
-    constexpr auto x_args = TensorAccessorArgs<6>();
+    constexpr uint32_t GU_PS = get_compile_time_arg_val(6);
+    constexpr auto x_args = TensorAccessorArgs<7>();
     constexpr auto meta_args = TensorAccessorArgs<x_args.next_compile_time_args_offset()>();
     constexpr auto hdr_args = TensorAccessorArgs<meta_args.next_compile_time_args_offset()>();
     constexpr auto desc_args = TensorAccessorArgs<hdr_args.next_compile_time_args_offset()>();
@@ -176,30 +178,50 @@ void kernel_main() {
         asm volatile("fence" ::: "memory");
         cb_push_back(cb_x, KT);
 
-        // Stream all bp pairs of expert e's BFP4_R gate_up weights (3 pairs/pass, double-buffered)
+        // Stream all bp pairs of expert e's BFP4_R gate_up weights (supports GU_PS == 1 or GU_PS > 1!)
         const uint32_t wbase = gu_addr + w_off;
-        for (uint32_t p0 = 0; p0 < bp; p0 += 3u) {
-            const uint32_t pc = (p0 + 3u <= bp) ? 3u : (bp - p0);
-            const uint32_t cols = 2u * pc;
-            const uint32_t col_off = 2u * p0;
-            const uint32_t row_b = cols * BFP4_TB;
-            const uint32_t stride_b = bcols * BFP4_TB;
-            for (uint32_t ch = 0; ch < NCH; ++ch) {
-                const uint32_t wcb = (ch & 1u) ? cb_w4b : cb_w4;
-                cb_reserve_back(wcb, CB_STEP);
-                const uint32_t dst0 = get_write_ptr(wcb);
-                const uint32_t k0 = ch * KW;
-                if (cols == bcols) {
-                    const uint32_t src = wbase + k0 * stride_b;
-                    smoe_b::read_dram_chunked(bank, src, dst0, KW * row_b, vc);
-                } else {
-                    for (uint32_t k = 0; k < KW; ++k) {
-                        const uint32_t src = wbase + ((k0 + k) * bcols + col_off) * BFP4_TB;
-                        smoe_b::read_dram_chunked(bank, src, dst0 + k * row_b, row_b, vc);
+        if constexpr (GU_PS == 1u) {
+            for (uint32_t p0 = 0; p0 < bp; p0 += 3u) {
+                const uint32_t pc = (p0 + 3u <= bp) ? 3u : (bp - p0);
+                const uint32_t cols = 2u * pc;
+                const uint32_t col_off = 2u * p0;
+                const uint32_t row_b = cols * BFP4_TB;
+                const uint32_t stride_b = bcols * BFP4_TB;
+                for (uint32_t ch = 0; ch < NCH; ++ch) {
+                    const uint32_t wcb = (ch & 1u) ? cb_w4b : cb_w4;
+                    cb_reserve_back(wcb, CB_STEP);
+                    const uint32_t dst0 = get_write_ptr(wcb);
+                    const uint32_t k0 = ch * KW;
+                    if (cols == bcols) {
+                        const uint32_t src = wbase + k0 * stride_b;
+                        smoe_b::read_dram_chunked(bank, src, dst0, KW * row_b, vc);
+                    } else {
+                        for (uint32_t k = 0; k < KW; ++k) {
+                            const uint32_t src = wbase + ((k0 + k) * bcols + col_off) * BFP4_TB;
+                            smoe_b::read_dram_chunked(bank, src, dst0 + k * row_b, row_b, vc);
+                        }
                     }
+                    noc_async_read_barrier();
+                    cb_push_back(wcb, CB_STEP);
                 }
-                noc_async_read_barrier();
-                cb_push_back(wcb, CB_STEP);
+            }
+        } else {
+            const uint32_t sub_q = bp / GU_PS;
+            const uint32_t sub_r = bp % GU_PS;
+            for (uint32_t ps = 0; ps < GU_PS; ++ps) {
+                const uint32_t pc = sub_q + (ps < sub_r ? 1u : 0u);
+                const uint32_t lp0 = ps * sub_q + (ps < sub_r ? ps : sub_r);
+                if (pc == 0u) continue;
+                const uint32_t cols = 2u * pc;
+                const uint32_t sbase = wbase + (2u * lp0) * KT * BFP4_TB;
+                const uint32_t nbytes = KW * cols * BFP4_TB;
+                for (uint32_t ch = 0; ch < NCH; ++ch) {
+                    const uint32_t wcb = (ch & 1u) ? cb_w4b : cb_w4;
+                    cb_reserve_back(wcb, CB_STEP);
+                    smoe_b::read_dram_chunked(bank, sbase + ch * nbytes, get_write_ptr(wcb), nbytes, vc);
+                    noc_async_read_barrier();
+                    cb_push_back(wcb, CB_STEP);
+                }
             }
         }
     }
@@ -214,7 +236,8 @@ void kernel_main() {
     constexpr uint32_t EXP_CPB = get_compile_time_arg_val(0);
     constexpr uint32_t BANKS = get_compile_time_arg_val(1);
     constexpr uint32_t PAIRS = get_compile_time_arg_val(2);
-    constexpr auto h_args = TensorAccessorArgs<3>();
+    constexpr uint32_t GU_PS = get_compile_time_arg_val(3);
+    constexpr auto h_args = TensorAccessorArgs<4>();
     constexpr auto hdr_args = TensorAccessorArgs<h_args.next_compile_time_args_offset()>();
     constexpr auto desc_args = TensorAccessorArgs<hdr_args.next_compile_time_args_offset()>();
 
@@ -254,15 +277,32 @@ void kernel_main() {
         const uint32_t bp = Q_P + ((rk < R_P) ? 1u : 0u);
         const uint32_t bp0 = rk * Q_P + ((rk < R_P) ? rk : R_P);
 
-        for (uint32_t p0 = 0; p0 < bp; p0 += 3u) {
-            const uint32_t pc = (p0 + 3u <= bp) ? 3u : (bp - p0);
-            cb_wait_front(cb_out, OUT_STEP);
-            const uint32_t rd = get_read_ptr(cb_out);
-            for (uint32_t p = 0; p < pc; ++p) {
-                noc_async_write_page(b * PAIRS + bp0 + p0 + p, h_acc, rd + p * BF_TILE);
+        if constexpr (GU_PS == 1u) {
+            for (uint32_t p0 = 0; p0 < bp; p0 += 3u) {
+                const uint32_t pc = (p0 + 3u <= bp) ? 3u : (bp - p0);
+                cb_wait_front(cb_out, OUT_STEP);
+                const uint32_t rd = get_read_ptr(cb_out);
+                for (uint32_t p = 0; p < pc; ++p) {
+                    noc_async_write_page(b * PAIRS + bp0 + p0 + p, h_acc, rd + p * BF_TILE);
+                }
+                noc_async_write_barrier();
+                cb_pop_front(cb_out, OUT_STEP);
             }
-            noc_async_write_barrier();
-            cb_pop_front(cb_out, OUT_STEP);
+        } else {
+            const uint32_t sub_q = bp / GU_PS;
+            const uint32_t sub_r = bp % GU_PS;
+            for (uint32_t ps = 0; ps < GU_PS; ++ps) {
+                const uint32_t pc = sub_q + (ps < sub_r ? 1u : 0u);
+                const uint32_t lp0 = ps * sub_q + (ps < sub_r ? ps : sub_r);
+                if (pc == 0u) continue;
+                cb_wait_front(cb_out, OUT_STEP);
+                const uint32_t rd = get_read_ptr(cb_out);
+                for (uint32_t p = 0; p < pc; ++p) {
+                    noc_async_write_page(b * PAIRS + bp0 + lp0 + p, h_acc, rd + p * BF_TILE);
+                }
+                noc_async_write_barrier();
+                cb_pop_front(cb_out, OUT_STEP);
+            }
         }
     }
 }
@@ -347,6 +387,7 @@ void kernel_main() {
     constexpr uint32_t KT = get_compile_time_arg_val(0);
     constexpr uint32_t KW = get_compile_time_arg_val(1);
     constexpr uint32_t SWIGLU_LIMIT_BITS = get_compile_time_arg_val(2);
+    constexpr uint32_t GU_PS = get_compile_time_arg_val(3);
     constexpr uint32_t NCH = KT / KW;
     constexpr uint32_t NC_FIXED = 6u;
     constexpr uint32_t OUT_STEP = 3u;
@@ -365,8 +406,14 @@ void kernel_main() {
         sm_ops::pop(cb_meta, 1);
 
         cb_wait_front(cb_x, KT);
-        for (uint32_t p0 = 0; p0 < bp; p0 += 3u) {
-            const uint32_t pc = (p0 + 3u <= bp) ? 3u : (bp - p0);
+        const uint32_t n_passes = (GU_PS == 1u) ? ((bp + 2u) / 3u) : GU_PS;
+        const uint32_t sub_q = (GU_PS > 1u) ? (bp / GU_PS) : 0u;
+        const uint32_t sub_r = (GU_PS > 1u) ? (bp % GU_PS) : 0u;
+        for (uint32_t pi = 0; pi < n_passes; ++pi) {
+            const uint32_t pc = (GU_PS == 1u)
+                ? (((pi * 3u + 3u) <= bp) ? 3u : (bp - pi * 3u))
+                : (sub_q + (pi < sub_r ? 1u : 0u));
+            if (pc == 0u) continue;
             const uint32_t cols = 2u * pc;
 
             reconfig_data_format(cb_w4, cb_x);

@@ -11,10 +11,12 @@ tags:
 
 Zero-semaphore mixed-precision Strata MoE decode and batched prefill kernels for Tenstorrent Tensix devices:
 FWHT-128 transforms (`fwht128`, `fwht128_sxd`), Strata v1.2 format packing (`BFP4_R`, `S1.5`, `S2_K`, `S3_K`),
-EP1/EP2/EP4 decode (`gate_up`, `down`, `moe_layer`, `moe_layer_ep`), batched prefill (`bucket_local_experts`,
-`moe_prefill_bfp4_ep`, `moe_prefill_mckp_ep`), and group-limited routing (`sigmoid_group_router_fused`,
-`sigmoid_group_router_batched`), from the `strata` package of
-[tensix-kernels](https://github.com/XylolabsInc/tensix-kernels).
+EP1/EP2/EP4 decode with optional fused shared-expert paths (`gate_up`, `down`, `moe_layer`, `moe_layer_ep`),
+batched prefill (`bucket_local_experts`, `moe_prefill_bfp4_ep`, `moe_prefill_mckp_ep`), mesh reduction and
+RMSNorm helpers (`reduce_add_mesh`, `reduce_add_rmsnorm_mesh`, `reduce4`, `reduce_add_rmsnorm_v2`),
+clamped SwiGLU and gated residual add (`clamped_swiglu`, `gated_add`), and group-limited routing
+(`sigmoid_group_router_fused`, `sigmoid_group_router_batched`, `sigmoid_group_router_from_logits`), from the
+`strata` package of [tensix-kernels](https://github.com/XylolabsInc/tensix-kernels).
 
 ## Requirements
 
@@ -53,7 +55,9 @@ when `trust_remote_code` names it, as above.
 | `fwht128(x, ...)`, `fwht128_sxd(x, ...)`, `fwht128_matrix(device)` | ttnn TILE tensors | ttnn TILE tensors | On-device 128-point Walsh-Hadamard transform |
 | `gate_up(...)`, `down(...)`, `moe_layer(...)`, `moe_layer_ep(...)`, `moe_layer_ep2(...)` | activation, router ids/weights, packed layer | ttnn bf16 TILE | Zero-semaphore mixed-precision MoE decode (EP1/EP2/EP4) |
 | `bucket_local_experts(...)`, `moe_prefill_bfp4_ep(...)`, `moe_prefill_mckp_ep(...)` | batched prefill activations and packed layer | ttnn bf16 TILE | Batched expert-grouped MoE prefill reusing decode DRAM weights |
-| `sigmoid_group_router_fused(...)`, `sigmoid_group_router_batched(...)` | FP32 logits and choice bias | `(ids_u16, w_bf16)` | Group-limited top-k sigmoid router on device |
+| `sigmoid_group_router_fused(...)`, `sigmoid_group_router_batched(...)`, `sigmoid_group_router_from_logits(...)` | FP32 logits and choice bias | `(ids_u16, w_bf16)` | Group-limited top-k sigmoid router on device |
+| `reduce_add_mesh(...)`, `reduce_add_rmsnorm_mesh(...)`, `reduce4(...)`, `reduce_add_rmsnorm_v2(...)` | mesh tensors, optional residual and norm weight | ttnn bf16 TILE | Fused multi-chip reduction, residual add, and dual-NOC RMSNorm |
+| `clamped_swiglu(...)`, `gated_add(...)` | gate/up or routed/shared tensors | ttnn bf16 TILE | Fused SFPU clamped SwiGLU and gated shared-expert residual add |
 
 ## Supported dtypes
 

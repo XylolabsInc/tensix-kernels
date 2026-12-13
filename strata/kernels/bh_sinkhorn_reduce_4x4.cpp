@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Xylolabs
 // 0-semaphore 1-core BRISC Reduce + RMS-Scale + Q3.29 Fixed-Point Sinkhorn-Knopp (20 iters).
-// Replaces mhc_rms_flat + fn_fl + soft-float Sinkhorn with fixed-point reduce + Sinkhorn.
+// Replaces mhc_rms_flat + projection + soft-float Sinkhorn with fixed-point reduce+Sinkhorn.
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
 
@@ -77,10 +78,28 @@ inline float fast_sigmoid(float x) {
 }
 
 inline uint32_t q29_div_recip(uint32_t d, int& sh_out) {
+    static constexpr uint32_t kLut[32] = {
+        0x7E07E07Eu, 0x7A44C6B0u, 0x76B981DBu, 0x73615A24u,
+        0x70381C0Eu, 0x6D3A06D4u, 0x6A63BD82u, 0x67B23A54u,
+        0x6522C3F3u, 0x62B2E43Eu, 0x60606060u, 0x5E293206u,
+        0x5C0B8170u, 0x5A05A05Au, 0x58160581u, 0x563B48C2u,
+        0x54741FACu, 0x52BF5A81u, 0x511BE196u, 0x4F88B2F4u,
+        0x4E04E04Eu, 0x4C8F8D29u, 0x4B27ED36u, 0x49CD42E2u,
+        0x487EDE05u, 0x473C1AB7u, 0x46046046u, 0x44D72045u,
+        0x43B3D5B0u, 0x429A042Au, 0x4189374Cu, 0x40810204u,
+    };
     int sh = __builtin_clz(d);
     uint32_t dn = d << sh;  // in [2^31, 2^32 - 1]
     sh_out = 32 - sh;       // in [1, 32]
-    return static_cast<uint32_t>(((1ULL << 61) + (dn >> 1)) / dn);
+    uint32_t x = kLut[(dn >> 26) & 31u];
+    // 3 Newton-Raphson iterations in Q2.30 (max 1 ULP err in Q3.29, zero 64-bit divisions!)
+    uint32_t prod = static_cast<uint32_t>((static_cast<uint64_t>(dn) * x) >> 32);
+    x = static_cast<uint32_t>((static_cast<uint64_t>(x) * (0x80000000u - prod)) >> 30);
+    prod = static_cast<uint32_t>((static_cast<uint64_t>(dn) * x) >> 32);
+    x = static_cast<uint32_t>((static_cast<uint64_t>(x) * (0x80000000u - prod)) >> 30);
+    prod = static_cast<uint32_t>((static_cast<uint64_t>(dn) * x) >> 32);
+    x = static_cast<uint32_t>((static_cast<uint64_t>(x) * (0x80000000u - prod)) >> 30);
+    return (x + 1u) >> 1;
 }
 
 }  // namespace
@@ -119,13 +138,13 @@ void kernel_main() {
     //   [6144..8191]  post_l1 (2048 B)
     //   [8192..10239] comb_l1 (2048 B)
     constexpr uint32_t cb_scr = 0;
-    cb_reserve_back(cb_scr, 3);
+    cb_reserve_back(cb_scr, 4);
     const uint32_t base = get_write_ptr(cb_scr);
     const uint32_t part_l1 = base;
-    const uint32_t param_l1 = base + 2048u;
-    const uint32_t pre_l1 = base + 4096u;
-    const uint32_t post_l1 = base + 6144u;
-    const uint32_t comb_l1 = base + 8192u;
+    const uint32_t param_l1 = base + 4096u;
+    const uint32_t pre_l1 = base + 6144u;
+    const uint32_t post_l1 = base + 8192u;
+    const uint32_t comb_l1 = base + 10240u;
 
     for (uint32_t i = 0; i < N_PART; ++i) {
         noc_async_read_page(i, part_acc, part_l1 + i * PAGE_BYTES);

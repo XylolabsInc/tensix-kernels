@@ -7,7 +7,10 @@ from tensix-kernels. ttnn (0.83.0) is imported lazily on the first device call; 
 """
 
 __all__ = [
+    "all_gather_mesh",
     "bucket_local_experts",
+    "ccl_mem_cfg",
+    "clamped_swiglu",
     "close_device",
     "dequantize_strata_codes",
     "down",
@@ -16,18 +19,26 @@ __all__ = [
     "fwht128_matrix",
     "fwht128_sxd",
     "gate_up",
+    "gated_add",
     "moe_layer",
     "moe_layer_ep",
     "moe_layer_ep2",
     "moe_prefill_bfp4_ep",
     "moe_prefill_mckp_ep",
     "open_device",
+    "pack_dense_bias_f32",
     "pack_layer",
     "pack_layer_from_bfp4_store",
     "pack_layer_from_mixed_store",
     "quantize_to_strata_codes",
+    "reduce4",
+    "reduce_add_mesh",
+    "reduce_add_rmsnorm",
+    "reduce_add_rmsnorm_mesh",
+    "reduce_add_rmsnorm_v2",
     "reduce_sum_mesh",
     "sigmoid_group_router_batched",
+    "sigmoid_group_router_from_logits",
     "sigmoid_group_router_fused",
     "strata_moe_layer_ref",
 ]
@@ -61,6 +72,12 @@ def _router():
     from ._tensix_kernels.strata import bh_group_router
 
     return bh_group_router
+
+
+def _aux():
+    from ._tensix_kernels.strata import bh_fast_aux
+
+    return bh_fast_aux
 
 
 def open_device(device_id: int = 0):
@@ -176,3 +193,58 @@ def sigmoid_group_router_fused(*args, **kwargs):
 def sigmoid_group_router_batched(*args, **kwargs):
     """Multi-row multicore group-limited sigmoid top-k router."""
     return _router().sigmoid_group_router_batched(*args, **kwargs)
+
+
+def pack_dense_bias_f32(*args, **kwargs):
+    """Pack expert routing bias into dense FP32 L1 layout for fused router dispatch."""
+    return _router().pack_dense_bias_f32(*args, **kwargs)
+
+
+def sigmoid_group_router_from_logits(*args, **kwargs):
+    """Fused 1-core sigmoid, bias addition, and group-limited top-k router directly from FP32 logits."""
+    return _router().sigmoid_group_router_from_logits(*args, **kwargs)
+
+
+def ccl_mem_cfg(*args, **kwargs):
+    """Return the active mesh-CCL output memory config."""
+    return _sm().ccl_mem_cfg(*args, **kwargs)
+
+
+def all_gather_mesh(*args, **kwargs):
+    """Mesh all-gather across 1x4 fabric chips."""
+    return _sm().all_gather_mesh(*args, **kwargs)
+
+
+def reduce_add_mesh(*args, **kwargs):
+    """Fused mesh all-reduce with optional residual addition."""
+    return _sm().reduce_add_mesh(*args, **kwargs)
+
+
+def reduce_add_rmsnorm_mesh(*args, **kwargs):
+    """Fused mesh all-reduce, residual addition, and RMSNorm."""
+    return _sm().reduce_add_rmsnorm_mesh(*args, **kwargs)
+
+
+def reduce4(*args, **kwargs):
+    """Fused 4-chip L1 reduction with optional residual addition."""
+    return _aux().reduce4(*args, **kwargs)
+
+
+def reduce_add_rmsnorm(*args, **kwargs):
+    """Fused multi-chip reduction, residual addition, and RMSNorm."""
+    return _aux().reduce_add_rmsnorm(*args, **kwargs)
+
+
+def reduce_add_rmsnorm_v2(*args, **kwargs):
+    """Dual-NOC fused 4-chip reduction, residual addition, and RMSNorm."""
+    return _aux().reduce_add_rmsnorm_v2(*args, **kwargs)
+
+
+def clamped_swiglu(*args, **kwargs):
+    """Fused SFPU clamped SwiGLU activation."""
+    return _aux().clamped_swiglu(*args, **kwargs)
+
+
+def gated_add(*args, **kwargs):
+    """Fused L1 routed-plus-gated-shared expert addition."""
+    return _aux().gated_add(*args, **kwargs)

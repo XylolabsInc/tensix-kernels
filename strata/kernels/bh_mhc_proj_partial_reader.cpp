@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-// 0-semaphore 16-core Reader for GLM-5.3 algebraic MHC (proj_raw + partial_sum_sq).
-// Each core owns K_PER = KT_H / 16 tiles across all HC=4 streams (4 * 8 = 32 rows -> 1 exact 32x32 cb_hpack tile!).
+// Copyright 2026 Xylolabs
+// 0-semaphore 16- or 32-core Reader for GLM-5.3 algebraic MHC (proj_raw + partial_sum_sq).
+// Supports K_PER = 8 (16 cores, 32 rows) or K_PER = 4 (32 cores, 16 rows + zero-pad rows 16..31).
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
 
 void kernel_main() {
     constexpr uint32_t KT_H = get_compile_time_arg_val(0);   // H / 32 (e.g. 128)
     constexpr uint32_t HC = get_compile_time_arg_val(1);     // 4
-    constexpr uint32_t K_PER = get_compile_time_arg_val(2);  // 8 (HC * K_PER == 32)
+    constexpr uint32_t K_PER = get_compile_time_arg_val(2);  // 8 or 4 (HC * K_PER <= 32, K_PER % 4 == 0)
     constexpr uint32_t W_TILE = get_compile_time_arg_val(3); // 1088 (BFP8) or 2048 (BF16)
     constexpr auto h_args = TensorAccessorArgs<4>();
     constexpr auto w_args = TensorAccessorArgs<h_args.next_compile_time_args_offset()>();
@@ -34,7 +35,7 @@ void kernel_main() {
         noc_async_read(ha + 512u, lscr + j * STRIDE_BYTES + FACE_BYTES, FACE_BYTES);
     }
 
-    // 2. While hyper reads are in flight, fill cb_one (1.0f BF16) and zero cb_h (4 tiles)
+    // 2. While hyper reads are in flight, fill cb_one (1.0f BF16), zero cb_h (8 tiles) and cb_hpack (if HC*K_PER < 32)
     cb_reserve_back(cb_one, 1);
     volatile tt_l1_ptr uint32_t* op = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(get_write_ptr(cb_one));
     for (uint32_t i = 0; i < 512u; ++i) {
@@ -50,12 +51,19 @@ void kernel_main() {
         noc_async_read(z, hb0 + off, n);
     }
 
+    cb_reserve_back(cb_hpack, 1);
+    const uint32_t lhp = get_write_ptr(cb_hpack);
+    if constexpr (HC * K_PER < 32u) {
+        for (uint32_t off = 0; off < BF_TILE; off += MEM_ZEROS_SIZE) {
+            const uint32_t n = (BF_TILE - off < MEM_ZEROS_SIZE) ? (BF_TILE - off) : MEM_ZEROS_SIZE;
+            noc_async_read(z, lhp + off, n);
+        }
+    }
+
     noc_async_read_barrier();
     invalidate_l1_cache();
 
-    // 3. Pack all HC * K_PER = 32 rows into ONE exact 32x32 tile cb_hpack for FPU sum_sq!
-    cb_reserve_back(cb_hpack, 1);
-    const uint32_t lhp = get_write_ptr(cb_hpack);
+    // 3. Pack all HC * K_PER rows into ONE 32x32 tile cb_hpack for FPU sum_sq!
     for (uint32_t s = 0; s < HC; ++s) {
         for (uint32_t j = 0; j < K_PER; ++j) {
             const uint32_t row = s * K_PER + j;
@@ -73,7 +81,7 @@ void kernel_main() {
     }
     cb_push_back(cb_hpack, 1);
 
-    // 4. Stream 32 (s, j) tiles in batches of 4 into cb_h + cb_w (pipelined NOC reads!)
+    // 4. Stream HC * K_PER tiles in batches of 4 into cb_h + cb_w (pipelined NOC reads!)
     uint32_t slot = 0;
     for (uint32_t s = 0; s < HC; ++s) {
         for (uint32_t j = 0; j < K_PER; j += 4u) {

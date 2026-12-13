@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Xylolabs
 // bh_moe_bucket.cpp: 1-core BRISC 100% on-NPU local-expert bucketer for batched Strata MoE prefill.
 //
 // Reads replicated ids_rm [T, 32] u16, w_rm [T, 32] bf16, and chip-sharded gu_meta [E*BANKS, 64] u8.
@@ -40,21 +41,21 @@ void kernel_main() {
     const auto bw_acc = TensorAccessor(bw_args, bw_addr, 64u);
 
     constexpr uint32_t cb_scr = 0;
-    cb_reserve_back(cb_scr, 64);
+    cb_reserve_back(cb_scr, 68);
     const uint32_t base = get_write_ptr(cb_scr);
-    // Layout inside 256 KiB scratch:
+    // Layout inside 272 KiB scratch:
     //   [0      .. 32768)  ids_buf  (<= 512 * 64 B)
     //   [32768  .. 65536)  w_buf    (<= 512 * 64 B)
-    //   [65536  .. 98304)  meta_buf (<= 512 * 64 B)
-    //   [98304  .. 196608) desc_out (<= 768 * 128 B)
-    //   [196608 .. 245760) bw_out   (<= 768 * 64 B)
-    //   [245760 .. 245888) hdr_out  (128 B)
+    //   [65536  .. 102400) meta_buf (<= 576 * 64 B)
+    //   [102400 .. 200704) desc_out (<= 768 * 128 B)
+    //   [200704 .. 249856) bw_out   (<= 768 * 64 B)
+    //   [249856 .. 249984) hdr_out  (128 B)
     const uint32_t ids_l1 = base;
     const uint32_t w_l1 = base + 32768u;
     const uint32_t meta_l1 = base + 65536u;
-    const uint32_t desc_l1 = base + 98304u;
-    const uint32_t bw_l1 = base + 196608u;
-    const uint32_t hdr_l1 = base + 245760u;
+    const uint32_t desc_l1 = base + 102400u;
+    const uint32_t bw_l1 = base + 200704u;
+    const uint32_t hdr_l1 = base + 249856u;
 
     // 1) Read bank-0 meta for every expert e in 0..E-1 + all T rows of ids & w in one pipelined burst.
     for (uint32_t e = 0; e < E; ++e) {
@@ -67,10 +68,10 @@ void kernel_main() {
     noc_async_read_barrier();
     invalidate_l1_cache();
 
-    uint8_t is_local[512];
-    uint16_t cnt[512];
-    uint16_t bbase[512];
-    uint16_t filled[512];
+    uint8_t is_local[576];
+    uint16_t cnt[576];
+    uint16_t bbase[576];
+    uint16_t filled[576];
 
     for (uint32_t e = 0; e < E; ++e) {
         const volatile tt_l1_ptr uint32_t* mp = reinterpret_cast<const volatile tt_l1_ptr uint32_t*>(meta_l1 + e * 64u);

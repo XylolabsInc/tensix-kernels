@@ -12,6 +12,7 @@ __all__ = [
     "glm53_mhc_inject_fused",
     "mhc_collapse",
     "mhc_inject",
+    "mhc_inject_reduce4",
     "mhc_proj_sinkhorn",
     "mhc_rms_flat",
     "open_device",
@@ -83,6 +84,11 @@ def mhc_inject(*args, **kwargs):
     return _aux().mhc_inject(*args, **kwargs)
 
 
+def mhc_inject_reduce4(*args, **kwargs):
+    """Fused 4-chip branch reduction, 4-stream mHC mixing, and residual injection."""
+    return _aux().mhc_inject_reduce4(*args, **kwargs)
+
+
 def mhc_proj_sinkhorn(*args, **kwargs):
-    """Two-dispatch mHC projection partial and fixed-point 4x4 Sinkhorn reduction."""
+    """Two-dispatch mHC projection partial and FPU/fixed-point 4x4 Sinkhorn reduction."""
     return _aux().mhc_proj_sinkhorn(*args, **kwargs)

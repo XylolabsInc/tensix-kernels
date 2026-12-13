@@ -104,6 +104,7 @@ def test_strata_kernel_sources_inline_and_no_tmp_paths(monkeypatch):
     sm = importlib.import_module("strata.strata_moe")
     smp = importlib.import_module("strata.strata_moe_prefill")
     aux = importlib.import_module("strata.bh_fast_aux")
+    kf = importlib.import_module("strata.bh_kda_fast")
     smhc = importlib.import_module("strata.bh_sinkhorn_mhc")
     gr = importlib.import_module("strata.bh_group_router")
     ple160 = importlib.import_module("strata.ple_gather_160")
@@ -119,10 +120,23 @@ def test_strata_kernel_sources_inline_and_no_tmp_paths(monkeypatch):
         assert len(txt) > 500
 
     # Verify bh_fast_aux resolves dense_reader fast_rmsnorm kernels natively (no /tmp path)
-    for kname in ("fast_rmsnorm_writer.cpp", "fast_rmsnorm_compute.cpp"):
+    for kname in ("fast_rmsnorm_reader.cpp", "fast_rmsnorm_writer.cpp", "fast_rmsnorm_compute.cpp"):
         src_txt = aux._wave4_src(kname)
         assert len(src_txt) > 200
         assert "/tmp/" not in src_txt
+
+    # Verify dense_ops.h inlines cleanly in ALL roles (including multi-#elif bh_mla_prep_pack.cpp)
+    for kname, role in (
+        ("bh_reduce_add_rmsnorm_compute.cpp", None),
+        ("bh_rar_v2_compute.cpp", None),
+        ("bh_mla_prep_pack.cpp", "STRATA_MLA_QROPE_COMPUTE"),
+        ("bh_mla_prep_pack.cpp", "STRATA_MLA_KV_COMPUTE"),
+    ):
+        src_txt = aux._src_dense(kname, role)
+        assert '#include "dense_ops.h"' not in src_txt
+        assert "dense_ops.h" in src_txt or "ckernel" in src_txt or "api/compute/common.h" in src_txt
+        if role:
+            assert f"#define {role} 1" in src_txt
 
     # Verify all remaining kernel sources load
     for kname in (
@@ -137,12 +151,40 @@ def test_strata_kernel_sources_inline_and_no_tmp_paths(monkeypatch):
         "bh_mhc_proj_partial_compute.cpp",
         "bh_mhc_proj_partial_writer.cpp",
         "bh_sinkhorn_reduce_4x4.cpp",
+        "bh_sinkhorn_fpu_reader.cpp",
+        "bh_sinkhorn_fpu_compute.cpp",
+        "bh_sinkhorn_fpu_writer.cpp",
         "bh_mhc_mix_reader.cpp",
         "bh_mhc_mix_compute.cpp",
         "bh_mhc_mix_writer.cpp",
+        "bh_clamped_swiglu_reader.cpp",
+        "bh_clamped_swiglu_compute.cpp",
+        "bh_clamped_swiglu_writer.cpp",
+        "bh_gated_add.cpp",
+        "bh_local_max16.cpp",
+        "bh_reduce_add_rmsnorm_reader.cpp",
+        "bh_reduce_add_rmsnorm_writer.cpp",
+        "bh_rar_v2_reader.cpp",
+        "bh_rar_v2_writer.cpp",
     ):
         assert len(aux._src(kname)) > 100
+
+    for kname in (
+        "bh_kda_step_reader.cpp",
+        "bh_kda_step_compute.cpp",
+        "bh_kda_step_writer.cpp",
+        "bh_kda_gnorm_reader.cpp",
+        "bh_kda_gnorm_compute.cpp",
+        "bh_kda_gnorm_writer.cpp",
+        "bh_kda_1pass_reader.cpp",
+        "bh_kda_1pass_compute.cpp",
+        "bh_kda_1pass_writer.cpp",
+    ):
+        assert len(kf._src(kname)) > 100
+
     assert len(gr._KERNEL_SRC) > 100
+    for role in ("GRL_READER", "GRL_COMPUTE", "GRL_WRITER"):
+        assert f"#define {role} 1" in gr._grl_src(role)
     assert len(ple160._source()) > 100
 
 
