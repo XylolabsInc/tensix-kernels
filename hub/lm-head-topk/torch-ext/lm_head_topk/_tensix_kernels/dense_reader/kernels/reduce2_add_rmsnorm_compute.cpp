@@ -47,24 +47,28 @@ void kernel_main() {
     cb_reserve_back(cb_xnew, 1);
 
     // 1. s = bf16(y0 + y1); x_new = bf16(x_res + s) (or s); sq = fp32(x_new * x_new)
-    // Both BF16 operands fit TF32 SrcA/SrcB losslessly, so FPU add_tiles into FP32 Dst is bit-exact.
+    // Uses FPU add_tiles when combining two CBs directly in Dst, with explicit binop_with_scalar_tile_init
+    // before round_full so SFPU nearest rounding matches ttnn.add without extra unpack/copy latency.
     for (uint32_t p = 0; p < NP; ++p) {
         tile_regs_acquire();
         if constexpr (TWO_RANKS) {
             reconfig_data_format(cb_y0, cb_y1);
             add_init(cb_y0, cb_y1);
             add_tiles(cb_y0, cb_y1, p, p, 0);
+            binop_with_scalar_tile_init();
             tk::round_full(0);
             if constexpr (HAS_RES) {
                 load_cb(cb_x, p, 1);
                 add_binary_tile_init();
                 add_binary_tile(0, 1, 0);
+                binop_with_scalar_tile_init();
                 tk::round_full(0);
             }
         } else if constexpr (HAS_RES) {
             reconfig_data_format(cb_y0, cb_x);
             add_init(cb_y0, cb_x);
             add_tiles(cb_y0, cb_x, p, p, 0);
+            binop_with_scalar_tile_init();
             tk::round_full(0);
         } else {
             load_cb(cb_y0, p, 0);

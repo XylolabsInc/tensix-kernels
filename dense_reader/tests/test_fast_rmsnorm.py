@@ -103,5 +103,74 @@ def test_add_rms_norm_scalar_and_round(device):
             ttnn.deallocate(t)
 
 
+def _pack_dense_bf16(x_1k):
+    """Pack [1, 1, 1, K] BF16 vector into dense [1, 1, 32, NP*32] BF16 tensor (row r of tile p = tile p*32+r)."""
+    k = x_1k.shape[-1]
+    kt = k // 32
+    np_cnt = (kt + 31) // 32
+    out = torch.zeros((1, 1, 32, np_cnt * 32), dtype=torch.bfloat16)
+    flat = x_1k.reshape(kt, 32)
+    for t in range(kt):
+        p, r = divmod(t, 32)
+        out[0, 0, r, p * 32 : (p + 1) * 32] = flat[t]
+    return out
+
+
+def _unpack_dense_bf16(d_t, k):
+    kt = k // 32
+    np_cnt = (kt + 31) // 32
+    raw = d_t.reshape(32, np_cnt * 32)
+    out = torch.empty((kt, 32), dtype=torch.bfloat16)
+    for t in range(kt):
+        p, r = divmod(t, 32)
+        out[t] = raw[r, p * 32 : (p + 1) * 32]
+    return out.reshape(1, 1, 1, k)
+
+
+def test_dense_add_rmsnorm_1rank_and_2rank(device):
+    """1-rank dense_add_rmsnorm and 2-rank reduce2_add_rmsnorm must match exact BF16 sum + RMSNorm."""
+    g = torch.Generator().manual_seed(41)
+    eps = 1e-5
+    for k in (2688, 2880, 3840):
+        y0 = (torch.randn(1, 1, 1, k, generator=g) * 0.5).to(torch.bfloat16)
+        y1 = (torch.randn(1, 1, 1, k, generator=g) * 0.5).to(torch.bfloat16)
+        x = (torch.randn(1, 1, 1, k, generator=g) * 0.5).to(torch.bfloat16)
+        w = (torch.randn(k, generator=g) * 0.5 + 1.0).to(torch.bfloat16)
+        tw = _norm_weight(device, w)
+
+        # 1-rank: both sparse x and dense x
+        y0_d = _pack_dense_bf16(y0)
+        x_d = _pack_dense_bf16(x)
+        s1_ref = (y0.float() + x.float()).to(torch.bfloat16)
+        h1_ref = _ref_rmsnorm(s1_ref, w, eps).to(torch.bfloat16)
+        for dense_x_in in (False, True):
+            ty = ttnn.as_tensor(y0_d, dtype=ttnn.bfloat16, layout=ttnn.TILE_LAYOUT, device=device, memory_config=ttnn.L1_MEMORY_CONFIG)
+            tx = ttnn.as_tensor(x_d if dense_x_in else x, dtype=ttnn.bfloat16, layout=ttnn.TILE_LAYOUT, device=device, memory_config=ttnn.L1_MEMORY_CONFIG)
+            ox, oh = fr.dense_add_rmsnorm(ty, tx, tw, eps, memory_config=ttnn.L1_MEMORY_CONFIG, dense_x_out=True)
+            got_x = _unpack_dense_bf16(ttnn.to_torch(ox).to(torch.bfloat16), k)
+            got_h = ttnn.to_torch(oh).float()[0, 0, 0, :k]
+            ulp1 = (got_x[0, 0, 0].view(torch.uint16).int() - s1_ref[0, 0, 0].view(torch.uint16).int()).abs().max().item()
+            assert ulp1 <= 1, f"dense_add_rmsnorm x k={k} dx={dense_x_in} max_ulp={ulp1}"
+            check(f"dense_add_rmsnorm x k={k} dx={dense_x_in}", got_x.float()[0, 0, 0], s1_ref.float()[0, 0, 0], rel=0.005, pcc=0.99999)
+            check(f"dense_add_rmsnorm h k={k} dx={dense_x_in}", got_h, h1_ref.float()[0, 0, 0], rel=1e-2, pcc=0.9999)
+            for t in (ty, tx, ox, oh):
+                ttnn.deallocate(t)
+
+        # 2-rank: dense y0|y1 + dense x
+        y2_d = torch.cat([y0_d, _pack_dense_bf16(y1)], dim=-1)
+        s2_mid = (y0.float() + y1.float()).to(torch.bfloat16)
+        s2_ref = (s2_mid.float() + x.float()).to(torch.bfloat16)
+        h2_ref = _ref_rmsnorm(s2_ref, w, eps).to(torch.bfloat16)
+        ty2 = ttnn.as_tensor(y2_d, dtype=ttnn.bfloat16, layout=ttnn.TILE_LAYOUT, device=device, memory_config=ttnn.L1_MEMORY_CONFIG)
+        tx2 = ttnn.as_tensor(x_d, dtype=ttnn.bfloat16, layout=ttnn.TILE_LAYOUT, device=device, memory_config=ttnn.L1_MEMORY_CONFIG)
+        ox2, oh2 = fr.reduce2_add_rmsnorm(ty2, tx2, tw, eps, memory_config=ttnn.L1_MEMORY_CONFIG, dense_in=True, dense_x_out=True)
+        got_x2 = _unpack_dense_bf16(ttnn.to_torch(ox2).to(torch.bfloat16), k)
+        got_h2 = ttnn.to_torch(oh2).float()[0, 0, 0, :k]
+        check(f"reduce2_add_rmsnorm x k={k}", got_x2.float()[0, 0, 0], s2_ref.float()[0, 0, 0], rel=0.005, pcc=0.99999)
+        check(f"reduce2_add_rmsnorm h k={k}", got_h2, h2_ref.float()[0, 0, 0], rel=1e-2, pcc=0.9999)
+        for t in (ty2, tx2, ox2, oh2, tw):
+            ttnn.deallocate(t)
+
+
 if __name__ == "__main__":
     sys.exit(main(globals()))

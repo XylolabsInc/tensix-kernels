@@ -324,8 +324,8 @@ def down_fast(
     if not 1 <= k <= 16:
         raise ValueError(f"down_fast: k must be in 1..16, got {k!r}")
     it = I // TILE
-    if kw < 1 or it % kw != 0:
-        raise ValueError(f"down_fast: kw={kw} must divide I//32={it}")
+    if kw < 1 or kw > it:
+        raise ValueError(f"down_fast: kw={kw} must be in 1..{it}")
     if not 1 <= ring <= 4:
         raise ValueError(f"down_fast: ring must be in 1..4, got {ring!r}")
     if fidelity not in dev_mod.FIDELITY:
@@ -448,7 +448,7 @@ def down_fast(
                 for t in (y, ids, res_t, db_t):
                     ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
                 full = nc_grp > 4
-                ct_c = [k * it, kw, nc_grp, 0, sa, int(full), int(is_kblock), int(has_res), int(has_bias), et]
+                ct_c = [k * it, kw, nc_grp, 0, sa, int(full), int(is_kblock), int(has_res), int(has_bias), et, it]
                 rd, wr = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
                 for c, b, j, vc in gitems:
                     b0 = P["dn_cols"][b][0]
@@ -524,7 +524,7 @@ def down_fast(
             for t in (y, ids, res_t, db_t):
                 ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
             full = ncmax > 4
-            ct_c = [k * it, kw, ncmax, 0, sa, int(full), int(is_kblock), int(has_res), int(has_bias), et]
+            ct_c = [k * it, kw, ncmax, 0, sa, int(full), int(is_kblock), int(has_res), int(has_bias), et, it]
 
             rd, wr = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
             for (c, b, j), vc in zip(work, vcs):

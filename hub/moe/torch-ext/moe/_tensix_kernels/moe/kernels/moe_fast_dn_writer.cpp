@@ -56,12 +56,13 @@ void kernel_main() {
     constexpr auto res_args = TensorAccessorArgs<i_args.next_compile_time_args_offset()>();
     constexpr auto db_args = TensorAccessorArgs<res_args.next_compile_time_args_offset()>();
 
-    constexpr uint32_t CH_PER_E = IT / KW;
+    constexpr uint32_t CH_PER_E = (IT + KW - 1u) / KW;
+    constexpr uint32_t TAIL_K = IT % KW;
     constexpr uint32_t CH_TILES = KW * NC;
     constexpr uint32_t CH_BYTES = CH_TILES * TB;
     constexpr uint32_t W_BYTES = WCH * CH_BYTES;
     constexpr uint32_t TID0 = 8;
-    static_assert(RING >= 1 && RING <= 4 && WCH >= RING + 1, "moe_fast_dn writer");
+    static_assert(KW >= 1 && KW <= IT && RING >= 1 && RING <= 4 && WCH >= RING + 1, "moe_fast_dn writer");
 
     constexpr uint32_t cb_w2 = 4, cb_dbias = 7, cb_res = 8, cb_scr = 10, cb_out = 16;
 
@@ -155,11 +156,12 @@ void kernel_main() {
                     dst -= W_BYTES;
                 }
                 noc_async_read_set_trid(TID0 + ring_head);
+                const uint32_t ck = (TAIL_K != 0u && c + 1u == CH_PER_E) ? TAIL_K : KW;
                 const uint32_t src = base + c * KW * ncols * TB;
                 if (CONTIG && ncols == NC) {
-                    mfast::read_dram_chunked<MAX_REQ>(bank, src, dst, CH_BYTES, vc);
+                    mfast::read_dram_chunked<MAX_REQ>(bank, src, dst, ck * NC * TB, vc);
                 } else {
-                    for (uint32_t k = 0; k < KW; ++k) {
+                    for (uint32_t k = 0; k < ck; ++k) {
                         if (ncols > 0) {
                             noc_async_read(
                                 get_noc_addr_from_bank_id<true>(bank, src + k * ncols * TB),
@@ -168,7 +170,9 @@ void kernel_main() {
                                 noc_index,
                                 vc);
                         }
-                        if (ncols < NC && mine < WCH) {
+                    }
+                    if (ncols < NC && mine < WCH) {
+                        for (uint32_t k = 0; k < KW; ++k) {
                             mfast::zero_bytes(z, dst + (k * NC + ncols) * TB, (NC - ncols) * TB);
                         }
                     }

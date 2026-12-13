@@ -346,12 +346,15 @@ void kernel_main() {
         cb_reserve_back(cb_out, D_T);
         pack_reconfig_data_format(cb_out);
         reconfig_data_format(cur_acc, cb_inv_l);
-        mul_bcast_cols_init(cur_acc, cb_inv_l);
         for (uint32_t d0 = 0; d0 < D_T; d0 += 4) {
             const uint32_t cnt = (D_T - d0 < 4) ? (D_T - d0) : 4;
+            mul_bcast_cols_init(cur_acc, cb_inv_l);
             tile_regs_acquire();
             for (uint32_t k = 0; k < cnt; ++k) {
                 mul_tiles_bcast_cols(cur_acc, cb_inv_l, d0 + k, 0, k);
+            }
+            binop_with_scalar_tile_init();
+            for (uint32_t k = 0; k < cnt; ++k) {
                 tk::round_full(k);
             }
             tile_regs_commit();

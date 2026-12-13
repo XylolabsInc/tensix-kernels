@@ -875,9 +875,11 @@ def gated_delta_verify(
             math_fidelity=ttnn.MathFidelity.HiFi4, math_approx_mode=False, fp32_dest_acc_en=True
         )
         utd = list(UNPACK_TO_DEST)
-        if f32s:  # S_dec (F32S 1) and an fp32 state reach Dst as stored, not at tf32
+        if f32s:  # S_dec (F32S 1), cached exp(g) (t1a when DST>=4), and an fp32 state reach Dst as stored
             if f32s == 1:
                 utd[CB["t16"]] = ttnn.UnpackToDestMode.UnpackToDestFp32
+            if DST >= 4:
+                utd[CB["t1a"]] = ttnn.UnpackToDestMode.UnpackToDestFp32
             if state.dtype == ttnn.float32:
                 utd[CB["S0"]] = ttnn.UnpackToDestMode.UnpackToDestFp32
                 utd[CB["Sc"]] = ttnn.UnpackToDestMode.UnpackToDestFp32

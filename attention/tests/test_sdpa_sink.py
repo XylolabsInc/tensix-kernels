@@ -178,7 +178,7 @@ def test_sdpa_sink_splits2_asymmetric_and_long_4096(device):
         dtype=ttnn.int32, layout=ttnn.ROW_MAJOR_LAYOUT, device=dev,
     )
 
-    for pos, sp in ((63, 2), (4095, 8)):
+    for pos, sp in ((15, 8), (63, 2), (4095, 8)):
         cur_t = ttnn.from_torch(torch.tensor([pos], dtype=torch.int32), dtype=ttnn.int32, layout=ttnn.ROW_MAJOR_LAYOUT, device=dev)
         o_t = sdpa_sink.paged_sdpa_sink_decode(
             q_t, k_dev, v_dev, cur_t, pt,
@@ -202,7 +202,7 @@ def test_sdpa_sink_splits2_asymmetric_and_long_4096(device):
     os.environ.get("TENSIX_RUN_SILICON", "0") != "1",
     reason="silicon test (set TENSIX_RUN_SILICON=1 on a TT host)",
 )
-@pytest.mark.parametrize("H,G,D,sp", [(8, 1, 512, 8), (32, 2, 128, 8)])
+@pytest.mark.parametrize("H,G,D,sp", [(8, 1, 512, 8), (32, 2, 128, 8), (32, 4, 64, 16)])
 def test_sdpa_sink_stage2_d_splits(device, H, G, D, sp):
     """Verify Stage-2 D-split merge matches FP64 reference for low-kv_heads large-head_dim shapes."""
     import ttnn

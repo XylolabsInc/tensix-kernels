@@ -18,19 +18,24 @@
 namespace ckernel::sfpu {
 
 template <int ITER>
-inline void mfast_mul_pairs_face(uint32_t hp) {
+inline void mfast_mul_pairs_w_face(uint32_t hp, uint32_t wb) {
     constexpr uint T = 32;
+    const sfpi::vFloat w = Converter::as_float(wb);
 #pragma GCC unroll 4
     for (int d = 0; d < ITER; ++d) {
-        sfpi::dst_reg[0] = sfpi::dst_reg[0] * sfpi::dst_reg[1 * T];
+        sfpi::vFloat p0 = sfpi::dst_reg[0] * sfpi::dst_reg[1 * T];
+        sfpi::dst_reg[0] = p0 * w;
         if (hp >= 2u) {
-            sfpi::dst_reg[1 * T] = sfpi::dst_reg[2 * T] * sfpi::dst_reg[3 * T];
+            sfpi::vFloat p1 = sfpi::dst_reg[2 * T] * sfpi::dst_reg[3 * T];
+            sfpi::dst_reg[1 * T] = p1 * w;
         }
         if (hp >= 3u) {
-            sfpi::dst_reg[2 * T] = sfpi::dst_reg[4 * T] * sfpi::dst_reg[5 * T];
+            sfpi::vFloat p2 = sfpi::dst_reg[4 * T] * sfpi::dst_reg[5 * T];
+            sfpi::dst_reg[2 * T] = p2 * w;
         }
         if (hp >= 4u) {
-            sfpi::dst_reg[3 * T] = sfpi::dst_reg[6 * T] * sfpi::dst_reg[7 * T];
+            sfpi::vFloat p3 = sfpi::dst_reg[6 * T] * sfpi::dst_reg[7 * T];
+            sfpi::dst_reg[3 * T] = p3 * w;
         }
         sfpi::dst_reg++;
     }
@@ -42,21 +47,9 @@ inline void mfast_mul_pairs_face(uint32_t hp) {
 namespace mfast_c {
 
 template <int ITER>
-ALWI void mul_pairs_rows([[maybe_unused]] uint32_t hp) {
+ALWI void mul_pairs_w_rows([[maybe_unused]] uint32_t hp, [[maybe_unused]] uint32_t wb) {
     MATH((_llk_math_eltwise_unary_sfpu_params_(
-        ckernel::sfpu::mfast_mul_pairs_face<ITER>, 0, ckernel::VectorMode::R, hp)));
-}
-
-template <int ITER>
-ALWI void mul_s_rows([[maybe_unused]] uint32_t d, [[maybe_unused]] uint32_t w_bits) {
-    MATH(SFPU_UNARY_CALL(
-        DST_SYNC_MODE,
-        DST_ACCUM_MODE,
-        calculate_binop_with_scalar,
-        (APPROX, MUL_UNARY, ITER, DST_ACCUM_MODE),
-        d,
-        ckernel::VectorMode::R,
-        w_bits));
+        ckernel::sfpu::mfast_mul_pairs_w_face<ITER>, 0, ckernel::VectorMode::R, hp, wb)));
 }
 
 }  // namespace mfast_c
@@ -145,12 +138,7 @@ void kernel_main() {
                 tk::silu_rows<ITER>(2u * p);
             }
         }
-        mfast_c::mul_pairs_rows<ITER>(hp);
-        binop_with_scalar_tile_init();
-        const uint32_t wb = w_bits[u];
-        for (uint32_t p = 0; p < hp; ++p) {
-            mfast_c::mul_s_rows<ITER>(p, wb);
-        }
+        mfast_c::mul_pairs_w_rows<ITER>(hp, w_bits[u]);
         tile_regs_commit();
         tile_regs_wait();
         cb_reserve_back(cb_out, hp);

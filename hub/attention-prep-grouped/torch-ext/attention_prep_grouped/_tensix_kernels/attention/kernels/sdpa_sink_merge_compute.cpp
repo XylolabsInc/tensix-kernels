@@ -8,8 +8,9 @@
 #include "api/compute/binary_max_min.h"
 #include "api/compute/eltwise_unary/exp.h"
 #include "api/compute/eltwise_unary/recip.h"
+#include "api/compute/eltwise_unary/binop_with_scalar.h"
 
-constexpr uint32_t cb_m = 0, cb_l = 1, cb_acc = 2;
+constexpr uint32_t cb_m = 0, cb_l = 1, cb_acc = 2, cb_meta = 8;
 constexpr uint32_t cb_M = 10, cb_w = 11, cb_l_a = 12, cb_l_b = 13, cb_acc_a = 14;
 constexpr uint32_t cb_out = 16, cb_inv_l = 17;
 
@@ -35,14 +36,66 @@ void kernel_main() {
 
     compute_kernel_hw_startup(cb_acc, cb_w, cb_acc_a);
 
-    // 1. M = max_{s=0..S-1} m_s
-    cb_wait_front(cb_m, S);
+    cb_wait_front(cb_meta, 1);
+    const uint32_t n_active = read_tile_value(cb_meta, 0, 0);
+    cb_pop_front(cb_meta, 1);
+
+    if (n_active == 1u) {
+        // Fast path: only split 0 is active (w_0 = 1); compute inv_l = 1/l_0 and emit acc_0 * inv_l directly
+        cb_wait_front(cb_l, 1);
+        cb_reserve_back(cb_inv_l, 1);
+        pack_reconfig_data_format(cb_inv_l);
+        tile_regs_acquire();
+        load_fp32(cb_l, 0, 0);
+        recip_tile_init();
+        recip_tile(0);
+        tile_regs_commit();
+        tile_regs_wait();
+        pack_tile(0, cb_inv_l);
+        tile_regs_release();
+        cb_push_back(cb_inv_l, 1);
+        cb_pop_front(cb_l, 1);
+
+        cb_wait_front(cb_acc, D_T);
+        cb_wait_front(cb_inv_l, 1);
+        cb_reserve_back(cb_out, D_T);
+        pack_reconfig_data_format(cb_out);
+        reconfig_data_format(cb_acc, cb_inv_l);
+        for (uint32_t d0 = 0; d0 < D_T; d0 += 4) {
+            const uint32_t cnt = (D_T - d0 < 4) ? (D_T - d0) : 4;
+            mul_bcast_cols_init(cb_acc, cb_inv_l);
+            tile_regs_acquire();
+            for (uint32_t k = 0; k < cnt; ++k) {
+                mul_tiles_bcast_cols(cb_acc, cb_inv_l, d0 + k, 0, k);
+            }
+            binop_with_scalar_tile_init();
+            for (uint32_t k = 0; k < cnt; ++k) {
+                tk::round_full(k);
+            }
+            tile_regs_commit();
+            tile_regs_wait();
+            for (uint32_t k = 0; k < cnt; ++k) {
+                pack_tile(k, cb_out);
+            }
+            tile_regs_release();
+        }
+        cb_push_back(cb_out, D_T);
+        cb_pop_front(cb_acc, D_T);
+        cb_pop_front(cb_inv_l, 1);
+        return;
+    }
+
+    // 1. M = max_{s=0..n_active-1} m_s
+    cb_wait_front(cb_m, n_active);
     cb_reserve_back(cb_M, 1);
     pack_reconfig_data_format(cb_M);
+    reconfig_data_format_srca(cb_m);
     tile_regs_acquire();
-    load_fp32(cb_m, 0, 0);
-    for (uint32_t s = 1; s < S; ++s) {
-        load_fp32(cb_m, s, 1);
+    tk::copy_init(cb_m);
+    copy_tile(cb_m, 0, 0);
+    for (uint32_t s = 1; s < n_active; ++s) {
+        tk::copy_init(cb_m);
+        copy_tile(cb_m, s, 1);
         binary_max_tile_init();
         binary_max_tile(0, 1, 0);
     }
@@ -54,12 +107,12 @@ void kernel_main() {
 
     // 2. Compute w_s = exp(m_s - M) (batched 2 splits/acquire) and accumulate L = sum_s l_s * w_s -> inv_l = 1/L
     cb_wait_front(cb_M, 1);
-    cb_wait_front(cb_l, S);
-    cb_reserve_back(cb_w, S);
+    cb_wait_front(cb_l, n_active);
+    cb_reserve_back(cb_w, n_active);
     uint32_t cur_l = cb_l_a, nxt_l = cb_l_b;
-    for (uint32_t s0 = 0; s0 < S; s0 += 2) {
-        const bool has2 = (s0 + 1 < S);
-        const bool is_last = (s0 + 2 >= S);
+    for (uint32_t s0 = 0; s0 < n_active; s0 += 2) {
+        const bool has2 = (s0 + 1 < n_active);
+        const bool is_last = (s0 + 2 >= n_active);
         if (s0 > 0) {
             cb_wait_front(cur_l, 1);
         }
@@ -115,15 +168,15 @@ void kernel_main() {
         cur_l = nxt_l;
         nxt_l = tl;
     }
-    cb_push_back(cb_w, S);
-    cb_pop_front(cb_m, S);
+    cb_push_back(cb_w, n_active);
+    cb_pop_front(cb_m, n_active);
     cb_pop_front(cb_M, 1);
-    cb_pop_front(cb_l, S);
+    cb_pop_front(cb_l, n_active);
 
-    // 3. Accumulate ACC[d] = sum_{s=0..S-1} acc_s[d] * w_s in FP32 Dst (4 output tiles per acquire;
+    // 3. Accumulate ACC[d] = sum_{s=0..n_active-1} acc_s[d] * w_s in FP32 Dst (4 output tiles per acquire;
     //    with fp32_dest_acc_en=true, mul_tiles_bcast_cols accumulates directly into dst[k])
-    cb_wait_front(cb_w, S);
-    cb_wait_front(cb_acc, S * D_T);
+    cb_wait_front(cb_w, n_active);
+    cb_wait_front(cb_acc, n_active * D_T);
     cb_reserve_back(cb_acc_a, D_T);
     pack_reconfig_data_format(cb_acc_a);
     reconfig_data_format(cb_acc, cb_w);
@@ -131,7 +184,7 @@ void kernel_main() {
     for (uint32_t d0 = 0; d0 < D_T; d0 += 4) {
         const uint32_t cnt = (D_T - d0 < 4) ? (D_T - d0) : 4;
         tile_regs_acquire();
-        for (uint32_t s = 0; s < S; ++s) {
+        for (uint32_t s = 0; s < n_active; ++s) {
             for (uint32_t k = 0; k < cnt; ++k) {
                 mul_tiles_bcast_cols(cb_acc, cb_w, s * D_T + d0 + k, s, k);
             }
@@ -144,8 +197,8 @@ void kernel_main() {
         tile_regs_release();
     }
     cb_push_back(cb_acc_a, D_T);
-    cb_pop_front(cb_acc, S * D_T);
-    cb_pop_front(cb_w, S);
+    cb_pop_front(cb_acc, n_active * D_T);
+    cb_pop_front(cb_w, n_active);
 
     // 4. Final out[d] = ACC[d] * inv_l -> BF16 cb_out (batched up to 4 tiles)
     cb_wait_front(cb_acc_a, D_T);
@@ -153,12 +206,15 @@ void kernel_main() {
     cb_reserve_back(cb_out, D_T);
     pack_reconfig_data_format(cb_out);
     reconfig_data_format(cb_acc_a, cb_inv_l);
-    mul_bcast_cols_init(cb_acc_a, cb_inv_l);
     for (uint32_t d0 = 0; d0 < D_T; d0 += 4) {
         const uint32_t cnt = (D_T - d0 < 4) ? (D_T - d0) : 4;
+        mul_bcast_cols_init(cb_acc_a, cb_inv_l);
         tile_regs_acquire();
         for (uint32_t k = 0; k < cnt; ++k) {
             mul_tiles_bcast_cols(cb_acc_a, cb_inv_l, d0 + k, 0, k);
+        }
+        binop_with_scalar_tile_init();
+        for (uint32_t k = 0; k < cnt; ++k) {
             tk::round_full(k);
         }
         tile_regs_commit();
@@ -171,4 +227,5 @@ void kernel_main() {
     cb_push_back(cb_out, D_T);
     cb_pop_front(cb_acc_a, D_T);
     cb_pop_front(cb_inv_l, 1);
+    (void)S;
 }

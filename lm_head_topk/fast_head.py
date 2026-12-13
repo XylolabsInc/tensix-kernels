@@ -297,7 +297,13 @@ def lmhead_topk_op(
     out_sb_depth = max(16 if sbw == 4 else 12, sb_gap + 4)
 
     if r_out is None:
-        r_out = linear.topk_result(device, n_cores, rows=1, k=k)
+        if linear.RECORDS_BF16:
+            r_dt, r_w = ttnn.bfloat16, 4 * k
+        else:
+            r_dt, r_w = ttnn.uint32, 2 * k
+        r_out = ttnn.allocate_tensor_on_device(
+            ttnn.Shape([1, 1, n_cores, r_w]), r_dt, ttnn.ROW_MAJOR_LAYOUT, device, ttnn.L1_MEMORY_CONFIG
+        )
 
     core_banks = [b for b in range(banks) for _ in range(cpb)]
     coords = list(dev_mod.place(device, core_banks, sharded=True))

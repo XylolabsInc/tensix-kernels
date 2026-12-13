@@ -26,6 +26,109 @@
 #include "dense_ops.h"
 #include "split.h"
 
+#ifdef TRISC_MATH
+namespace ckernel::sfpu {
+
+template <int ITER, uint32_t H>
+inline void mgu_mul_pairs_face() {
+    constexpr uint T = 32;
+#pragma GCC unroll 4
+    for (int d = 0; d < ITER; ++d) {
+        sfpi::dst_reg[0] = sfpi::dst_reg[0] * sfpi::dst_reg[1 * T];
+        if constexpr (H >= 2u) {
+            sfpi::dst_reg[1 * T] = sfpi::dst_reg[2 * T] * sfpi::dst_reg[3 * T];
+        }
+        if constexpr (H >= 3u) {
+            sfpi::dst_reg[2 * T] = sfpi::dst_reg[4 * T] * sfpi::dst_reg[5 * T];
+        }
+        if constexpr (H >= 4u) {
+            sfpi::dst_reg[3 * T] = sfpi::dst_reg[6 * T] * sfpi::dst_reg[7 * T];
+        }
+        sfpi::dst_reg++;
+    }
+}
+
+template <int ITER, uint32_t H>
+inline void mgu_oai_up_mul_pairs_face() {
+    constexpr uint T = 32;
+#pragma GCC unroll 4
+    for (int d = 0; d < ITER; ++d) {
+        {
+            sfpi::vFloat u = sfpi::dst_reg[1 * T];
+            v_if(u > 7.0f) { u = 7.0f; }
+            v_elseif(u < -7.0f) { u = -7.0f; }
+            v_endif;
+            sfpi::dst_reg[0] = sfpi::dst_reg[0] * (u + 1.0f);
+        }
+        if constexpr (H >= 2u) {
+            sfpi::vFloat u = sfpi::dst_reg[3 * T];
+            v_if(u > 7.0f) { u = 7.0f; }
+            v_elseif(u < -7.0f) { u = -7.0f; }
+            v_endif;
+            sfpi::dst_reg[1 * T] = sfpi::dst_reg[2 * T] * (u + 1.0f);
+        }
+        if constexpr (H >= 3u) {
+            sfpi::vFloat u = sfpi::dst_reg[5 * T];
+            v_if(u > 7.0f) { u = 7.0f; }
+            v_elseif(u < -7.0f) { u = -7.0f; }
+            v_endif;
+            sfpi::dst_reg[2 * T] = sfpi::dst_reg[4 * T] * (u + 1.0f);
+        }
+        if constexpr (H >= 4u) {
+            sfpi::vFloat u = sfpi::dst_reg[7 * T];
+            v_if(u > 7.0f) { u = 7.0f; }
+            v_elseif(u < -7.0f) { u = -7.0f; }
+            v_endif;
+            sfpi::dst_reg[3 * T] = sfpi::dst_reg[6 * T] * (u + 1.0f);
+        }
+        sfpi::dst_reg++;
+    }
+}
+
+template <int ITER, uint32_t H, uint32_t W_TILE>
+inline void mgu_mul_w_face() {
+    constexpr uint T = 32;
+#pragma GCC unroll 4
+    for (int d = 0; d < ITER; ++d) {
+        sfpi::vFloat w = sfpi::dst_reg[W_TILE * T];
+        sfpi::dst_reg[0] = sfpi::dst_reg[0] * w;
+        if constexpr (H >= 2u) {
+            sfpi::dst_reg[1 * T] = sfpi::dst_reg[1 * T] * w;
+        }
+        if constexpr (H >= 3u) {
+            sfpi::dst_reg[2 * T] = sfpi::dst_reg[2 * T] * w;
+        }
+        if constexpr (H >= 4u) {
+            sfpi::dst_reg[3 * T] = sfpi::dst_reg[3 * T] * w;
+        }
+        sfpi::dst_reg++;
+    }
+}
+
+}  // namespace ckernel::sfpu
+#endif
+
+namespace mgu_c {
+
+template <int ITER, uint32_t H>
+ALWI void mul_pairs_rows() {
+    MATH((_llk_math_eltwise_unary_sfpu_params_(ckernel::sfpu::mgu_mul_pairs_face<ITER, H>, 0, ckernel::VectorMode::R)));
+}
+
+template <int ITER, uint32_t H>
+ALWI void oai_up_mul_pairs_rows() {
+    MATH((_llk_math_eltwise_unary_sfpu_params_(
+        ckernel::sfpu::mgu_oai_up_mul_pairs_face<ITER, H>, 0, ckernel::VectorMode::R)));
+}
+
+template <int ITER, uint32_t H, uint32_t W_TILE>
+ALWI void mul_w_rows() {
+    MATH((_llk_math_eltwise_unary_sfpu_params_(
+        ckernel::sfpu::mgu_mul_w_face<ITER, H, W_TILE>, 0, ckernel::VectorMode::R)));
+}
+
+}  // namespace mgu_c
+
 constexpr uint32_t cb_x = 0, cb_w = 1, cb_ws = 2, cb_meta = 3, cb_w2 = 4, cb_b = 5, cb_out = 16;
 
 void kernel_main() {
@@ -68,7 +171,11 @@ void kernel_main() {
         }
     }
 
-    tk::mm_init(cb_x, cb_w, cb_out, NC, 1, KT, KBLOCK);
+    if constexpr (BIAS) {
+        compute_kernel_hw_startup<SrcOrder::Reverse>(cb_x, cb_b, cb_out);
+    } else {
+        tk::mm_init(cb_x, cb_w, cb_out, NC, 1, KT, KBLOCK);
+    }
     if constexpr (!X_INCR) {
         cb_wait_front(cb_x, KT);
     }
@@ -77,7 +184,9 @@ void kernel_main() {
         tile_regs_acquire();
         if constexpr (BIAS) {
             // the unit's bias into dest; the K loop's matmul accumulates on it
-            reconfig_data_format_srca(cb_w, cb_b);
+            if (u > 0u) {
+                reconfig_data_format_srca(cb_ws, cb_b);
+            }
             tk::copy_init(cb_b);
             cb_wait_front(cb_b, NC);
             for (uint32_t t = 0; t < NC; ++t) {
@@ -106,7 +215,6 @@ void kernel_main() {
             if constexpr (ACT == 2) {
                 if constexpr (ITER > 0) {
                     tk::oai_gate_rows<ITER>(2 * p);
-                    tk::oai_up_rows<ITER>(2 * p + 1);
                 } else {
                     tk::oai_gate_full(2 * p);
                     tk::oai_up_full(2 * p + 1);
@@ -123,11 +231,15 @@ void kernel_main() {
                 silu_tile(2 * p);
             }
         }
-        mul_binary_tile_init();
-        for (uint32_t p = 0; p < H; ++p) {
-            if constexpr (ITER > 0) {
-                tk::mul_rows(2 * p, 2 * p + 1, p);
+        if constexpr (ITER > 0) {
+            if constexpr (ACT == 2) {
+                mgu_c::oai_up_mul_pairs_rows<ITER, H>();
             } else {
+                mgu_c::mul_pairs_rows<ITER, H>();
+            }
+        } else {
+            mul_binary_tile_init();
+            for (uint32_t p = 0; p < H; ++p) {
                 mul_binary_tile(2 * p, 2 * p + 1, p);
             }
         }
@@ -136,11 +248,12 @@ void kernel_main() {
         tk::copy_init(cb_ws);
         cb_wait_front(cb_ws, 1);
         copy_tile(cb_ws, 0, NC - 1);
-        mul_binary_tile_init();
-        for (uint32_t p = 0; p < H; ++p) {
-            if constexpr (ITER > 0) {
-                tk::mul_rows(p, NC - 1, p);
-            } else {
+        if constexpr (ITER > 0) {
+            silu_tile_init();
+            mgu_c::mul_w_rows<ITER, H, NC - 1>();
+        } else {
+            mul_binary_tile_init();
+            for (uint32_t p = 0; p < H; ++p) {
                 mul_binary_tile(p, NC - 1, p);
             }
         }
@@ -154,8 +267,12 @@ void kernel_main() {
         cb_push_back(cb_out, H);
         tk::pop(cb_ws, 1);
 
-        reconfig_data_format_srca(cb_ws, cb_w);
-        tk::mm_init_short(cb_x, cb_w, NC, 1, KT, KBLOCK);
+        if constexpr (!BIAS) {
+            if (u + 1u < units) {
+                reconfig_data_format_srca(cb_ws, cb_w);
+                tk::mm_init_short(cb_x, cb_w, NC, 1, KT, KBLOCK);
+            }
+        }
     }
     tk::pop(cb_x, KT);
 }

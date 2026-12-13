@@ -78,14 +78,15 @@ void kernel_main() {
     constexpr auto i_args = TensorAccessorArgs<h_args.next_compile_time_args_offset()>();
     constexpr auto s_args = TensorAccessorArgs<i_args.next_compile_time_args_offset()>();
 
-    constexpr uint32_t CH_PER_E = IT / KW;
+    constexpr uint32_t CH_PER_E = (IT + KW - 1u) / KW;
+    constexpr uint32_t TAIL_K = IT % KW;
     constexpr uint32_t G_TOT = K * CH_PER_E;
     constexpr uint32_t CH_TILES = KW * NC;
     constexpr uint32_t CH_BYTES = CH_TILES * TB;
     constexpr uint32_t W_BYTES = WCH * CH_BYTES;
     constexpr uint32_t X_BYTES = X_PAGES * mfast::BF_TILE;
     constexpr uint32_t TID0 = 1;
-    static_assert(IT % KW == 0 && K <= 16 && RING >= 1 && RING <= 4 && WCH >= RING + 1, "moe_fast_dn reader");
+    static_assert(KW >= 1 && KW <= IT && K <= 16 && RING >= 1 && RING <= 4 && WCH >= RING + 1, "moe_fast_dn reader");
 
     constexpr uint32_t cb_x = 0, cb_w = 1, cb_bscale = 6, cb_scr = 9;
 
@@ -116,7 +117,7 @@ void kernel_main() {
         mfast::zero_bytes(z, lbsc, ET * mfast::BF_TILE);
     }
     const uint32_t x_base = get_write_ptr(cb_x);
-    if constexpr (XROWS > 0) {
+    if constexpr (XROWS == 1) {
         mfast::zero_bytes(z, x_base, X_BYTES);
     }
     noc_async_read_barrier();
@@ -163,11 +164,12 @@ void kernel_main() {
 
         noc_async_read_set_trid(TID0 + ring_head);
         const uint32_t e = IDS32 ? ids32[s_cur] : ids16[s_cur];
+        const uint32_t ck = (TAIL_K != 0u && c_cur + 1u == CH_PER_E) ? TAIL_K : KW;
         const uint32_t src = dn_addr + e * estride + coff + c_cur * KW * ncols * TB;
         if (CONTIG && ncols == NC) {
-            mfast::read_dram_chunked<MAX_REQ>(bank, src, w_dst, CH_BYTES, vc);
+            mfast::read_dram_chunked<MAX_REQ>(bank, src, w_dst, ck * NC * TB, vc);
         } else {
-            for (uint32_t k = 0; k < KW; ++k) {
+            for (uint32_t k = 0; k < ck; ++k) {
                 if (ncols > 0) {
                     noc_async_read(
                         get_noc_addr_from_bank_id<true>(bank, src + k * ncols * TB),
@@ -176,20 +178,25 @@ void kernel_main() {
                         noc_index,
                         vc);
                 }
-                if (ncols < NC && mine < WCH) {
+            }
+            if (ncols < NC && mine < WCH) {
+                for (uint32_t k = 0; k < KW; ++k) {
                     mfast::zero_bytes(z, w_dst + (k * NC + ncols) * TB, (NC - ncols) * TB);
                 }
             }
         }
         ++mine;
 
+        uint32_t sq = s_cur;
+        uint32_t cq = c_cur;
         for (uint32_t q = 0; q < n; ++q) {
             uint32_t lq = x_wp + (x_inflight + q) * KW * mfast::BF_TILE;
             if (lq >= x_base + X_BYTES) {
                 lq -= X_BYTES;
             }
-            const uint32_t h_page0 = (g + q) * KW;
-            for (uint32_t k = 0; k < KW; ++k) {
+            const uint32_t ck_q = (TAIL_K != 0u && cq + 1u == CH_PER_E) ? TAIL_K : KW;
+            const uint32_t h_page0 = sq * IT + cq * KW;
+            for (uint32_t k = 0; k < ck_q; ++k) {
                 const uint64_t ha = mfast::next_h_addr<H_MODE>(h_page0 + k, h_addr, hb, hoff, h_acc);
                 const uint32_t dst = lq + k * mfast::BF_TILE;
                 if constexpr (XROWS > 0) {
@@ -198,6 +205,10 @@ void kernel_main() {
                 } else {
                     noc_async_read(ha, dst, mfast::BF_TILE);
                 }
+            }
+            if (++cq == CH_PER_E) {
+                cq = 0;
+                ++sq;
             }
         }
 
@@ -220,11 +231,8 @@ void kernel_main() {
             --ring_n;
         }
         g += n;
-        c_cur += n;
-        while (c_cur >= CH_PER_E) {
-            c_cur -= CH_PER_E;
-            ++s_cur;
-        }
+        s_cur = sq;
+        c_cur = cq;
     }
 
     noc_async_read_barrier();

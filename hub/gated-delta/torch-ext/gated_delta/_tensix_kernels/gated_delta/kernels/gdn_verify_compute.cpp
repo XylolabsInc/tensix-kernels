@@ -153,6 +153,13 @@ static_assert(F32S == 2 && SSM == 0, "KDA: F32S 2 (an fp32 state), not the SSM m
 constexpr bool KDA = false;
 #endif
 
+// The math thread waits for the SFPU to finish before an FPU op reads/writes its Dst tiles.
+ALWI void wait_sfpu() {
+#ifdef TRISC_MATH
+    TTI_STALLWAIT(ckernel::p_stall::STALL_CFG | ckernel::p_stall::STALL_MATH, ckernel::p_stall::WAIT_SFPU);
+#endif
+}
+
 // SSM: dt = max(dt, floor) in Dst (min(x, +inf) leaves it), over row 0 as the other gate ops (the items'
 // columns; the rest is read by nothing): the same SFPU function and LLK entry as clamp_tile, as gdn_compat.h's
 // *_rows; the whole tile when ITEM_ITER is 0, as they do.
@@ -380,6 +387,66 @@ GDN_COLD void gnorm_group(uint32_t Vt, uint32_t eps, uint32_t inv_v) {
 GDN_COLD void gates(bool raw) {
     constexpr uint32_t ONE = 0x3f800000u, THRESHOLD = 0x41a00000u;  // 1.0, 20.0 (torch's softplus)
     WAIT(cb_gab, 2);  // the a (or g) page, then the b (or beta) page
+    if constexpr (SSM) {
+        WAIT(cb_gd, 1);
+        WAIT(cb_gn, 1);
+        cb_reserve_back(cb_dec, 1);
+        cb_reserve_back(cb_bt, 1);
+        reconfig_data_format_srca(cb_gab);
+        gdn::copy_init(cb_gab);
+        tile_regs_acquire();
+        copy_tile(cb_gab, 0, 0);
+        reconfig_data_format_srca(cb_gd);
+        gdn::copy_init(cb_gd);
+        copy_tile(cb_gd, 0, 1);
+        add_binary_tile_init();
+        if constexpr (ITEM_ITER == 0) {
+            add_binary_tile(0, 1, 0);  // a + dt_bias
+        } else {
+            gdn::add_binary_rows<2>(0, 1, 0);
+        }
+        softplus_tile_init();
+        if constexpr (ITEM_ITER == 0) {
+            softplus_tile(0, ONE, ONE, THRESHOLD);
+        } else {
+            gdn::softplus_rows<2>(0, ONE, ONE, THRESHOLD);
+        }
+        dt_floor(0);  // Dst 0 = dt
+        wait_sfpu();
+        reconfig_data_format_srca(cb_gn);
+        gdn::copy_init(cb_gn);
+        copy_tile(cb_gn, 0, 1);
+        mul_binary_tile_init();
+        if constexpr (ITEM_ITER == 0) {
+            mul_binary_tile(0, 1, 1);  // Dst 1 = g = a_neg * dt
+        } else {
+            gdn::mul_binary_rows<2>(0, 1, 1);
+        }
+        tile_regs_commit();
+        tile_regs_wait();
+        pack_reconfig_data_format(cb_dec);
+        pack_tile(1, cb_dec);
+        pack_reconfig_data_format(cb_bt);
+        pack_tile(0, cb_bt);
+        tile_regs_release();
+        cb_push_back(cb_dec, 1);
+        cb_push_back(cb_bt, 1);
+        POP(cb_gab, 2);
+        POP(cb_gd, 1);
+        POP(cb_gn, 1);
+        // D per item, as the reader wrote it (cb_t1a), into the shifted CB (cb_t1b)
+        WAIT(cb_t1a, 1);
+        cb_reserve_back(cb_t1b, 1);
+        pack_reconfig_data_format(cb_t1b);
+        reconfig_data_format_srca(cb_t1a);
+        gdn::copy_init(cb_t1a);
+        tile_regs_acquire();
+        copy_tile(cb_t1a, 0, 0);
+        pack_group(1, cb_t1b);
+        cb_push_back(cb_t1b, 1);
+        POP(cb_t1a, 1);
+        return;
+    }
     if constexpr (!KDA) {  // KDA: no scalar g (the decay is per channel, made per item: kda_decay)
     cb_reserve_back(cb_dec, 1);
     pack_reconfig_data_format(cb_dec);
@@ -406,6 +473,7 @@ GDN_COLD void gates(bool raw) {
             gdn::softplus_rows<2>(0, ONE, ONE, THRESHOLD);
         }
         dt_floor(0);
+        wait_sfpu();
         reconfig_data_format_srca(cb_gn);
         gdn::copy_init(cb_gn);
         copy_tile(cb_gn, 0, 1);
@@ -416,7 +484,7 @@ GDN_COLD void gates(bool raw) {
             gdn::mul_binary_rows<2>(0, 1, 0);
         }
     }
-    if constexpr (!SSM && !F32S) {  // SSM, F32S: g; the row takes its exp per item over a whole tile
+    if constexpr (!F32S) {  // F32S: g; the row takes its exp per item over a whole tile
         exp_tile_init();
         if constexpr (ITEM_ITER == 0) {
             exp_tile(0);
@@ -426,7 +494,7 @@ GDN_COLD void gates(bool raw) {
     }
     pack_group(1, cb_dec);
     cb_push_back(cb_dec, 1);
-    if (raw && !SSM) {
+    if (raw) {
         POP(cb_gd, 1);
         POP(cb_gn, 1);
     }
@@ -437,54 +505,18 @@ GDN_COLD void gates(bool raw) {
     reconfig_data_format_srca(cb_gab);
     gdn::copy_init(cb_gab);
     tile_regs_acquire();
-    if constexpr (SSM) {
-        // dt = softplus(a + dt_bias): the decay's own first steps again (the same ops, the same values)
-        copy_tile(cb_gab, 0, 0);
-        reconfig_data_format_srca(cb_gd);
-        gdn::copy_init(cb_gd);
-        copy_tile(cb_gd, 0, 1);
-        add_binary_tile_init();
+    copy_tile(cb_gab, 1, 0);
+    if (raw) {
+        sigmoid_tile_init();
         if constexpr (ITEM_ITER == 0) {
-            add_binary_tile(0, 1, 0);
+            sigmoid_tile(0);
         } else {
-            gdn::add_binary_rows<2>(0, 1, 0);
-        }
-        softplus_tile_init();
-        if constexpr (ITEM_ITER == 0) {
-            softplus_tile(0, ONE, ONE, THRESHOLD);
-        } else {
-            gdn::softplus_rows<2>(0, ONE, ONE, THRESHOLD);
-        }
-        dt_floor(0);
-    } else {
-        copy_tile(cb_gab, 1, 0);
-        if (raw) {
-            sigmoid_tile_init();
-            if constexpr (ITEM_ITER == 0) {
-                sigmoid_tile(0);
-            } else {
-                gdn::sigmoid_rows<2>(0);
-            }
+            gdn::sigmoid_rows<2>(0);
         }
     }
     pack_group(1, cb_bt);
     cb_push_back(cb_bt, 1);
     POP(cb_gab, 2);
-    if constexpr (SSM) {
-        POP(cb_gd, 1);
-        POP(cb_gn, 1);
-        // D per item, as the reader wrote it (cb_t1a), into the shifted CB (cb_t1b)
-        WAIT(cb_t1a, 1);
-        cb_reserve_back(cb_t1b, 1);
-        pack_reconfig_data_format(cb_t1b);
-        reconfig_data_format_srca(cb_t1a);
-        gdn::copy_init(cb_t1a);
-        tile_regs_acquire();
-        copy_tile(cb_t1a, 0, 0);
-        pack_group(1, cb_t1b);
-        cb_push_back(cb_t1b, 1);
-        POP(cb_t1a, 1);
-    }
 }
 
 // SSM: n tiles of `in` copied to `o` as they are (in place of the L2 norm)
@@ -521,12 +553,16 @@ GDN_COLD void shift_up(uint32_t cb, uint32_t li) {
 // makes every element of the decay's tile the same value, so exp runs on one SFPU row a face (exp_first) and the
 // multiply loads that row once a face into a register for the face's 8 rows of each state tile (mul_dec).
 #ifdef TRISC_MATH
-template <int ITER>
-inline void mul_by_dec_face(const uint dst_in0, const uint dst_in1, const uint dst_out) {
-    constexpr uint dst_tile_size_sfpi = 32;  // SFPI address stride per Dst tile
-    const sfpi::vFloat dv = sfpi::dst_reg[dst_in1 * dst_tile_size_sfpi];
-    for (int d = 0; d < ITER; d++) {
-        sfpi::dst_reg[dst_out * dst_tile_size_sfpi] = sfpi::dst_reg[dst_in0 * dst_tile_size_sfpi] * dv;
+template <int M>
+inline void mul_by_dec_multi_face(const uint dst_s, const uint dst_d, const uint) {
+    constexpr uint T = 32;  // SFPI address stride per Dst tile
+    const sfpi::vFloat dv = sfpi::dst_reg[dst_d * T];
+#pragma GCC unroll 8
+    for (int d = 0; d < 8; d++) {
+#pragma GCC unroll 3
+        for (int m = 0; m < M; m++) {
+            sfpi::dst_reg[(dst_s + m) * T] = sfpi::dst_reg[(dst_s + m) * T] * dv;
+        }
         sfpi::dst_reg++;
     }
 }
@@ -540,28 +576,60 @@ ALWI void exp_dec(uint32_t idst) {
 #endif
 }
 ALWI void mul_dec_init() { mul_binary_tile_init(); }
-ALWI void mul_dec(uint32_t i0, uint32_t i1, uint32_t o) {
+ALWI void mul_dec_multi(uint32_t m) {
 #ifdef GDN_FULL_EXP
-    mul_binary_tile(i0, i1, o);
+    for (uint32_t d = 0; d < m; d++) {
+        mul_binary_tile(1 + d, 0, 1 + d);
+    }
 #else
-    MATH((GDN_BPARAMS((mul_by_dec_face<8>), i0, i1, o, RC)));
+    for (uint32_t off = 0; off < m; ) {
+        const uint32_t rem = m - off;
+        if (rem >= 3) {
+            MATH((GDN_BPARAMS((mul_by_dec_multi_face<3>), 1 + off, 0, 1 + off, RC)));
+            off += 3;
+        } else if (rem == 2) {
+            MATH((GDN_BPARAMS((mul_by_dec_multi_face<2>), 1 + off, 0, 1 + off, RC)));
+            off += 2;
+        } else {
+            MATH((GDN_BPARAMS((mul_by_dec_multi_face<1>), 1 + off, 0, 1 + off, RC)));
+            off += 1;
+        }
+    }
 #endif
 }
 
-// F32S pass 1: S_dec = exp(g) * S in Dst at fp32, DST - 1 tiles an acquire after the decay in Dst 0, which each
-// acquire makes itself (ones * g[0, 0] on the FPU, exp on one row a face): no copy of it. s_in consumed chunk by
-// chunk; S_dec packed to cb_sd (for the matmuls) and to cb_t16 (for pass 2). Then the next item's g to [0, 0].
+// F32S pass 1: S_dec = exp(g) * S in Dst at fp32, DST - 1 tiles an acquire after the decay in Dst 0.
+// When DST >= 4, exp(g) is computed once into cb_t1a (unpack-to-dest fp32) and reused across all chunks.
+// s_in consumed chunk by chunk; S_dec packed to cb_sd (for the matmuls) and to cb_t16 (for pass 2).
 __attribute__((noinline)) void sdec_f32(uint32_t s_in, uint32_t kv, bool next, uint32_t upi) {
     constexpr uint32_t SD = DST - 1;
+    if constexpr (DST >= 4) {
+        cb_reserve_back(cb_t1a, 1);
+        pack_reconfig_data_format(cb_t1a);
+        reconfig_data_format(cb_ones, cb_dec);
+        gdn::mul_bcast_scalar_init(cb_ones, cb_dec);
+        tile_regs_acquire();
+        mul_tiles_bcast_scalar(cb_ones, cb_dec, 0, 0, 0);
+        exp_dec(0);
+        pack_group(1, cb_t1a);
+        cb_push_back(cb_t1a, 1);
+        WAIT(cb_t1a, 1);
+    }
     cb_reserve_back(cb_sd, kv);
     pack_reconfig_data_format(cb_sd);  // cb_sd and cb_t16: fp32
     for (uint32_t t0 = 0; t0 < kv; t0 += SD) {
         const uint32_t m = (kv - t0 < SD) ? (kv - t0) : SD;
         tile_regs_acquire();
-        reconfig_data_format(cb_ones, cb_dec);
-        gdn::mul_bcast_scalar_init(cb_ones, cb_dec);
-        mul_tiles_bcast_scalar(cb_ones, cb_dec, 0, 0, 0);  // g everywhere (its tf32 read is relative to g)
-        exp_dec(0);
+        if constexpr (DST >= 4) {
+            reconfig_data_format_srca(cb_t1a);
+            gdn::copy_init(cb_t1a);
+            copy_tile(cb_t1a, 0, 0);
+        } else {
+            reconfig_data_format(cb_ones, cb_dec);
+            gdn::mul_bcast_scalar_init(cb_ones, cb_dec);
+            mul_tiles_bcast_scalar(cb_ones, cb_dec, 0, 0, 0);
+            exp_dec(0);
+        }
         reconfig_data_format_srca(s_in);
         gdn::copy_init(s_in);
         for (uint32_t d = 0; d < m; d++) {
@@ -569,9 +637,7 @@ __attribute__((noinline)) void sdec_f32(uint32_t s_in, uint32_t kv, bool next, u
         }
         POP(s_in, m);
         mul_dec_init();
-        for (uint32_t d = 0; d < m; d++) {
-            mul_dec(1 + d, 0, 1 + d);
-        }
+        mul_dec_multi(m);
         cb_reserve_back(cb_t16, m);
         tile_regs_commit();
         tile_regs_wait();
@@ -583,6 +649,9 @@ __attribute__((noinline)) void sdec_f32(uint32_t s_in, uint32_t kv, bool next, u
         }
         tile_regs_release();
         cb_push_back(cb_t16, m);
+    }
+    if constexpr (DST >= 4) {
+        POP(cb_t1a, 1);
     }
     cb_push_back(cb_sd, kv);
     if (next) {
@@ -634,13 +703,6 @@ __attribute__((noinline)) void snew_f32(uint32_t Vt, uint32_t kv, bool carry) {
     }
 }
 
-// The math thread waits for the SFPU to finish (an FPU op that reads its Dst tiles comes next).
-ALWI void wait_sfpu() {
-#ifdef TRISC_MATH
-    TTI_STALLWAIT(ckernel::p_stall::STALL_CFG | ckernel::p_stall::STALL_MATH, ckernel::p_stall::WAIT_SFPU);
-#endif
-}
-
 // F32S 2: the output o = q S' (in t4a) to cb_out, clamped in Dst to [-c, c] before the pack when CLIP is set.
 __attribute__((noinline)) void out_f32(uint32_t Vt) {
     cb_reserve_back(cb_out, Vt);
@@ -688,16 +750,28 @@ __attribute__((noinline)) void row_f32(uint32_t Kt, uint32_t Vt, uint32_t s_in, 
         POP(s_mm, kv);
     }
     {
-        DeviceZoneScopedN("V-dec");  // exp(g) as the FPU's scalar for exp(g) k S (its tf32 read touches v_new once)
+        DeviceZoneScopedN("V-dec");  // exp(g) for exp(g) k S (cb_qk) and fp32 state decay (cb_t1a when DST>=4)
         cb_reserve_back(cb_qk, 1);
+        if constexpr (DST >= 4) {
+            cb_reserve_back(cb_t1a, 1);
+        }
         pack_reconfig_data_format(cb_qk);
         reconfig_data_format(cb_ones, cb_dec);
         gdn::mul_bcast_scalar_init(cb_ones, cb_dec);
         tile_regs_acquire();
         mul_tiles_bcast_scalar(cb_ones, cb_dec, 0, 0, 0);
         exp_dec(0);
-        pack_group(1, cb_qk);
+        tile_regs_commit();
+        tile_regs_wait();
+        pack_tile(0, cb_qk);
+        if constexpr (DST >= 4) {
+            pack_tile(0, cb_t1a);
+        }
+        tile_regs_release();
         cb_push_back(cb_qk, 1);
+        if constexpr (DST >= 4) {
+            cb_push_back(cb_t1a, 1);
+        }
         WAIT(cb_qk, 1);
     }
     {
@@ -726,16 +800,25 @@ __attribute__((noinline)) void row_f32(uint32_t Kt, uint32_t Vt, uint32_t s_in, 
     }
     {
         DeviceZoneScopedN("V-Snew");  // S' = exp(g) S + k^T v_new in Dst at fp32, SD tiles an acquire
+        if constexpr (DST >= 4) {
+            WAIT(cb_t1a, 1);
+        }
         cb_reserve_back(cb_Sout, kv);
         cb_reserve_back(cb_sd, kv);
         pack_reconfig_data_format(cb_Sout);  // cb_Sout, cb_Sc and cb_sd: the state's format (gdn_verify.py)
         for (uint32_t t0 = 0; t0 < kv; t0 += SD) {
             const uint32_t m = (kv - t0 < SD) ? (kv - t0) : SD;
             tile_regs_acquire();
-            reconfig_data_format(cb_ones, cb_dec);
-            gdn::mul_bcast_scalar_init(cb_ones, cb_dec);
-            mul_tiles_bcast_scalar(cb_ones, cb_dec, 0, 0, 0);  // g everywhere
-            exp_dec(0);
+            if constexpr (DST >= 4) {
+                reconfig_data_format_srca(cb_t1a);
+                gdn::copy_init(cb_t1a);
+                copy_tile(cb_t1a, 0, 0);
+            } else {
+                reconfig_data_format(cb_ones, cb_dec);
+                gdn::mul_bcast_scalar_init(cb_ones, cb_dec);
+                mul_tiles_bcast_scalar(cb_ones, cb_dec, 0, 0, 0);  // g everywhere
+                exp_dec(0);
+            }
             reconfig_data_format_srca(s_in);
             gdn::copy_init(s_in);
             for (uint32_t d = 0; d < m; d++) {
@@ -746,9 +829,7 @@ __attribute__((noinline)) void row_f32(uint32_t Kt, uint32_t Vt, uint32_t s_in, 
                 cb_reserve_back(cb_Sc, m);
             }
             mul_dec_init();
-            for (uint32_t d = 0; d < m; d++) {
-                mul_dec(1 + d, 0, 1 + d);  // S_dec, fp32
-            }
+            mul_dec_multi(m);  // S_dec, fp32
             wait_sfpu();  // the matmul accumulates onto the SFPU's tiles
             reconfig_data_format(cb_dl, cb_kt);  // matmul: in0 -> srcB, in1 -> srcA
             gdn::mm_init(cb_kt, cb_dl, 0);
@@ -773,6 +854,9 @@ __attribute__((noinline)) void row_f32(uint32_t Kt, uint32_t Vt, uint32_t s_in, 
             if (carry) {
                 cb_push_back(cb_Sc, m);
             }
+        }
+        if constexpr (DST >= 4) {
+            POP(cb_t1a, 1);
         }
         cb_push_back(cb_Sout, kv);
         cb_push_back(cb_sd, kv);
@@ -1239,8 +1323,7 @@ __attribute__((noinline)) void row_ssm(uint32_t Kt, uint32_t Vt, uint32_t s_in, 
         gdn::mul_bcast_scalar_init(cb_ones, cb_dec);
         tile_regs_acquire();
         mul_tiles_bcast_scalar(cb_ones, cb_dec, 0, 0, 0);
-        exp_tile_init();
-        exp_tile(0);
+        exp_dec(0);
         pack_group(1, cb_dfull);
         cb_push_back(cb_dfull, 1);
         if (next) {
@@ -1293,10 +1376,8 @@ __attribute__((noinline)) void row_ssm(uint32_t Kt, uint32_t Vt, uint32_t s_in, 
             if (carry) {
                 cb_reserve_back(cb_Sc, m);
             }
-            mul_binary_tile_init();
-            for (uint32_t d = 0; d < m; d++) {
-                mul_binary_tile(1 + d, 0, 1 + d);  // S_dec, fp32
-            }
+            mul_dec_init();
+            mul_dec_multi(m);  // S_dec, fp32
 // Wait for the SFPU before the FPU matmul accumulates into the same Dst tiles.
 // The LLK does not insert this dependency between the two operations.
             wait_sfpu();
@@ -1414,35 +1495,63 @@ GDN_COLD void fold_conv() {
     }
     for (uint32_t t = 0; t < R && !(GDN_FOLD_SKIP & 4); t++) {
         DeviceZoneScopedN("V-ftok");
-        fold_binop(cb_w, 3, cb_in, t + 3, cb_fa, F_MUL);  // w3 * x_t
-        fold_binop(cb_w, 0, cb_in, t, cb_fb, F_MUL);      // w0 * w(t)
-        cb_wait_front(cb_fa, 1);
-        cb_wait_front(cb_fb, 1);
-        fold_binop(cb_fa, 0, cb_fb, 0, cb_fc, F_ADD);
-        gdn::pop(cb_fa, 1);
-        gdn::pop(cb_fb, 1);
-        fold_binop(cb_w, 1, cb_in, t + 1, cb_fa, F_MUL);  // w1 * w(t+1)
-        cb_wait_front(cb_fc, 1);
-        cb_wait_front(cb_fa, 1);
-        fold_binop(cb_fc, 0, cb_fa, 0, cb_fb, F_ADD);
-        gdn::pop(cb_fc, 1);
-        gdn::pop(cb_fa, 1);
-        fold_binop(cb_w, 2, cb_in, t + 2, cb_fa, F_MUL);  // w2 * w(t+2)
-        cb_wait_front(cb_fb, 1);
-        cb_wait_front(cb_fa, 1);
-        fold_binop(cb_fb, 0, cb_fa, 0, cb_fc, F_ADD);
-        gdn::pop(cb_fb, 1);
-        gdn::pop(cb_fa, 1);
-        cb_wait_front(cb_fc, 1);
-        uint32_t acc = cb_fc;
+        if constexpr (DST >= 4) {
+            cb_reserve_back(cb_co, 1);
+            pack_reconfig_data_format(cb_co);
+            reconfig_data_format(cb_w, cb_in);
+            gdn::mul_init(cb_w, cb_in);
+            tile_regs_acquire();
+            mul_tiles(cb_w, cb_in, 3, t + 3, 0);
+            mul_tiles(cb_w, cb_in, 0, t, 1);
+            mul_tiles(cb_w, cb_in, 1, t + 1, 2);
+            mul_tiles(cb_w, cb_in, 2, t + 2, 3);
+            add_binary_tile_init();
+            add_binary_tile(0, 1, 0);
+            add_binary_tile(0, 2, 0);
+            add_binary_tile(0, 3, 0);
 #if GDN_FOLD_BIAS
-        fold_binop(cb_fc, 0, cb_w, 4, cb_fa, F_ADD);
-        gdn::pop(cb_fc, 1);
-        cb_wait_front(cb_fa, 1);
-        acc = cb_fa;
+            wait_sfpu();
+            reconfig_data_format_srca(cb_w);
+            gdn::copy_init(cb_w);
+            copy_tile(cb_w, 4, 1);
+            add_binary_tile_init();
+            add_binary_tile(0, 1, 0);
 #endif
-        fold_silu(acc);
-        gdn::pop(acc, 1);
+            silu_tile_init();
+            silu_tile(0);
+            pack_group(1, cb_co);
+            cb_push_back(cb_co, 1);
+        } else {
+            fold_binop(cb_w, 3, cb_in, t + 3, cb_fa, F_MUL);  // w3 * x_t
+            fold_binop(cb_w, 0, cb_in, t, cb_fb, F_MUL);      // w0 * w(t)
+            cb_wait_front(cb_fa, 1);
+            cb_wait_front(cb_fb, 1);
+            fold_binop(cb_fa, 0, cb_fb, 0, cb_fc, F_ADD);
+            gdn::pop(cb_fa, 1);
+            gdn::pop(cb_fb, 1);
+            fold_binop(cb_w, 1, cb_in, t + 1, cb_fa, F_MUL);  // w1 * w(t+1)
+            cb_wait_front(cb_fc, 1);
+            cb_wait_front(cb_fa, 1);
+            fold_binop(cb_fc, 0, cb_fa, 0, cb_fb, F_ADD);
+            gdn::pop(cb_fc, 1);
+            gdn::pop(cb_fa, 1);
+            fold_binop(cb_w, 2, cb_in, t + 2, cb_fa, F_MUL);  // w2 * w(t+2)
+            cb_wait_front(cb_fb, 1);
+            cb_wait_front(cb_fa, 1);
+            fold_binop(cb_fb, 0, cb_fa, 0, cb_fc, F_ADD);
+            gdn::pop(cb_fb, 1);
+            gdn::pop(cb_fa, 1);
+            cb_wait_front(cb_fc, 1);
+            uint32_t acc = cb_fc;
+#if GDN_FOLD_BIAS
+            fold_binop(cb_fc, 0, cb_w, 4, cb_fa, F_ADD);
+            gdn::pop(cb_fc, 1);
+            cb_wait_front(cb_fa, 1);
+            acc = cb_fa;
+#endif
+            fold_silu(acc);
+            gdn::pop(acc, 1);
+        }
     }
     gdn::pop(cb_in, GDN_FOLD_WP);
     gdn::pop(cb_w, GDN_FOLD_WT);

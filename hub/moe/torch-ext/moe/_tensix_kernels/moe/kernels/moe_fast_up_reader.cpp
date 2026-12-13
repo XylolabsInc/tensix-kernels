@@ -138,12 +138,12 @@ void kernel_main() {
 
     noc_async_read_set_trid(6);
     if constexpr (X_INCR) {
-        if constexpr (XROWS > 0) {
+        if constexpr (XROWS == 1) {
             mup::zero_bytes(z, lx, KW * mup::BF_TILE);
         }
-    } else if constexpr (XROWS > 0) {
+    } else if constexpr (XROWS == 1) {
         mup::zero_bytes(z, lx, KT * mup::BF_TILE);
-    } else {
+    } else if constexpr (XROWS == 0) {
         for (uint32_t k = 0; k < KT; ++k) {
             const uint64_t xa = mup::next_x_addr<X_MODE>(k, x_addr, xb, xoff, x_acc);
             noc_async_read(xa, lx + k * mup::BF_TILE, mup::BF_TILE);
@@ -153,6 +153,7 @@ void kernel_main() {
     while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
     }
     noc_async_read_barrier_with_trid(5);
+    invalidate_l1_cache();
 
     volatile tt_l1_ptr uint16_t* ids16 = reinterpret_cast<volatile tt_l1_ptr uint16_t*>(scr);
     volatile tt_l1_ptr uint32_t* ids32 = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(scr);
@@ -183,9 +184,11 @@ void kernel_main() {
     cb_push_back(cb_meta, 1);
 
     if constexpr (!X_INCR) {
-        while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
+        if constexpr (XROWS != 2) {
+            while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
+            }
+            noc_async_read_barrier_with_trid(6);
         }
-        noc_async_read_barrier_with_trid(6);
         if constexpr (XROWS > 0) {
             noc_async_read_set_trid(6);
             for (uint32_t k = 0; k < KT; ++k) {
@@ -200,6 +203,7 @@ void kernel_main() {
     while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
     }
     noc_async_read_barrier_with_trid(7);
+    invalidate_l1_cache();
     if constexpr (!X_INCR) {
         if constexpr (XROWS > 0) {
             noc_async_read_barrier_with_trid(6);
@@ -254,9 +258,11 @@ void kernel_main() {
                 if (wi == 0u) {
                     const uint32_t k0 = c * KW;
                     if constexpr (XROWS > 0) {
-                        while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
+                        if constexpr (XROWS == 1) {
+                            while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
+                            }
+                            noc_async_read_barrier_with_trid(6);
                         }
-                        noc_async_read_barrier_with_trid(6);
                         noc_async_read_set_trid(6);
                         for (uint32_t k = 0; k < KW; ++k) {
                             const uint64_t xa = mup::next_x_addr<X_MODE>(k0 + k, x_addr, xb, xoff, x_acc);
@@ -268,9 +274,11 @@ void kernel_main() {
                         }
                         noc_async_read_barrier_with_trid(6);
                         cb_push_back(cb_x, KW);
-                        if (c + 1u < CHUNKS) {
-                            noc_async_read_set_trid(6);
-                            mup::zero_bytes(z, lx + (k0 + KW) * mup::BF_TILE, KW * mup::BF_TILE);
+                        if constexpr (XROWS == 1) {
+                            if (c + 1u < CHUNKS) {
+                                noc_async_read_set_trid(6);
+                                mup::zero_bytes(z, lx + (k0 + KW) * mup::BF_TILE, KW * mup::BF_TILE);
+                            }
                         }
                     } else {
                         noc_async_read_set_trid(6);

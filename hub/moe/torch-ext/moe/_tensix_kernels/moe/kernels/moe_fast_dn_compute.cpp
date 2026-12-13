@@ -23,10 +23,17 @@ void kernel_main() {
     constexpr bool HAS_RES = get_compile_time_arg_val(7) != 0;
     constexpr bool HAS_BIAS = get_compile_time_arg_val(8) != 0;
     constexpr uint32_t ET = get_compile_time_arg_val(9);
+    constexpr uint32_t IT = get_compile_time_arg_val(10);
+    constexpr uint32_t CH_PER_E = (IT > 0u) ? ((IT + KW - 1u) / KW) : (KTOT / KW);
+    constexpr uint32_t TAIL_K = (IT > 0u) ? (IT % KW) : 0u;
+    constexpr uint32_t K = (IT > 0u) ? (KTOT / IT) : 1u;
     static_assert(KBLOCK <= 1, "moe_fast_dn: KBLOCK is 0 or 1");
-    static_assert(KTOT % KW == 0 && NC <= (FULL ? 8 : 4), "moe_fast_dn: blocks");
+    static_assert(
+        (TAIL_K == 0u || !DYN) && (IT == 0u ? (KTOT % KW == 0u) : (KTOT % IT == 0u && KW >= 1u && KW <= IT)) &&
+            NC <= (FULL ? 8 : 4),
+        "moe_fast_dn: blocks");
 
-    uint32_t chunks = KTOT / KW;
+    uint32_t chunks = (IT > 0u) ? (K * CH_PER_E) : (KTOT / KW);
     if constexpr (DYN) {
         cb_wait_front(cb_meta, 1);
         chunks = read_tile_value(cb_meta, 0, 0);
@@ -45,12 +52,23 @@ void kernel_main() {
         reconfig_data_format_srca(cb_res, cb_w);
         tk::mm_init_short(cb_x, cb_w, NC, 1, KW, KBLOCK);
     }
+    uint32_t c_e = 0;
     for (uint32_t c = 0; c < chunks; ++c) {
         const uint32_t cw = (SPLIT && tk::split_writer<SPLIT_ARG>(c)) ? cb_w2 : cb_w;
         cb_wait_front(cb_x, KW);
         cb_wait_front(cw, KW * NC);
-        for (uint32_t k = 0; k < KW; ++k) {
-            matmul_block(cb_x, cw, k, k * NC, 0, KBLOCK, NC, 1, KW);
+        if constexpr (TAIL_K == 0u) {
+            for (uint32_t k = 0; k < KW; ++k) {
+                matmul_block(cb_x, cw, k, k * NC, 0, KBLOCK, NC, 1, KW);
+            }
+        } else {
+            const uint32_t ck = (c_e + 1u == CH_PER_E) ? TAIL_K : KW;
+            for (uint32_t k = 0; k < ck; ++k) {
+                matmul_block(cb_x, cw, k, k * NC, 0, KBLOCK, NC, 1, KW);
+            }
+            if (++c_e == CH_PER_E) {
+                c_e = 0;
+            }
         }
         tk::pop(cw, KW * NC);
         tk::pop(cb_x, KW);

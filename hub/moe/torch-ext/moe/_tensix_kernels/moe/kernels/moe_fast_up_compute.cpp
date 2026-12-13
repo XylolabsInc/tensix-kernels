@@ -13,18 +13,52 @@
 #include "api/compute/eltwise_unary/eltwise_unary.h"
 #include "api/compute/eltwise_unary/binop_with_scalar.h"
 
+#ifdef TRISC_MATH
+namespace ckernel::sfpu {
+
+template <int ITER>
+inline void mup_relu2_mul_s_face(uint32_t sg, uint32_t wb) {
+    constexpr uint T = 32;
+    const sfpi::vFloat w = Converter::as_float(wb);
+#pragma GCC unroll 4
+    for (int d = 0; d < ITER; ++d) {
+        {
+            sfpi::vFloat x = sfpi::dst_reg[0];
+            v_if(x < 0.0f) { x = 0.0f; }
+            v_endif;
+            sfpi::dst_reg[0] = (x * x) * w;
+        }
+        if (sg >= 2u) {
+            sfpi::vFloat x = sfpi::dst_reg[1 * T];
+            v_if(x < 0.0f) { x = 0.0f; }
+            v_endif;
+            sfpi::dst_reg[1 * T] = (x * x) * w;
+        }
+        if (sg >= 3u) {
+            sfpi::vFloat x = sfpi::dst_reg[2 * T];
+            v_if(x < 0.0f) { x = 0.0f; }
+            v_endif;
+            sfpi::dst_reg[2 * T] = (x * x) * w;
+        }
+        if (sg >= 4u) {
+            sfpi::vFloat x = sfpi::dst_reg[3 * T];
+            v_if(x < 0.0f) { x = 0.0f; }
+            v_endif;
+            sfpi::dst_reg[3 * T] = (x * x) * w;
+        }
+        sfpi::dst_reg++;
+    }
+}
+
+}  // namespace ckernel::sfpu
+#endif
+
 namespace mup_c {
 
 template <int ITER>
-ALWI void mul_s_rows([[maybe_unused]] uint32_t d, [[maybe_unused]] uint32_t w_bits) {
-    MATH(SFPU_UNARY_CALL(
-        DST_SYNC_MODE,
-        DST_ACCUM_MODE,
-        calculate_binop_with_scalar,
-        (APPROX, MUL_UNARY, ITER, DST_ACCUM_MODE),
-        d,
-        ckernel::VectorMode::R,
-        w_bits));
+ALWI void relu2_mul_s_rows([[maybe_unused]] uint32_t sg, [[maybe_unused]] uint32_t wb) {
+    MATH((_llk_math_eltwise_unary_sfpu_params_(
+        ckernel::sfpu::mup_relu2_mul_s_face<ITER>, 0, ckernel::VectorMode::R, sg, wb)));
 }
 
 }  // namespace mup_c
@@ -103,15 +137,8 @@ void kernel_main() {
             }
             cb_pop_front(cw, KW * NC);
         }
-        silu_tile_init();
-        for (uint32_t p = 0; p < sg; ++p) {
-            tk::relu2_rows<ITER>(p);
-        }
         binop_with_scalar_tile_init();
-        const uint32_t wb = w_bits[u];
-        for (uint32_t p = 0; p < sg; ++p) {
-            mup_c::mul_s_rows<ITER>(p, wb);
-        }
+        mup_c::relu2_mul_s_rows<ITER>(sg, w_bits[u]);
         tile_regs_commit();
         tile_regs_wait();
         cb_reserve_back(cb_out, sg);

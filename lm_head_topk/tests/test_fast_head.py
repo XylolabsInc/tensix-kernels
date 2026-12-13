@@ -15,7 +15,7 @@ ttnn = pytest.importorskip("ttnn")
 from lm_head_topk import fast_head  # noqa: E402
 
 
-@pytest.mark.parametrize("sbw,cpb,kw,xrows", [(4, 2, 4, 0), (8, 1, 8, 1)])
+@pytest.mark.parametrize("sbw,cpb,kw,xrows", [(4, 2, 4, 0), (8, 1, 8, 1), (4, 2, 4, 2)])
 def test_fast_head_matches_exact_bf16_argmax(device, sbw, cpb, kw, xrows):
     torch.manual_seed(17 + sbw * 3 + cpb)
     dim = 256

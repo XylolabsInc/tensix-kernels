@@ -91,10 +91,12 @@ void kernel_main() {
     const uint32_t lx = get_write_ptr(cb_x);
     noc_async_read_set_trid(7);
     if constexpr (XROWS > 0) {
-        fhead::zero_bytes(get_noc_addr(MEM_ZEROS_BASE), lx, KT * fhead::BF_TILE);
-        while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
+        if constexpr (XROWS == 1) {
+            fhead::zero_bytes(get_noc_addr(MEM_ZEROS_BASE), lx, KT * fhead::BF_TILE);
+            while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
+            }
+            noc_async_read_barrier_with_trid(7);
         }
-        noc_async_read_barrier_with_trid(7);
         for (uint32_t k = 0; k < KT; ++k) {
             const uint64_t xa = x_acc.get_noc_addr(k);
             noc_async_read(xa, lx + k * fhead::BF_TILE, 32);

@@ -177,12 +177,12 @@ void kernel_main() {
         }
     }
     if constexpr (X_INCR) {
-        if constexpr (XROWS > 0) {
+        if constexpr (XROWS == 1) {
             mfast::zero_bytes(z, lx, KW * mfast::BF_TILE);
         }
-    } else if constexpr (XROWS > 0) {
+    } else if constexpr (XROWS == 1) {
         mfast::zero_bytes(z, lx, KT * mfast::BF_TILE);
-    } else {
+    } else if constexpr (XROWS == 0) {
         for (uint32_t k = 0; k < KT; ++k) {
             const uint64_t xa = mfast::next_x_addr<X_MODE>(k, x_addr, xb, xoff, x_acc);
             noc_async_read(xa, lx + k * mfast::BF_TILE, mfast::BF_TILE);
@@ -192,6 +192,7 @@ void kernel_main() {
     while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
     }
     noc_async_read_barrier_with_trid(5);
+    invalidate_l1_cache();
 
     volatile tt_l1_ptr uint16_t* ids16 = reinterpret_cast<volatile tt_l1_ptr uint16_t*>(scr);
     volatile tt_l1_ptr uint32_t* ids32 = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(scr);
@@ -276,9 +277,11 @@ void kernel_main() {
     };
 
     if constexpr (!X_INCR) {
-        while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
+        if constexpr (!COMPACT || BIAS || XROWS != 2) {
+            while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
+            }
+            noc_async_read_barrier_with_trid(6);
         }
-        noc_async_read_barrier_with_trid(6);
         if constexpr (XROWS > 0) {
             noc_async_read_set_trid(6);
             for (uint32_t k = 0; k < KT; ++k) {
@@ -291,6 +294,7 @@ void kernel_main() {
         while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
         }
         noc_async_read_barrier_with_trid(7);
+        invalidate_l1_cache();
         if constexpr (XROWS > 0) {
             noc_async_read_barrier_with_trid(6);
         }
@@ -319,6 +323,7 @@ void kernel_main() {
             while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
             }
             noc_async_read_barrier_with_trid(7);
+            invalidate_l1_cache();
             for (uint32_t wi = 0; wi < my_total; ++wi) {
                 unpack_bias(wi);
             }
@@ -327,6 +332,7 @@ void kernel_main() {
         while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
         }
         noc_async_read_barrier_with_trid(7);
+        invalidate_l1_cache();
         if constexpr (BIAS) {
             issue_bias_read(0u);
         }
@@ -421,7 +427,7 @@ void kernel_main() {
             if constexpr (X_INCR) {
                 if (c == 0u) {
                     if (wi == 0u) {
-                        if constexpr (!COMPACT || BIAS || XROWS > 0) {
+                        if constexpr (!COMPACT || BIAS || XROWS == 1) {
                             while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
                             }
                             noc_async_read_barrier_with_trid(6);
@@ -444,6 +450,7 @@ void kernel_main() {
                             while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
                             }
                             noc_async_read_barrier_with_trid(7);
+                            invalidate_l1_cache();
                             unpack_bias(0u);
                             if (1u < my_total) {
                                 issue_bias_read(1u);
@@ -454,6 +461,7 @@ void kernel_main() {
                         }
                         noc_async_read_barrier_with_trid(6);
                         noc_async_read_barrier_with_trid(7);
+                        invalidate_l1_cache();
                         unpack_bias(wi);
                         if (wi + 1u < my_total) {
                             issue_bias_read(wi + 1u);
@@ -466,10 +474,12 @@ void kernel_main() {
                 if (wi == 0u) {
                     const uint32_t k0 = c * KW;
                     if constexpr (XROWS > 0) {
-                        if (c > 0u) {
-                            while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
+                        if constexpr (XROWS == 1) {
+                            if (c > 0u) {
+                                while (!noc_cmd_buf_ready(noc_index, read_cmd_buf)) {
+                                }
+                                noc_async_read_barrier_with_trid(6);
                             }
-                            noc_async_read_barrier_with_trid(6);
                         }
                         noc_async_read_set_trid(6);
                         for (uint32_t k = 0; k < KW; ++k) {
@@ -482,15 +492,22 @@ void kernel_main() {
                         }
                         noc_async_read_barrier_with_trid(6);
                         cb_push_back(cb_x, KW);
-                        if (c + 1u < CHUNKS || (BIAS && c == 0u && 1u < my_total)) {
-                            noc_async_read_set_trid(6);
-                            if (c + 1u < CHUNKS) {
-                                mfast::zero_bytes(z, lx + (k0 + KW) * mfast::BF_TILE, KW * mfast::BF_TILE);
-                            }
-                            if constexpr (BIAS) {
-                                if (c == 0u && 1u < my_total) {
-                                    mfast::zero_bytes(z, lb_base + NC * mfast::BF_TILE, NC * mfast::BF_TILE);
+                        if constexpr (XROWS == 1) {
+                            if (c + 1u < CHUNKS || (BIAS && c == 0u && 1u < my_total)) {
+                                noc_async_read_set_trid(6);
+                                if (c + 1u < CHUNKS) {
+                                    mfast::zero_bytes(z, lx + (k0 + KW) * mfast::BF_TILE, KW * mfast::BF_TILE);
                                 }
+                                if constexpr (BIAS) {
+                                    if (c == 0u && 1u < my_total) {
+                                        mfast::zero_bytes(z, lb_base + NC * mfast::BF_TILE, NC * mfast::BF_TILE);
+                                    }
+                                }
+                            }
+                        } else if constexpr (BIAS) {
+                            if (c == 0u && 1u < my_total) {
+                                noc_async_read_set_trid(6);
+                                mfast::zero_bytes(z, lb_base + NC * mfast::BF_TILE, NC * mfast::BF_TILE);
                             }
                         }
                     } else {

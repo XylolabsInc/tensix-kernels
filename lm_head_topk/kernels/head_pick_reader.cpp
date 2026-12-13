@@ -70,8 +70,8 @@ void kernel_main() {
     }
     noc_async_read_barrier();
     invalidate_l1_cache();
-    uint32_t key[TOP], cid[TOP];
-    uint32_t n = 0;  // candidates held, in decreasing key order
+    uint32_t key[TOP], cid[TOP], ord[TOP];
+    uint32_t n = 0, seq = 0, min_i = 0, min_k = 0xFFFFFFFFu, min_ord = 0;
     for (uint32_t p = 0; p < NREC; ++p) {
         volatile tt_l1_ptr uint32_t* w = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(scr + p * STRIDE);
         for (uint32_t s = 0; s < K; ++s) {
@@ -80,17 +80,50 @@ void kernel_main() {
             if (kk == 0 || id >= VOCAB) {
                 continue;  // an empty slot (or an id past the table: never read)
             }
-            if (n == TOP && kk <= key[TOP - 1]) {
+            if (n < TOP) {
+                key[n] = kk;
+                cid[n] = id;
+                ord[n] = seq;
+                if (kk < min_k || (kk == min_k && seq > min_ord)) {
+                    min_k = kk;
+                    min_ord = seq;
+                    min_i = n;
+                }
+                ++n;
+                ++seq;
                 continue;
             }
-            uint32_t at = n < TOP ? n++ : TOP - 1;  // the slot it takes, then moved up past the smaller keys
-            while (at > 0 && key[at - 1] < kk) {
-                key[at] = key[at - 1];
-                cid[at] = cid[at - 1];
-                --at;
+            if (kk <= min_k) {
+                continue;
             }
-            key[at] = kk;
-            cid[at] = id;
+            key[min_i] = kk;
+            cid[min_i] = id;
+            ord[min_i] = seq++;
+            min_i = 0;
+            min_k = key[0];
+            min_ord = ord[0];
+            for (uint32_t j = 1; j < TOP; ++j) {
+                if (key[j] < min_k || (key[j] == min_k && ord[j] > min_ord)) {
+                    min_i = j;
+                    min_k = key[j];
+                    min_ord = ord[j];
+                }
+            }
+        }
+    }
+    if (n > 1) {
+        uint32_t best_i = 0;
+        for (uint32_t j = 1; j < n; ++j) {
+            if (key[j] > key[best_i] || (key[j] == key[best_i] && ord[j] < ord[best_i])) {
+                best_i = j;
+            }
+        }
+        if (best_i != 0) {
+            const uint32_t tk = key[0], tc = cid[0];
+            key[0] = key[best_i];
+            cid[0] = cid[best_i];
+            key[best_i] = tk;
+            cid[best_i] = tc;
         }
     }
 
