@@ -392,7 +392,7 @@ def _choose_config(device, packed, m_rows, has_res, out32, cpb, kw, ring, share,
 
     l1_limit = _l1_limit(device)
     max_n_sb = math.ceil(bank_nsb / cpb)
-    x_stream = 0 if (mt == 1 and max_n_sb > 1 and kt * BF_TILE <= l1_limit) else 1
+    x_stream = 1
 
     def _l1_bytes(r_, kw_, xs_):
         ch_ = kt // kw_
@@ -406,7 +406,7 @@ def _choose_config(device, packed, m_rows, has_res, out32, cpb, kw, ring, share,
         return bx + bw + br + bo, wch_, xch_, out_d_
 
     # Step down x_stream / ring / kw if needed to fit L1
-    cur_ring = max(1, min(int(ring), 6))
+    cur_ring = max(1, min(int((1 if mt == 1 else 3) if ring is None else ring), 6))
     cur_kw = kw
     cur_xs = x_stream
     tot, wch, xch, out_d = _l1_bytes(cur_ring, cur_kw, cur_xs)
@@ -814,7 +814,7 @@ def matmul(
     out=None,
     cpb=None,
     kw=None,
-    ring=3,
+    ring=None,
     share=0.50,
     max_req=16384,
     xrows=None,
@@ -1036,8 +1036,9 @@ def matmul(
             if has_scale:
                 cbs.append(_cb(crs, 5, ttnn.bfloat16, BF_TILE, 1))
 
+            x_dram = int(x4.memory_config().buffer_type == ttnn.BufferType.DRAM)
             ct_r = (
-                [kt, use_kw, sbw, mt, tb, sa, use_ring, wch, max_req, x_stream, xrows, xch, int(has_scale)]
+                [kt, use_kw, sbw, mt, tb, sa, use_ring, wch, max_req, x_stream, xrows, xch, int(has_scale), x_dram]
                 + list(ttnn.TensorAccessorArgs(x4).get_compile_time_args())
                 + list(ttnn.TensorAccessorArgs(sc_t).get_compile_time_args())
             )

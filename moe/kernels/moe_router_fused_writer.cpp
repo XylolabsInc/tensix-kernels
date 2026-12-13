@@ -64,7 +64,8 @@ void kernel_main() {
     constexpr bool NORM = get_compile_time_arg_val(13) != 0;
     constexpr uint32_t SCALE_Q30 = get_compile_time_arg_val(14);
     constexpr bool HAS_SCORE_BIAS = get_compile_time_arg_val(15) != 0;
-    constexpr auto i_args = TensorAccessorArgs<16>();
+    constexpr uint32_t FIXED_ONES = get_compile_time_arg_val(16);
+    constexpr auto i_args = TensorAccessorArgs<17>();
     constexpr auto w_args = TensorAccessorArgs<i_args.next_compile_time_args_offset()>();
     constexpr auto b_args = TensorAccessorArgs<w_args.next_compile_time_args_offset()>();
     constexpr auto sb_args = TensorAccessorArgs<b_args.next_compile_time_args_offset()>();
@@ -557,6 +558,13 @@ void kernel_main() {
         if constexpr (HAS_SLOT) {
             oi[K] = static_cast<uint16_t>(SLOT_ID);
             ow[K] = moe_rf::q30_to_bf16(moe_rf::sigmoid_q30(moe_rf::to_q32(slot_bits)));
+        }
+        if constexpr (FIXED_ONES > 0) {
+            constexpr uint32_t BASE_OUT = K + (HAS_SLOT ? 1u : 0u);
+            for (uint32_t f = 0; f < FIXED_ONES; ++f) {
+                oi[BASE_OUT + f] = static_cast<uint16_t>(E + f);
+                ow[BASE_OUT + f] = 0x3F80u;
+            }
         }
         asm volatile("fence" ::: "memory");
 

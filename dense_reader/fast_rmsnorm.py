@@ -412,7 +412,7 @@ def rms_norm_multi(
     )
 
 
-def gated_group_rmsnorm(y, z, weight, groups, eps=1e-5, *, memory_config=None, one_read=True):
+def gated_group_rmsnorm(y, z, weight, groups, eps=1e-5, *, memory_config=None, one_read=True, z_col=0):
     """Single-row decode gated group RMSNorm: bf16(rmsnorm_g(y * silu(z), eps) * weight).
 
     Splits the K columns across `groups` independent compute cores (one group of TG tiles per core,
@@ -422,8 +422,11 @@ def gated_group_rmsnorm(y, z, weight, groups, eps=1e-5, *, memory_config=None, o
     device = y.device()
     y_shape = tuple(int(d) for d in y.shape)
     K = y_shape[-1]
-    if y_shape[-2] != 1 or int(z.shape[-2]) != 1 or int(z.shape[-1]) < K or int(z.shape[-1]) % TILE != 0:
-        raise ValueError(f"gated_group_rmsnorm: mismatched shapes y={y.shape}, z={z.shape}")
+    z_col = int(z_col)
+    if z_col < 0:
+        raise ValueError(f"gated_group_rmsnorm: z_col must be >= 0, got {z_col}")
+    if y_shape[-2] != 1 or int(z.shape[-2]) != 1 or int(z.shape[-1]) < z_col * TILE + K or int(z.shape[-1]) % TILE != 0:
+        raise ValueError(f"gated_group_rmsnorm: mismatched shapes y={y.shape}, z={z.shape}, z_col={z_col}")
     if int(weight.shape[-1]) != K:
         raise ValueError(f"gated_group_rmsnorm: weight width {weight.shape[-1]} != K={K}")
     if groups < 1 or K % (groups * TILE) != 0:
@@ -483,6 +486,7 @@ def gated_group_rmsnorm(y, z, weight, groups, eps=1e-5, *, memory_config=None, o
         out_dram,
         use_one_read,
         int(z.shape[-1]),
+        z_col,
     )
     prog = _PROGRAMS.get(key)
     if prog is None:
@@ -506,7 +510,7 @@ def gated_group_rmsnorm(y, z, weight, groups, eps=1e-5, *, memory_config=None, o
         rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
         for g, c in enumerate(coords):
             base_t = g * tg
-            rd[c.x][c.y] = [y_addr, z_addr, base_t]
+            rd[c.x][c.y] = [y_addr, z_addr, base_t, base_t + z_col]
             cp[c.x][c.y] = [eps_b, inv_g_b]
             wr[c.x][c.y] = [out_addr, base_t, w_addr]
 

@@ -165,6 +165,7 @@ def moe_router_fused(
     scale=1.0,
     banks=None,
     cores_per_bank=2,
+    fixed_ones=0,
 ):
     """Fused Split-K decode router: computes logits = x @ W_sk in FP32, selects top-k experts (ties to lower ID),
     computes Q30 softmax weights (+ optional slot k = (slot_id, sigmoid_q30(logit[e]))), and writes ids_out (uint16)
@@ -175,9 +176,12 @@ def moe_router_fused(
     if not 1 <= K <= 15:
         raise ValueError(f"moe_router_fused: k={K} must be in 1..15")
     has_slot = slot_id is not None
-    k_eff = K + (1 if has_slot else 0)
+    fixed_ones = int(fixed_ones)
+    if fixed_ones < 0:
+        raise ValueError(f"moe_router_fused: fixed_ones must be >= 0, got {fixed_ones}")
+    k_eff = K + (1 if has_slot else 0) + fixed_ones
     if k_eff > 16:
-        raise ValueError(f"moe_router_fused: k + shared slot = {k_eff} exceeds 16")
+        raise ValueError(f"moe_router_fused: k + shared slots = {k_eff} exceeds 16")
     if has_slot and not 0 <= int(slot_id) < (1 << 16):
         raise ValueError(f"moe_router_fused: slot_id={slot_id} out of uint16 range")
     if cores_per_bank < 1:
@@ -351,6 +355,7 @@ def moe_router_fused(
         scale_q30,
         int(has_score_bias),
         str(score_bias.memory_config()) if has_score_bias else "",
+        fixed_ones,
     )
     prog = _PROGRAMS.get(key)
     if prog is None:
@@ -402,6 +407,7 @@ def moe_router_fused(
             int(bool(norm)),
             scale_q30,
             int(has_score_bias),
+            fixed_ones,
             *ttnn.TensorAccessorArgs(ids_out).get_compile_time_args(),
             *ttnn.TensorAccessorArgs(w_out).get_compile_time_args(),
             *ttnn.TensorAccessorArgs(bias if has_bias else ids_out).get_compile_time_args(),

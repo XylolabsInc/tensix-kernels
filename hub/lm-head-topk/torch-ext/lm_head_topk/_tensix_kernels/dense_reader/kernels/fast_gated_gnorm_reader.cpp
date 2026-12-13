@@ -2,8 +2,8 @@
 // Copyright 2026 Xylolabs
 //
 // Reader of dense_reader/fast_rmsnorm.py (gated_group_rmsnorm): single-row decode gated group
-// RMSNorm over [1, 1, 1, K] BF16 TILE inputs y and z split across G independent cores (BRISC
-// reads y and z on NOC0 while NCRISC reads gamma w on NOC1 with zero-modulo bank stepping).
+// RMSNorm over [1, 1, 1, K] BF16 TILE inputs y and z split across G independent cores. Uses
+// direct-to-CB NOC reads when y or z resides in L1 (avoiding intermediate scratch copies).
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
@@ -16,6 +16,25 @@ inline void zero_bytes(uint64_t z, uint32_t dst, uint32_t bytes) {
     for (uint32_t off = 0; off < bytes; off += MEM_ZEROS_SIZE) {
         const uint32_t n = (bytes - off < MEM_ZEROS_SIZE) ? (bytes - off) : MEM_ZEROS_SIZE;
         noc_async_read(z, dst + off, n);
+    }
+}
+
+FORCE_INLINE void zero_tail_rows(uint64_t z, uint32_t base, uint32_t valid_rows, uint32_t n_tiles) {
+    const uint32_t rem = valid_rows & 31u;
+    if (rem == 0) {
+        return;
+    }
+    const uint32_t tb = base + (n_tiles - 1u) * BF_TILE;
+    if (rem < 16u) {
+        const uint32_t top_bytes = (16u - rem) * 32u;
+        zero_bytes(z, tb + rem * 32u, top_bytes);
+        zero_bytes(z, tb + 512u + rem * 32u, top_bytes);
+        zero_bytes(z, tb + 1024u, 1024u);
+    } else {
+        const uint32_t fr = rem - 16u;
+        const uint32_t bot_bytes = (16u - fr) * 32u;
+        zero_bytes(z, tb + 1024u + fr * 32u, bot_bytes);
+        zero_bytes(z, tb + 1536u + fr * 32u, bot_bytes);
     }
 }
 
@@ -44,7 +63,7 @@ inline void scatter_rows(uint32_t lscr, uint32_t lp, uint32_t tg) {
         const uint32_t fl = (r < 16u) ? 0u : 2u;
         const uint32_t fr = r & 15u;
         const uint32_t off_l = pt * BF_TILE + fl * 512u + fr * 32u;
-        const uint32_t off_r = pt * BF_TILE + (fl + 1u) * 512u + fr * 32u;
+        const uint32_t off_r = off_l + 512u;
         const tt_l1_ptr uint32_t* sl = reinterpret_cast<const tt_l1_ptr uint32_t*>(lscr + t * STRIDE);
         const tt_l1_ptr uint32_t* sr = reinterpret_cast<const tt_l1_ptr uint32_t*>(lscr + t * STRIDE + R_OFF);
         tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(lp + off_l);
@@ -65,6 +84,8 @@ void kernel_main() {
     constexpr bool Y_DRAM = get_compile_time_arg_val(2) != 0;
     constexpr bool Z_DRAM = get_compile_time_arg_val(3) != 0;
     constexpr bool ONE_READ = get_compile_time_arg_val(4) != 0;
+    constexpr bool Y_DIRECT = !Y_DRAM;
+    constexpr bool Z_DIRECT = !Z_DRAM;
     constexpr uint32_t STRIDE = ONE_READ ? 576u : 128u;
     constexpr uint32_t R_OFF = ONE_READ ? 512u : 64u;
 
@@ -74,52 +95,74 @@ void kernel_main() {
     const uint32_t y_addr = get_arg_val<uint32_t>(a++);
     const uint32_t z_addr = get_arg_val<uint32_t>(a++);
     const uint32_t base_t = get_arg_val<uint32_t>(a++);
+    const uint32_t z_base_t = get_arg_val<uint32_t>(a++);
 
     cb_reserve_back(cb_scr, 1);
     const uint32_t lscr_y = get_write_ptr(cb_scr);
-    const uint32_t lscr_z = lscr_y + TG * STRIDE;
+    const uint32_t lscr_z = lscr_y + (Y_DIRECT ? 0u : TG * STRIDE);
+
+    cb_reserve_back(cb_py, NP);
+    cb_reserve_back(cb_pz, NP);
+    const uint32_t lpy = get_write_ptr(cb_py);
+    const uint32_t lpz = get_write_ptr(cb_pz);
+    const uint64_t zero_noc = get_noc_addr(MEM_ZEROS_BASE);
 
     uint32_t y_bank = Y_DRAM ? (base_t % NUM_DRAM_BANKS) : (base_t % NUM_L1_BANKS);
     uint32_t y_boff = (Y_DRAM ? (base_t / NUM_DRAM_BANKS) : (base_t / NUM_L1_BANKS)) * fggn::BF_TILE;
-    uint32_t z_bank = Z_DRAM ? (base_t % NUM_DRAM_BANKS) : (base_t % NUM_L1_BANKS);
-    uint32_t z_boff = (Z_DRAM ? (base_t / NUM_DRAM_BANKS) : (base_t / NUM_L1_BANKS)) * fggn::BF_TILE;
+    uint32_t z_bank = Z_DRAM ? (z_base_t % NUM_DRAM_BANKS) : (z_base_t % NUM_L1_BANKS);
+    uint32_t z_boff = (Z_DRAM ? (z_base_t / NUM_DRAM_BANKS) : (z_base_t / NUM_L1_BANKS)) * fggn::BF_TILE;
     for (uint32_t t = 0; t < TG; ++t) {
         const uint64_t ya = fggn::next_addr<Y_DRAM>(y_addr, y_bank, y_boff);
         const uint64_t za = fggn::next_addr<Z_DRAM>(z_addr, z_bank, z_boff);
-        if constexpr (ONE_READ) {
+        const uint32_t pt = t >> 5;
+        const uint32_t r = t & 31u;
+        const uint32_t fl = (r < 16u) ? 0u : 2u;
+        const uint32_t fr = r & 15u;
+        const uint32_t off_l = pt * fggn::BF_TILE + fl * 512u + fr * 32u;
+        if constexpr (Y_DIRECT) {
+            noc_async_read(ya, lpy + off_l, 32);
+            noc_async_read(ya + 512u, lpy + off_l + 512u, 32);
+        } else if constexpr (ONE_READ) {
             noc_async_read(ya, lscr_y + t * STRIDE, 544);
-            noc_async_read(za, lscr_z + t * STRIDE, 544);
         } else {
             noc_async_read(ya, lscr_y + t * STRIDE, 32);
             noc_async_read(ya + 512u, lscr_y + t * STRIDE + 64u, 32);
+        }
+        if constexpr (Z_DIRECT) {
+            noc_async_read(za, lpz + off_l, 32);
+            noc_async_read(za + 512u, lpz + off_l + 512u, 32);
+        } else if constexpr (ONE_READ) {
+            noc_async_read(za, lscr_z + t * STRIDE, 544);
+        } else {
             noc_async_read(za, lscr_z + t * STRIDE, 32);
             noc_async_read(za + 512u, lscr_z + t * STRIDE + 64u, 32);
         }
     }
 
-    // Fill ones tile and zero packed CBs while NOC reads are in flight.
+    // Zero only tail rows of packed CBs and build ones tile while NOC reads are in flight.
+    fggn::zero_tail_rows(zero_noc, lpy, TG, NP);
+    fggn::zero_tail_rows(zero_noc, lpz, TG, NP);
+
     cb_reserve_back(cb_one, 1);
     tt_l1_ptr uint32_t* op = reinterpret_cast<tt_l1_ptr uint32_t*>(get_write_ptr(cb_one));
+#pragma GCC unroll 16
     for (uint32_t i = 0; i < 512; ++i) {
         op[i] = 0x3F803F80u;
     }
     asm volatile("fence" ::: "memory");
     cb_push_back(cb_one, 1);
 
-    const uint64_t zero_noc = get_noc_addr(MEM_ZEROS_BASE);
-    cb_reserve_back(cb_py, NP);
-    cb_reserve_back(cb_pz, NP);
-    const uint32_t lpy = get_write_ptr(cb_py);
-    const uint32_t lpz = get_write_ptr(cb_pz);
-    fggn::zero_bytes(zero_noc, lpy, NP * fggn::BF_TILE);
-    fggn::zero_bytes(zero_noc, lpz, NP * fggn::BF_TILE);
-
     noc_async_read_barrier();
-    invalidate_l1_cache();
-
-    fggn::scatter_rows<STRIDE, R_OFF>(lscr_y, lpy, TG);
-    fggn::scatter_rows<STRIDE, R_OFF>(lscr_z, lpz, TG);
-    asm volatile("fence" ::: "memory");
+    if constexpr (!Y_DIRECT || !Z_DIRECT) {
+        invalidate_l1_cache();
+        if constexpr (!Y_DIRECT) {
+            fggn::scatter_rows<STRIDE, R_OFF>(lscr_y, lpy, TG);
+        }
+        if constexpr (!Z_DIRECT) {
+            fggn::scatter_rows<STRIDE, R_OFF>(lscr_z, lpz, TG);
+        }
+        asm volatile("fence" ::: "memory");
+    }
     cb_push_back(cb_py, NP);
     cb_push_back(cb_pz, NP);
 }
