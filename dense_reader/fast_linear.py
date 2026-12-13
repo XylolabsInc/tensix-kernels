@@ -17,6 +17,7 @@ Supports:
 """
 
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -393,7 +394,8 @@ def _choose_config(device, packed, m_rows, has_res, out32, cpb, kw, ring, share,
 
     l1_limit = _l1_limit(device)
     max_n_sb = math.ceil(bank_nsb / cpb)
-    x_stream = 1
+    res_x_env = os.environ.get("TENSIX_FAST_LINEAR_RESIDENT_X", "0").strip() == "1"
+    x_stream = 0 if (res_x_env and mt == 1 and max_n_sb > 1) else 1
 
     def _l1_bytes(r_, kw_, xs_):
         ch_ = kt // kw_
@@ -407,7 +409,9 @@ def _choose_config(device, packed, m_rows, has_res, out32, cpb, kw, ring, share,
         return bx + bw + br + bo, wch_, xch_, out_d_
 
     # Step down x_stream / ring / kw if needed to fit L1
-    cur_ring = max(1, min(int((1 if mt == 1 else 3) if ring is None else ring), 6))
+    dec_ring_env = os.environ.get("TENSIX_FAST_LINEAR_DECODE_RING", "").strip()
+    def_ring = int(dec_ring_env) if (mt == 1 and dec_ring_env.isdigit()) else (1 if mt == 1 else 3)
+    cur_ring = max(1, min(int(def_ring if ring is None else ring), 6))
     cur_kw = kw
     cur_xs = x_stream
     tot, wch, xch, out_d = _l1_bytes(cur_ring, cur_kw, cur_xs)
@@ -665,9 +669,10 @@ def _matmul_prefill(
             int(out32),
             eff_fid,
             len(all_slots),
-            x4.memory_config().buffer_type,
-            y.memory_config().buffer_type,
-            res_t.memory_config().buffer_type if residual is not None else None,
+            str(x4.memory_config()),
+            str(y.dtype),
+            str(y.memory_config()),
+            str(res_t.memory_config()) if residual is not None else "",
             tuple((s[0], s[2]) for s in all_slots),
         )
 
@@ -821,6 +826,7 @@ def matmul(
     xrows=None,
     scale_tensor=None,
     scale_col=0,
+    dense_out=False,
 ):
     """Run subblock-major TRID-ring linear op: y = x @ W (+ residual) or GLU(x @ [gate|up])."""
     device = x.device()
@@ -835,8 +841,8 @@ def matmul(
         raise ValueError("fast_linear: scale_tensor requires GLU weight")
     if has_scale and (scale_tensor.dtype != ttnn.bfloat16 or scale_tensor.layout != ttnn.TILE_LAYOUT):
         raise ValueError("fast_linear: scale_tensor must be bfloat16 TILE")
-    if glu and residual is not None:
-        raise ValueError("fast_linear: GLU and residual cannot be combined")
+    if (glu or glu_act == 2) and residual is not None:
+        raise ValueError("fast_linear: GLU/relu2 and residual cannot be combined")
     if residual is not None:
         if residual.dtype != ttnn.bfloat16 or residual.layout != ttnn.TILE_LAYOUT:
             raise ValueError("fast_linear: residual must be bfloat16 TILE")
@@ -867,17 +873,38 @@ def matmul(
     nt_out = packed["nt_out"]
     mc = memory_config or ttnn.DRAM_MEMORY_CONFIG
 
-    y = out
-    if y is None:
+    use_dense_out = bool(dense_out)
+    if use_dense_out:
+        if mt_all != 1 or out32 or out is not None:
+            raise ValueError("fast_linear: dense_out requires single-tile M, bf16 output, and out=None")
+        if mc.buffer_type != ttnn.BufferType.L1 or mc.is_sharded():
+            raise ValueError("fast_linear: dense_out requires L1 interleaved memory_config")
+        np_out = (nt_out + 31) // 32
         y = ttnn.allocate_tensor_on_device(
-            ttnn.Shape([1, 1, m_rows, n_out]),
-            ttnn.float32 if out32 else ttnn.bfloat16,
+            ttnn.Shape([1, 1, TILE, np_out * TILE]),
+            ttnn.bfloat16,
             ttnn.TILE_LAYOUT,
             device,
             mc,
         )
+    else:
+        y = out
+        want_dt = ttnn.float32 if out32 else ttnn.bfloat16
+        if y is None:
+            y = ttnn.allocate_tensor_on_device(
+                ttnn.Shape([1, 1, m_rows, n_out]),
+                want_dt,
+                ttnn.TILE_LAYOUT,
+                device,
+                mc,
+            )
+        else:
+            if y.dtype != want_dt or y.layout != ttnn.TILE_LAYOUT:
+                raise ValueError(f"fast_linear: out must be {want_dt} TILE, got {y.dtype} {y.layout}")
+            if tuple(int(d) for d in y.shape) != (1, 1, m_rows, n_out):
+                raise ValueError(f"fast_linear: out shape {tuple(y.shape)} != (1, 1, {m_rows}, {n_out})")
 
-    if mt_all >= 2 and packed["kt"] >= 2 and cpb is None and kw is None and (glu or glu_act == 0) and not has_scale:
+    if mt_all >= 2 and packed["kt"] >= 2 and cpb is None and kw is None and (glu or glu_act == 0) and not has_scale and not has_res2:
         if _matmul_prefill(
             device,
             x4,
@@ -1004,6 +1031,7 @@ def matmul(
             int(residual is not None),
             int(has_res2),
             int(out32),
+            int(use_dense_out),
             int(has_scale),
             eff_fid,
             use_cpb,
@@ -1013,6 +1041,7 @@ def matmul(
             out_d,
             max_req,
             str(x4.memory_config()),
+            str(y.dtype),
             str(y.memory_config()),
             str(residual.memory_config()) if residual is not None else "",
             str(residual2.memory_config()) if has_res2 else "",
@@ -1044,7 +1073,10 @@ def matmul(
                 + list(ttnn.TensorAccessorArgs(sc_t).get_compile_time_args())
             )
             y_ilv = y.memory_config().memory_layout == ttnn.TensorMemoryLayout.INTERLEAVED
-            y_mode = (2 if y.memory_config().buffer_type == ttnn.BufferType.DRAM else 1) if y_ilv else 0
+            if use_dense_out:
+                y_mode = 3
+            else:
+                y_mode = (2 if y.memory_config().buffer_type == ttnn.BufferType.DRAM else 1) if y_ilv else 0
             res_dram = int(res_t.memory_config().buffer_type == ttnn.BufferType.DRAM)
             res2_dram = int(res2_t.memory_config().buffer_type == ttnn.BufferType.DRAM)
             ct_w = (
@@ -1182,7 +1214,7 @@ def matmul(
     _fix_mesh_topology(y, packed)
     if x_tmp is not None:
         ttnn.deallocate(x_tmp)
-    if len(x.shape) != 4 and out is None:
+    if not use_dense_out and len(x.shape) != 4 and out is None:
         y = ttnn.reshape(y, [*tuple(x.shape)[:-1], n_out])
         _fix_mesh_topology(y, packed)
     return y

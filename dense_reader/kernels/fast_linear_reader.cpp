@@ -102,6 +102,7 @@ void kernel_main() {
         const uint32_t byte_off = ((sc_in >= 16u) ? 512u : 0u) + (sc_in & 15u) * 2u;
         noc_async_read_page(sc_tile, sc_acc, lsc);
         noc_async_read_barrier();
+        invalidate_l1_cache();
         const uint16_t v = *reinterpret_cast<volatile tt_l1_ptr uint16_t*>(lsc + byte_off);
         const uint32_t vv = static_cast<uint32_t>(v) | (static_cast<uint32_t>(v) << 16);
         volatile tt_l1_ptr uint32_t* dst = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(lsc);
@@ -115,6 +116,7 @@ void kernel_main() {
                 dst[i] = vv;
             }
         }
+        asm volatile("fence" ::: "memory");
         cb_push_back(cb_sc, 1);
     }
 

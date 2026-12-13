@@ -192,7 +192,7 @@ def _runs(keys):
 
 
 def _fast_layout(plan, H, HV, kt, vt, R, a_col, b_col, a_pitch, b_pitch, fold, win, gnorm, ex, ea, eb, eg, ew, eo,
-                 align):
+                 align, gp_bytes=0):
     """The byte offsets of the fast path's scratch in cb_rbuf (from its base aligned to `align`) and its size: the
     spans of a and b (runs of pages over the core's heads), x's spans, the gate's and the weight's spans, the group's
     v set, the output staging and (fold) the conv state's spans and the window staging."""
@@ -220,6 +220,7 @@ def _fast_layout(plan, H, HV, kt, vt, R, a_col, b_col, a_pitch, b_pitch, fold, w
         ("stage", vt * 1024 * eo),
         ("cs", nx * SPAN * 2 if fold else 0),
         ("win", nx * 2048 if (fold and win) else 0),
+        ("gp", gp_bytes),
     ):
         off[name] = at
         at += up(size)
@@ -358,31 +359,93 @@ def _fold_taps(device, taps, bias, chans):
     if key not in _FOLD_TAPS:
         import torch
 
-        w = [ttnn.to_torch(t).float().flatten() for t in taps]
-        bv = None if bias is None else ttnn.to_torch(bias).float().flatten()
-        pages = []
-        for ch in chans:
-            blk = torch.zeros(5, TILE, TILE)
-            for c, ct in enumerate(ch):
-                sl = slice(ct * TILE, (ct + 1) * TILE)
-                for k in range(4):
-                    blk[k, c] = w[k][sl]
-                if bv is not None:
-                    blk[4, c] = bv[sl]
-            pages.append(blk)
-        packed = ttnn.from_torch(
-            torch.cat(pages),
-            dtype=ttnn.bfloat16,
-            layout=ttnn.TILE_LAYOUT,
-            device=device,
-            memory_config=ttnn.DRAM_MEMORY_CONFIG,
-        )
+        n_chips = device.get_num_devices() if hasattr(device, "get_num_devices") else 1
+        if n_chips > 1:
+            comp = ttnn.ConcatMeshToTensor(device, dim=0)
+            w_all = [ttnn.to_torch(t, mesh_composer=comp).float().reshape(n_chips, -1) for t in taps]
+            bv_all = None if bias is None else ttnn.to_torch(bias, mesh_composer=comp).float().reshape(n_chips, -1)
+            shards = []
+            for r in range(n_chips):
+                pages = []
+                for ch in chans:
+                    blk = torch.zeros(5, TILE, TILE)
+                    for c, ct in enumerate(ch):
+                        sl = slice(ct * TILE, (ct + 1) * TILE)
+                        for k in range(4):
+                            blk[k, c] = w_all[k][r, sl]
+                        if bv_all is not None:
+                            blk[4, c] = bv_all[r, sl]
+                    pages.append(blk)
+                shards.append(torch.cat(pages).unsqueeze(0))
+            packed = ttnn.from_torch(
+                torch.cat(shards, dim=0).contiguous(),
+                dtype=ttnn.bfloat16,
+                layout=ttnn.TILE_LAYOUT,
+                device=device,
+                memory_config=ttnn.DRAM_MEMORY_CONFIG,
+                mesh_mapper=ttnn.ShardTensorToMesh(device, dim=0),
+            )
+        else:
+            w = [ttnn.to_torch(t).float().flatten() for t in taps]
+            bv = None if bias is None else ttnn.to_torch(bias).float().flatten()
+            pages = []
+            for ch in chans:
+                blk = torch.zeros(5, TILE, TILE)
+                for c, ct in enumerate(ch):
+                    sl = slice(ct * TILE, (ct + 1) * TILE)
+                    for k in range(4):
+                        blk[k, c] = w[k][sl]
+                    if bv is not None:
+                        blk[4, c] = bv[sl]
+                pages.append(blk)
+            packed = ttnn.from_torch(
+                torch.cat(pages),
+                dtype=ttnn.bfloat16,
+                layout=ttnn.TILE_LAYOUT,
+                device=device,
+                memory_config=ttnn.DRAM_MEMORY_CONFIG,
+            )
         _FOLD_TAPS[key] = (
             taps,
             bias,
             packed,
         )  # the tensors held with it, so their ids are not reused
     return _FOLD_TAPS[key][2]
+
+
+def pack_gate_tensor(device, a_neg, dt_bias, ssm_d=None, mesh_chips=1):
+    """Pack per-head (dt_bias, a_neg, optional ssm_d) into a ROW_MAJOR fp32 DRAM tensor.
+
+    When mesh_chips > 1, splits heads evenly across devices along dim 0 so each chip holds
+    its own head slice [1, 1, 3 * stride] in one 64-byte-aligned DRAM page.
+    """
+    import torch
+
+    an = torch.as_tensor(a_neg, dtype=torch.float32).flatten()
+    dt = torch.as_tensor(dt_bias, dtype=torch.float32).flatten()
+    hv_full = int(an.numel())
+    assert int(dt.numel()) == hv_full and hv_full % mesh_chips == 0, (hv_full, int(dt.numel()), mesh_chips)
+    dv = None if ssm_d is None else torch.as_tensor(ssm_d, dtype=torch.float32).flatten()
+    if dv is not None:
+        assert int(dv.numel()) == hv_full, (int(dv.numel()), hv_full)
+    hv_loc = hv_full // mesh_chips
+    stride = max(16, -(-hv_loc // 16) * 16)
+    buf = torch.zeros((mesh_chips, 1, 3 * stride), dtype=torch.float32)
+    for r in range(mesh_chips):
+        lo, hi = r * hv_loc, (r + 1) * hv_loc
+        buf[r, 0, :hv_loc] = dt[lo:hi]
+        buf[r, 0, stride : stride + hv_loc] = an[lo:hi]
+        if dv is not None:
+            buf[r, 0, 2 * stride : 2 * stride + hv_loc] = dv[lo:hi]
+    kw = dict(
+        dtype=ttnn.float32,
+        layout=ttnn.ROW_MAJOR_LAYOUT,
+        device=device,
+        memory_config=ttnn.DRAM_MEMORY_CONFIG,
+    )
+    if mesh_chips > 1:
+        kw["mesh_mapper"] = ttnn.ShardTensorToMesh(device, dim=0)
+    return ttnn.from_torch(buf.contiguous(), **kw)
 
 
 def _fold_plan(x, conv, plan, H, HV, kt, vt, R, cols, ssm, tiles, fmt, rbuf, out_dtype, gnorm):
@@ -505,6 +568,7 @@ def gated_delta_verify(
     head_batch=None,
     output_gate_type="silu",
     cold_os=None,
+    gate_tensor=None,
 ):
     """Run DeltaNet, KDA, or Mamba-2 updates with optional fused convolution.
 
@@ -531,7 +595,7 @@ def gated_delta_verify(
     H, HV, K, V = num_heads, num_v_heads, head_k_dim, head_v_dim
     kt, vt = K // TILE, V // TILE
     kv = kt * vt
-    ssm = ssm_d is not None
+    ssm = (ssm_d is not None) and (ssm_d is not False)
     assert ssm or kt == vt, (
         "gdn_verify: the scratch CBs take K and V blocks alike (K == V outside the SSM mode)"
     )
@@ -555,22 +619,35 @@ def gated_delta_verify(
         raise ValueError("gdn_verify: head_batch is not implemented in this release")
     take = False
     if fast is not False:
-        mode = "ssm" if ssm_d is not None else ("kda" if kda is not None else "gdn")
+        mode = "ssm" if ssm else ("kda" if kda is not None else "gdn")
         take, why = fast_takes(device, B, R, H, HV, K, V, state.dtype, mode, conv is not None)
         if fast and not take:
             raise ValueError(f"gdn_verify: the fast path does not take this call: {why}")
     for t in (a, b) + (() if gate is None else (gate,)):
         assert list(t.shape)[-2] == R, f"gdn_verify: {R} rows in x, {t.shape}"
-    raw = raw_gates is not None
+    use_gt = gate_tensor is not None
+    raw = (raw_gates is not None) or use_gt
     gnorm = gate is not None
-    if ssm:
-        assert raw and not gnorm, "gdn_verify SSM: raw gates (A, dt_bias), no gated norm"
-        d_vals = list(map(float, ssm_d))
-        assert len(d_vals) == HV, f"gdn_verify SSM: {HV} D values, got {len(d_vals)}"
+    if use_gt:
+        assert raw_gates is None, "gdn_verify: pass raw_gates or gate_tensor, not both"
+        gp_cols = int(gate_tensor.shape[-1])
+        assert gp_cols % 3 == 0 and (gp_cols // 3) >= HV, f"gdn_verify: gate_tensor {gate_tensor.shape} for HV={HV}"
+        gp_stride = gp_cols // 3
+        gp_bytes = gp_cols * 4
+        assert gp_bytes % 64 == 0, f"gdn_verify: gate_tensor bytes {gp_bytes} must be 64-byte aligned"
+        if ssm:
+            assert not gnorm, "gdn_verify SSM: no gated norm"
+    else:
+        gp_stride = 0
+        gp_bytes = 0
+        if ssm:
+            assert raw and not gnorm, "gdn_verify SSM: raw gates (A, dt_bias), no gated norm"
+            d_vals = list(map(float, ssm_d))
+            assert len(d_vals) == HV, f"gdn_verify SSM: {HV} D values, got {len(d_vals)}"
+        if raw:
+            a_neg, dt_bias = (list(map(float, v)) for v in raw_gates)
+            assert len(a_neg) == HV and len(dt_bias) == HV
     assert ssm_floor is None or (ssm and ssm_floor > 0), f"gdn_verify: ssm_floor {ssm_floor}"
-    if raw:
-        a_neg, dt_bias = (list(map(float, v)) for v in raw_gates)
-        assert len(a_neg) == HV and len(dt_bias) == HV
     if gnorm:
         wp = list(norm_weight.padded_shape)
         assert wp[-1] == V and math.prod(wp[:-1]) == TILE, f"norm weight {norm_weight.shape}"
@@ -655,7 +732,7 @@ def gated_delta_verify(
         fast_off, fast_rbuf = _fast_layout(
             fast_plan, H, HV, kt, vt, R, a_col, b_col, _pitch(a), _pitch(b), fold, fold and conv[3] is not None, gnorm,
             esz[x.dtype], esz[a.dtype], esz[b.dtype], esz[fmt["gg"]], esz[norm_weight.dtype] if gnorm else 2,
-            esz[out_dtype], align,
+            esz[out_dtype], align, gp_bytes=gp_bytes,
         )
         ftiles, ffmt = dict(tiles), dict(fmt)
         ftiles["S0"] = eff_ring * kv
@@ -689,6 +766,10 @@ def gated_delta_verify(
         fx = _fold_plan(
             x, conv, plan, H, HV, kt, vt, R, cols, ssm, tiles, fmt, rbuf, out_dtype, gnorm
         )
+    o_gp = 0
+    if use_gt:
+        o_gp = tiles["rbuf"] * tile_bytes(ttnn.float32)
+        tiles["rbuf"] += -(-gp_bytes // tile_bytes(ttnn.float32))
     cores = ttnn.CoreRangeSet([ttnn.CoreRange(c, c) for c, _, _ in plan])
     cbs = [
         ttnn.CBDescriptor(
@@ -711,6 +792,8 @@ def gated_delta_verify(
     if fold:
         for t in (fx["state"], fx["packed"], fx["window"] or fx["state"]):
             reader_ct.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
+    if use_gt:
+        reader_ct.extend(ttnn.TensorAccessorArgs(gate_tensor).get_compile_time_args())
     writer_ct = [kt, vt, R, int(POISON), int(ssm)]
     for t in (o, state):
         writer_ct.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
@@ -760,7 +843,7 @@ def gated_delta_verify(
             int(raw),
             *(fx["rt"](ci) if fold else ()),
             *((kda["f_col"] // TILE, kda_db.buffer_address()) if kda is not None else ()),
-            *per_head(h0, nh),
+            *([gate_tensor.buffer_address(), o_gp] if use_gt else per_head(h0, nh)),
         ]
         wr[c.x][c.y] = [
             h0,
@@ -848,6 +931,8 @@ def gated_delta_verify(
         io.append(kda_db)
     if fold:
         io += [fx["packed"], fx["state"]] + ([fx["window"]] if fx["window"] is not None else [])
+    if use_gt:
+        io.append(gate_tensor)
     seen = set()
     io = [t for t in io if not (id(t) in seen or seen.add(id(t)))]
     if take:
@@ -884,6 +969,8 @@ def gated_delta_verify(
         if fold:
             rct += acc(fx["packed"])
             wct += acc(fx["state"]) + acc(fx["window"] or fx["state"])
+        if use_gt:
+            rct += acc(gate_tensor)
         frd, fwr = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
         for ci, (c, h0, nh) in enumerate(plan):
             f = fx["rt"](ci) if fold else None  # x's column of channel 0, channel tiles, conv state, taps, window, page
@@ -893,7 +980,7 @@ def gated_delta_verify(
                 gate_t.buffer_address(), ones.buffer_address(), w_t.buffer_address(), int(raw), align,
                 fast_off["a"], fast_off["b"], fast_off["x"], fast_off["g"], fast_off["w"], fast_off["vg"],
                 *([f[1], f[3], f[5], fast_off["cs"]] if fold else []),
-                *per_head(h0, nh),
+                *([gate_tensor.buffer_address(), fast_off["gp"]] if use_gt else per_head(h0, nh)),
             ]
             fwr[c.x][c.y] = [
                 h0, nh, HV, o.buffer_address(), state.buffer_address(), int(gnorm), align, fast_off["stage"],
@@ -905,6 +992,8 @@ def gated_delta_verify(
         if fold:
             rdef = f"#define GDN_FOLD 1\n#define GDN_FOLD_WP {ftiles['qg']}\n#define GDN_FOLD_WT {ftiles['kg']}\n"
             wdef = f"#define GDN_FOLD 1\n#define GDN_FOLD_WINDOW {int(fx['window'] is not None)}\n"
+        if use_gt:
+            rdef += f"#define GDN_GATE_TENSOR 1\n#define GDN_GP_STRIDE {gp_stride}\n#define GDN_GP_BYTES {gp_bytes}\n"
         program = ttnn.ProgramDescriptor(
             kernels=[
                 kernel("gdn_fast_reader.cpp", rct, frd, ttnn.ReaderConfigDescriptor(), rdef),
@@ -927,7 +1016,13 @@ def gated_delta_verify(
                 reader_ct,
                 rd,
                 ttnn.ReaderConfigDescriptor(),
-                (fx["reader"] if fold else "") + ("#define GDN_KDA 1\n" if kda is not None else ""),
+                (fx["reader"] if fold else "")
+                + ("#define GDN_KDA 1\n" if kda is not None else "")
+                + (
+                    f"#define GDN_GATE_TENSOR 1\n#define GDN_GP_STRIDE {gp_stride}\n#define GDN_GP_BYTES {gp_bytes}\n"
+                    if use_gt
+                    else ""
+                ),
             ),
             kernel(
                 "gdn_verify_writer.cpp",

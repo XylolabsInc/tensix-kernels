@@ -69,7 +69,8 @@ void kernel_main() {
     constexpr uint32_t SPLIT_ARG = get_compile_time_arg_val(4);
     constexpr bool SPLIT = SPLIT_ARG != 0;
     constexpr bool X_INCR = get_compile_time_arg_val(5) != 0;
-    static_assert(NC % 2 == 0 && NC <= 8 && KT % KW == 0 && ITER >= 1, "moe_fast_gu compact compute");
+    constexpr uint32_t ACT = get_compile_time_arg_val(6);
+    static_assert(NC % 2 == 0 && NC <= 8 && KT % KW == 0 && ITER >= 1 && ACT <= 1u, "moe_fast_gu compact compute");
 
     constexpr uint32_t cb_x = 0, cb_w = 1, cb_meta = 3, cb_w2 = 4, cb_out = 16;
     const uint32_t units = get_arg_val<uint32_t>(0);
@@ -138,7 +139,11 @@ void kernel_main() {
         }
         silu_tile_init();
         for (uint32_t p = 0; p < hp; ++p) {
-            tk::silu_rows<ITER>(2u * p);
+            if constexpr (ACT == 1u) {
+                tk::gelu_rows<ITER>(2u * p);
+            } else {
+                tk::silu_rows<ITER>(2u * p);
+            }
         }
         mfast_c::mul_pairs_rows<ITER>(hp);
         binop_with_scalar_tile_init();

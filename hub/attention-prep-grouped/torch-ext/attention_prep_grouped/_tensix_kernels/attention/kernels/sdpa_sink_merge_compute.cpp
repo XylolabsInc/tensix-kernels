@@ -149,6 +149,7 @@ void kernel_main() {
         tile_regs_acquire();
         for (uint32_t k = 0; k < cnt; ++k) {
             mul_tiles_bcast_cols(cb_acc_a, cb_inv_l, d0 + k, 0, k);
+            tk::round_full(k);
         }
         tile_regs_commit();
         tile_regs_wait();

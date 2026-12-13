@@ -192,6 +192,15 @@ void kernel_main() {
 #else
     constexpr bool KDA = false;
 #endif
+#ifdef GDN_GATE_TENSOR
+#ifdef GDN_FOLD
+    constexpr auto gp_a = TensorAccessorArgs<wb_a.next_compile_time_args_offset()>();
+#elif defined(GDN_KDA)
+    constexpr auto gp_a = TensorAccessorArgs<db_a.next_compile_time_args_offset()>();
+#else
+    constexpr auto gp_a = TensorAccessorArgs<w_a.next_compile_time_args_offset()>();
+#endif
+#endif
 
     uint32_t i = 0;
     const uint32_t h0 = get_arg_val<uint32_t>(i++);
@@ -232,7 +241,11 @@ void kernel_main() {
     const uint32_t f_col = get_arg_val<uint32_t>(i++);    // x's tile column of head 0's f (KDA)
     const uint32_t db_addr = get_arg_val<uint32_t>(i++);  // dt_bias's pages (KDA)
 #endif
-    const uint32_t rt_heads = i;  // then per head: dt_bias, a_neg (RAW; fp32 bits)
+#ifdef GDN_GATE_TENSOR
+    const uint32_t gp_addr = get_arg_val<uint32_t>(i++);
+    const uint32_t o_gp = get_arg_val<uint32_t>(i++);
+#endif
+    [[maybe_unused]] const uint32_t rt_heads = i;  // then per head: dt_bias, a_neg (RAW; fp32 bits)
 
     constexpr uint32_t kv = Kt * Vt;
     const uint32_t G = HV / H;
@@ -250,6 +263,11 @@ void kernel_main() {
     const auto c_acc = TensorAccessor(c_a, c_addr, tf);
     const auto w_acc = TensorAccessor(w_a, w_addr, w_bytes ? w_bytes : tf);
     const uint32_t scr = get_write_ptr(cb_rbuf);
+#ifdef GDN_GATE_TENSOR
+    const auto gp_acc = TensorAccessor(gp_a, gp_addr, GDN_GP_BYTES);
+    const uint32_t gp_l1 = scr + o_gp;
+    noc_async_read_page(0, gp_acc, gp_l1);
+#endif
     const uint32_t sq = scr + SCR, sk = sq + Kt * tx, sv = sk + Kt * tx, sg = sv + Vt * tx;
     const uint32_t vg = sg + Vt * tgt;  // the group's v rows (Vt tiles)
 #ifdef GDN_KDA
@@ -456,6 +474,16 @@ void kernel_main() {
                 const uint32_t hv = (h0 + hl) % HV;
                 a32[tidx(0, j)] = elem_bits(la[j], (a_col + hv) % 32, ea);
                 b32[tidx(0, j)] = elem_bits(lb[j], (b_col + hv) % 32, eb);
+#ifdef GDN_GATE_TENSOR
+                volatile tt_l1_ptr uint32_t* gp = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(gp_l1);
+                if (raw && !KDA) {  // KDA: dt_bias and the decay per item (below)
+                    reinterpret_cast<volatile tt_l1_ptr uint32_t*>(wd)[tidx(0, j)] = gp[hv];
+                    reinterpret_cast<volatile tt_l1_ptr uint32_t*>(wn)[tidx(0, j)] = gp[GDN_GP_STRIDE + hv];
+                }
+                if constexpr (SSM) {
+                    reinterpret_cast<volatile tt_l1_ptr uint32_t*>(wD)[tidx(0, j)] = gp[2 * GDN_GP_STRIDE + hv];
+                }
+#else
                 if (raw && !KDA) {  // KDA: dt_bias and the decay per item (below)
                     reinterpret_cast<volatile tt_l1_ptr uint32_t*>(wd)[tidx(0, j)] =
                         get_arg_val<uint32_t>(rt_heads + PER_HEAD * hl);
@@ -466,6 +494,7 @@ void kernel_main() {
                     reinterpret_cast<volatile tt_l1_ptr uint32_t*>(wD)[tidx(0, j)] =
                         get_arg_val<uint32_t>(rt_heads + PER_HEAD * hl + 2);
                 }
+#endif
             }
             asm volatile("fence" ::: "memory");
             cb_push_back(cb_gab, 2);

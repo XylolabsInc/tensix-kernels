@@ -79,6 +79,15 @@ PROJECTS = {
         "dense_reader/kernels/fast_rmsnorm_reader.cpp",
         "dense_reader/kernels/fast_rmsnorm_compute.cpp",
         "dense_reader/kernels/fast_rmsnorm_writer.cpp",
+        "dense_reader/kernels/reduce2_add_rmsnorm_reader.cpp",
+        "dense_reader/kernels/reduce2_add_rmsnorm_compute.cpp",
+        "dense_reader/kernels/reduce2_add_rmsnorm_writer.cpp",
+        "dense_reader/kernels/reduce2_post_rmsnorm_reader.cpp",
+        "dense_reader/kernels/reduce2_post_rmsnorm_compute.cpp",
+        "dense_reader/kernels/reduce2_post_rmsnorm_writer.cpp",
+        "dense_reader/kernels/reduce2_unpack_reader.cpp",
+        "dense_reader/kernels/reduce2_unpack_compute.cpp",
+        "dense_reader/kernels/reduce2_unpack_writer.cpp",
     ],
     "gated-group-rmsnorm": COMMON
     + [

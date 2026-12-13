@@ -192,6 +192,51 @@ def pack_relu2_upload(device, host):
     }
 
 
+def pack_relu2_upload_mesh(device, hosts):
+    """Upload per-chip ReLU^2 pack_relu2_host dicts (e.g. TP-sharded along I) onto a MeshDevice."""
+    n = len(hosts)
+    if n < 2:
+        raise ValueError(f"pack_relu2_upload_mesh: expected >= 2 host shards, got {n}")
+    h0 = hosts[0]
+    banks, cpb = h0["banks"], h0["cpb"]
+    assert h0["version"] == PACK_VERSION, (h0["version"], PACK_VERSION)
+    assert banks <= moe8.dram_banks(device), (banks, moe8.dram_banks(device))
+    g = device.compute_with_storage_grid_size()
+    assert cpb == max(1, min(cpb, (g.x * g.y) // banks)), (cpb, g)
+    for r, h in enumerate(hosts[1:], 1):
+        for k in ("version", "E", "H", "I", "banks", "cpb", "dn_cols", "dn_core", "dn_width"):
+            assert h[k] == h0[k], f"shard {r} mismatch on {k}: {h[k]} vs {h0[k]}"
+        assert h["up_data"].shape == h0["up_data"].shape, f"shard {r} up_data shape mismatch"
+        assert h["dn_data"].shape == h0["dn_data"].shape, f"shard {r} dn_data shape mismatch"
+    tables = torch.cat(
+        [torch.from_numpy(np.array(h["table"], copy=True).view(np.int32)).contiguous() for h in hosts],
+        dim=0,
+    ).contiguous()
+    tt = ttnn.from_torch(
+        tables,
+        dtype=ttnn.uint32,
+        layout=ttnn.ROW_MAJOR_LAYOUT,
+        device=device,
+        memory_config=ttnn.DRAM_MEMORY_CONFIG,
+        mesh_mapper=ttnn.ShardTensorToMesh(device, dim=0),
+    )
+    return {
+        "E": h0["E"],
+        "H": h0["H"],
+        "I": h0["I"],
+        "banks": banks,
+        "cpb": cpb,
+        "up": moe8._sharded_mesh(device, [h["up_data"] for h in hosts], banks),
+        "dn": moe8._sharded_mesh(device, [h["dn_data"] for h in hosts], banks),
+        "up_table": tt,
+        "dn_cols": h0["dn_cols"],
+        "dn_core": h0["dn_core"],
+        "dn_width": h0["dn_width"],
+        "kblock": False,
+        "dn8": False,
+    }
+
+
 def pack_relu2(device, up, down, cores_per_bank=3, banks=None, cache=None, rebuild=False):
     """Pack and upload non-gated ReLU^2 MoE experts [E, H, I] and [E, I, H]."""
     banks = moe8.resolve_banks(device, banks)

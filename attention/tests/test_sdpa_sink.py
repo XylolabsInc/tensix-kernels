@@ -1,0 +1,198 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Xylolabs
+"""Tests for paged_sdpa_sink_decode (sdpa_sink.py) across single-tile and multi-tile contexts."""
+
+import math
+import os
+import sys
+from pathlib import Path
+
+import pytest
+import torch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from attention import prep as attn_prep  # noqa: E402
+from attention import sdpa_sink  # noqa: E402
+
+
+def _ref_sdpa_sink(q, k, v, sinks, scale, pos, sliding_window=0):
+    """FP64 reference GQA decode attention with optional per-head sinks and sliding window."""
+    # q: [1, 1, H, D], k/v: [1, G, S, D], sinks: [H] or None
+    H, D = q.shape[2], q.shape[3]
+    G = k.shape[1]
+    gqa = H // G
+    end = pos + 1
+    start = max(0, end - sliding_window) if sliding_window > 0 else 0
+    qf = q[0, 0].reshape(G, gqa, D).double()
+    kf = k[0, :, start:end, :].double()
+    vf = v[0, :, start:end, :].double()
+    sc = torch.einsum("ghd,gsd->ghs", qf, kf) * scale
+    if sinks is not None:
+        sc = torch.cat([sc, sinks.reshape(G, gqa, 1).double()], dim=-1)
+        pr = torch.softmax(sc, dim=-1)[..., :-1]
+    else:
+        pr = torch.softmax(sc, dim=-1)
+    return torch.einsum("ghs,gsd->ghd", pr, vf).reshape(1, 1, 1, H * D)
+
+
+@pytest.mark.skipif(
+    os.environ.get("TENSIX_RUN_SILICON", "0") != "1",
+    reason="silicon test (set TENSIX_RUN_SILICON=1 on a TT host)",
+)
+@pytest.mark.parametrize("seq_len", [31, 73, 133])
+@pytest.mark.parametrize("with_sinks", [True, False])
+def test_sdpa_sink_multitile_and_prep_no_qknorm(seq_len, with_sinks):
+    """Verify attention_prep(q_norm=False, k_norm=False) + paged_sdpa_sink_decode at seq_len=31, 73, 133."""
+    import ttnn
+
+    dev = ttnn.open_device(device_id=0, l1_small_size=24576)
+    try:
+        torch.manual_seed(100 + seq_len)
+        H, G, D, blocks = 64, 8, 64, 16
+        scale = 1.0 / math.sqrt(D)
+        sinks_h = (torch.randn(H, dtype=torch.bfloat16) * 5.0 + 3.0) if with_sinks else None
+        sinks_p = sdpa_sink.pack_sinks(dev, sinks_h, G) if with_sinks else None
+
+        k_all = torch.randn(1, G, blocks * 32, D, dtype=torch.bfloat16) * 0.5
+        v_all = torch.randn(1, G, blocks * 32, D, dtype=torch.bfloat16) * 0.5
+        k_paged = k_all.reshape(1, G, blocks, 32, D).squeeze(0).permute(1, 0, 2, 3).contiguous()
+        v_paged = v_all.reshape(1, G, blocks, 32, D).squeeze(0).permute(1, 0, 2, 3).contiguous()
+        k_dev = ttnn.from_torch(
+            k_paged, dtype=ttnn.bfloat16, layout=ttnn.TILE_LAYOUT, device=dev, memory_config=ttnn.DRAM_MEMORY_CONFIG
+        )
+        v_dev = ttnn.from_torch(
+            v_paged, dtype=ttnn.bfloat16, layout=ttnn.TILE_LAYOUT, device=dev, memory_config=ttnn.DRAM_MEMORY_CONFIG
+        )
+        pt = ttnn.from_torch(
+            torch.arange(blocks, dtype=torch.int32).reshape(1, blocks),
+            dtype=ttnn.int32,
+            layout=ttnn.ROW_MAJOR_LAYOUT,
+            device=dev,
+        )
+
+        # Decode token at pos = seq_len via attention_prep with q_norm=False, k_norm=False
+        qkv_h = torch.randn(1, 1, 1, (H + 2 * G) * D, dtype=torch.bfloat16) * 1.5
+        cos_h = torch.ones(1, 1, 1, D, dtype=torch.bfloat16)
+        sin_h = torch.zeros(1, 1, 1, D, dtype=torch.bfloat16)
+        qkv_t = ttnn.from_torch(
+            qkv_h, dtype=ttnn.bfloat16, layout=ttnn.TILE_LAYOUT, device=dev, memory_config=ttnn.L1_MEMORY_CONFIG
+        )
+        cos_t = ttnn.from_torch(
+            cos_h, dtype=ttnn.bfloat16, layout=ttnn.TILE_LAYOUT, device=dev, memory_config=ttnn.L1_MEMORY_CONFIG
+        )
+        sin_t = ttnn.from_torch(
+            sin_h, dtype=ttnn.bfloat16, layout=ttnn.TILE_LAYOUT, device=dev, memory_config=ttnn.L1_MEMORY_CONFIG
+        )
+        cur_t = ttnn.from_torch(
+            torch.tensor([seq_len], dtype=torch.int32),
+            dtype=ttnn.int32,
+            layout=ttnn.ROW_MAJOR_LAYOUT,
+            device=dev,
+        )
+
+        q_t, _, _, _ = attn_prep.attention_prep(
+            qkv_t,
+            cos_t,
+            sin_t,
+            None,
+            None,
+            heads=H,
+            kv_heads=G,
+            head_dim=D,
+            rotary_dim=D,
+            q_norm=False,
+            k_norm=False,
+            heads_per_core=2,
+            cache=dict(k=k_dev, v=v_dev, pos=cur_t, page_table=pt),
+            memory_config=ttnn.L1_MEMORY_CONFIG,
+        )
+        q_ref = qkv_h[0, 0, 0, : H * D].reshape(1, 1, H, D)
+        k_all[:, :, seq_len : seq_len + 1, :] = qkv_h[0, 0, 0, H * D : (H + G) * D].reshape(1, G, 1, D)
+        v_all[:, :, seq_len : seq_len + 1, :] = qkv_h[0, 0, 0, (H + G) * D :].reshape(1, G, 1, D)
+
+        q_got = ttnn.to_torch(q_t)[:, :, :H, :]
+        assert (q_got.float() - q_ref.float()).abs().max().item() < 1e-2
+
+        for win, sp in ((0, 1), (0, 8), (0, 12), (128, 1)):
+            o_t = sdpa_sink.paged_sdpa_sink_decode(
+                q_t,
+                k_dev,
+                v_dev,
+                cur_t,
+                pt,
+                heads=H,
+                kv_heads=G,
+                head_dim=D,
+                scale=scale,
+                sinks=sinks_p,
+                sliding_window=win,
+                splits=sp,
+                memory_config=ttnn.L1_MEMORY_CONFIG,
+            )
+            got = ttnn.to_torch(o_t).double()
+            ref = _ref_sdpa_sink(q_ref, k_all, v_all, sinks_h, scale, seq_len, sliding_window=win)
+            diff = (got - ref).abs().max().item()
+            gx, rx = got.reshape(-1), ref.reshape(-1)
+            pcc = float(
+                ((gx - gx.mean()) * (rx - rx.mean())).sum()
+                / ((gx - gx.mean()).norm() * (rx - rx.mean()).norm())
+            )
+            assert pcc > 0.9995 and diff < 0.05, f"seq_len={seq_len} win={win} sp={sp}: diff={diff} pcc={pcc}"
+            ttnn.deallocate(o_t)
+    finally:
+        ttnn.close_device(dev)
+
+
+@pytest.mark.skipif(
+    os.environ.get("TENSIX_RUN_SILICON", "0") != "1",
+    reason="silicon test (set TENSIX_RUN_SILICON=1 on a TT host)",
+)
+def test_sdpa_sink_splits2_asymmetric_and_long_4096():
+    """Verify Split-K merge accumulates across splits (90% mass in split 0) and holds precision at T=4096."""
+    import ttnn
+
+    dev = ttnn.open_device(device_id=0, l1_small_size=24576)
+    try:
+        torch.manual_seed(777)
+        H, G, D, blocks = 64, 8, 64, 128  # 4096 positions
+        scale = 1.0 / math.sqrt(D)
+        sinks_h = torch.randn(H, dtype=torch.bfloat16) * 2.0
+        sinks_p = sdpa_sink.pack_sinks(dev, sinks_h, G)
+
+        q_h = torch.randn(1, 1, H, D, dtype=torch.bfloat16) * 0.5
+        k_all = torch.randn(1, G, blocks * 32, D, dtype=torch.bfloat16) * 0.3
+        v_all = torch.randn(1, G, blocks * 32, D, dtype=torch.bfloat16) * 0.5
+        # Put dominant keys in block 0 so split 0 holds >90% of attention mass while split 1 holds ~10%
+        k_all[:, :, 5, :] = q_h[0, 0, :: (H // G), :] * 3.0
+        v_all[:, :, 5, :] = 1.5
+
+        k_paged = k_all.reshape(1, G, blocks, 32, D).squeeze(0).permute(1, 0, 2, 3).contiguous()
+        v_paged = v_all.reshape(1, G, blocks, 32, D).squeeze(0).permute(1, 0, 2, 3).contiguous()
+        q_t = ttnn.from_torch(q_h, dtype=ttnn.bfloat16, layout=ttnn.TILE_LAYOUT, device=dev, memory_config=ttnn.L1_MEMORY_CONFIG)
+        k_dev = ttnn.from_torch(k_paged, dtype=ttnn.bfloat16, layout=ttnn.TILE_LAYOUT, device=dev, memory_config=ttnn.DRAM_MEMORY_CONFIG)
+        v_dev = ttnn.from_torch(v_paged, dtype=ttnn.bfloat16, layout=ttnn.TILE_LAYOUT, device=dev, memory_config=ttnn.DRAM_MEMORY_CONFIG)
+        pt = ttnn.from_torch(
+            torch.arange(blocks, dtype=torch.int32).reshape(1, blocks),
+            dtype=ttnn.int32, layout=ttnn.ROW_MAJOR_LAYOUT, device=dev,
+        )
+
+        for pos, sp in ((63, 2), (4095, 8)):
+            cur_t = ttnn.from_torch(torch.tensor([pos], dtype=torch.int32), dtype=ttnn.int32, layout=ttnn.ROW_MAJOR_LAYOUT, device=dev)
+            o_t = sdpa_sink.paged_sdpa_sink_decode(
+                q_t, k_dev, v_dev, cur_t, pt,
+                heads=H, kv_heads=G, head_dim=D, scale=scale,
+                sinks=sinks_p, sliding_window=0, splits=sp,
+                memory_config=ttnn.L1_MEMORY_CONFIG,
+            )
+            got = ttnn.to_torch(o_t).double()
+            ref = _ref_sdpa_sink(q_h, k_all, v_all, sinks_h, scale, pos, sliding_window=0)
+            diff = (got - ref).abs().max().item()
+            gx, rx = got.reshape(-1), ref.reshape(-1)
+            pcc = float(((gx - gx.mean()) * (rx - rx.mean())).sum() / ((gx - gx.mean()).norm() * (rx - rx.mean()).norm()))
+            assert pcc > 0.999 and diff < 0.05, f"pos={pos} sp={sp}: diff={diff} pcc={pcc}"
+            ttnn.deallocate(o_t)
+            ttnn.deallocate(cur_t)
+    finally:
+        ttnn.close_device(dev)

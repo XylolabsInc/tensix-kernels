@@ -123,7 +123,7 @@ def gate_up_fast(
     work = moe8._work(device, P, eff_cpb)
     use_split_last = bool(split_last) and eff_cpb == 2 and (k % 2 == 1) and G == 1
     use_group_split = (G > 1) and (eff_cpb > k) and not use_split_last
-    use_compact = bool(compact) and (act == "silu") and (ncmax <= 8) and G == 1 and not has_bias and not is_kblock
+    use_compact = bool(compact) and (act in ("silu", "gelu_tanh")) and (ncmax <= 8) and G == 1 and not has_bias and not is_kblock
     max_units = -(-k // eff_cpb)
     max_total = -(-(k * G) // eff_cpb) if use_group_split else max_units * G
     if has_bias and max_total * ncmax > 96:
@@ -199,7 +199,7 @@ def gate_up_fast(
         for t in (h, ids, P["gu_table"]):
             ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
         if use_compact:
-            ct_c = [kt, kw, ncmax, 2, sa, x_incr]
+            ct_c = [kt, kw, ncmax, 2, sa, x_incr, moe8.ACTS[act]]
             c_src = _source("moe_fast_gu_compute.cpp")
         else:
             ct_c = [
@@ -314,6 +314,7 @@ def down_fast(
     residual=None,
     down_bias=None,
     scores=None,
+    dense_out=False,
 ):
     """Bit-exact TRID-ring + XROWS decode down projection consuming P = moe8.pack(...)."""
     device = h.device()
@@ -340,9 +341,18 @@ def down_fast(
     x_pages = (2 if sa != 0 else 1) * wch * kw
     ncmax = max(c for core in P["dn_core"] for _, c in core)
     mc = memory_config or ttnn.L1_MEMORY_CONFIG
-    y = ttnn.allocate_tensor_on_device(
-        ttnn.Shape([1, 1, 1, H]), ttnn.bfloat16, ttnn.TILE_LAYOUT, device, mc
-    )
+    use_dense_out = bool(dense_out)
+    if use_dense_out:
+        if mc.buffer_type != ttnn.BufferType.L1 or mc.is_sharded():
+            raise ValueError("down_fast: dense_out requires L1 interleaved memory_config")
+        np_out = (H // TILE + 31) // 32
+        y = ttnn.allocate_tensor_on_device(
+            ttnn.Shape([1, 1, TILE, np_out * TILE]), ttnn.bfloat16, ttnn.TILE_LAYOUT, device, mc
+        )
+    else:
+        y = ttnn.allocate_tensor_on_device(
+            ttnn.Shape([1, 1, 1, H]), ttnn.bfloat16, ttnn.TILE_LAYOUT, device, mc
+        )
     work = moe8._work(device, P)
     use_compact = bool(compact)
     has_res = residual is not None
@@ -392,6 +402,7 @@ def down_fast(
         str(h.memory_config()),
         str(ids.memory_config()),
         str(mc),
+        int(use_dense_out),
         int(has_res),
         str(residual.memory_config()) if has_res else "",
         int(has_bias),
@@ -434,7 +445,7 @@ def down_fast(
                 ct_r = [k, it, kw, nc_grp, int(ids32), int(contig), sa, ring, wch, x_pages, max_req, xrows, tb, int(has_bias), et, _interleaved_mode(h)]
                 for t in (h, ids, sc_t):
                     ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
-                ct_w = [nc_grp, sa, k, it, kw, int(contig), int(ids32), ring, wch, max_req, tb, int(has_res), int(has_bias), et, nt]
+                ct_w = [nc_grp, sa, k, it, kw, int(contig), int(ids32), ring, wch, max_req, tb, int(has_res), int(has_bias), et, nt, int(use_dense_out)]
                 for t in (y, ids, res_t, db_t):
                     ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
                 full = nc_grp > 4
@@ -510,7 +521,7 @@ def down_fast(
             ct_r = [k, it, kw, ncmax, int(ids32), int(contig), sa, ring, wch, x_pages, max_req, xrows, tb, int(has_bias), et, _interleaved_mode(h)]
             for t in (h, ids, sc_t):
                 ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
-            ct_w = [ncmax, sa, k, it, kw, int(contig), int(ids32), ring, wch, max_req, tb, int(has_res), int(has_bias), et, nt]
+            ct_w = [ncmax, sa, k, it, kw, int(contig), int(ids32), ring, wch, max_req, tb, int(has_res), int(has_bias), et, nt, int(use_dense_out)]
             for t in (y, ids, res_t, db_t):
                 ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
             full = ncmax > 4

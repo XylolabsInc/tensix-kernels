@@ -50,7 +50,8 @@ void kernel_main() {
     constexpr bool HAS_BIAS = get_compile_time_arg_val(12) != 0;
     constexpr uint32_t ET = get_compile_time_arg_val(13);
     constexpr uint32_t NT = get_compile_time_arg_val(14);
-    constexpr auto y_args = TensorAccessorArgs<15>();
+    constexpr bool DENSE_OUT = get_compile_time_arg_val(15) != 0;
+    [[maybe_unused]] constexpr auto y_args = TensorAccessorArgs<16>();
     constexpr auto i_args = TensorAccessorArgs<y_args.next_compile_time_args_offset()>();
     constexpr auto res_args = TensorAccessorArgs<i_args.next_compile_time_args_offset()>();
     constexpr auto db_args = TensorAccessorArgs<res_args.next_compile_time_args_offset()>();
@@ -200,11 +201,26 @@ void kernel_main() {
         noc_async_read_set_trid(0);
     }
 
-    const auto y_acc = TensorAccessor(y_args, y_addr, mfast::BF_TILE);
+    [[maybe_unused]] const auto y_acc = TensorAccessor(y_args, y_addr, mfast::BF_TILE);
     cb_wait_front(cb_out, NC);
     const uint32_t rd = get_read_ptr(cb_out);
-    for (uint32_t c = 0; c < ncols; ++c) {
-        noc_async_write_page(col0 + c, y_acc, rd + c * mfast::BF_TILE);
+    if constexpr (DENSE_OUT) {
+        for (uint32_t c = 0; c < ncols; ++c) {
+            const uint32_t t = col0 + c;
+            const uint32_t pt = t >> 5;
+            const uint32_t r = t & 31u;
+            const uint32_t fl = (r < 16u) ? 0u : 2u;
+            const uint32_t fr = r & 15u;
+            const uint64_t da = get_noc_addr_from_bank_id<false>(
+                pt % NUM_L1_BANKS, y_addr + (pt / NUM_L1_BANKS) * mfast::BF_TILE);
+            const uint32_t src = rd + c * mfast::BF_TILE;
+            noc_async_write(src, da + fl * 512u + fr * 32u, 32u);
+            noc_async_write(src + 512u, da + (fl + 1u) * 512u + fr * 32u, 32u);
+        }
+    } else {
+        for (uint32_t c = 0; c < ncols; ++c) {
+            noc_async_write_page(col0 + c, y_acc, rd + c * mfast::BF_TILE);
+        }
     }
     noc_async_write_barrier();
     cb_pop_front(cb_out, NC);

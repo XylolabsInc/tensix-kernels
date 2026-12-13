@@ -128,23 +128,37 @@ def _rms_norm_impl(
 
     sc_f = [float(v) for v in scalars]
     has_sc = [v != 1.0 for v in sc_f]
-    if out_dtype is None:
-        out_dtype = residual.dtype if has_res else ttnn.bfloat16
-    if out_dtype not in (ttnn.bfloat16, ttnn.float32):
-        raise ValueError(f"fast_rmsnorm: out_dtype must be bf16 or fp32, got {out_dtype}")
-    out_fp32 = out_dtype == ttnn.float32
-    out_tb = FP32_TILE if out_fp32 else BF_TILE
-
-    mc = memory_config or ttnn.L1_MEMORY_CONFIG
-    if outs is None:
+    if outs is not None:
+        ys = list(outs)
+        if len(ys) != nout:
+            raise ValueError(f"fast_rmsnorm: outs length {len(ys)} != nout {nout}")
+        if out_dtype is None:
+            out_dtype = ys[0].dtype
+        if out_dtype not in (ttnn.bfloat16, ttnn.float32):
+            raise ValueError(f"fast_rmsnorm: out_dtype must be bf16 or fp32, got {out_dtype}")
+        for i, yt in enumerate(ys):
+            if yt.layout != ttnn.TILE_LAYOUT or yt.dtype != out_dtype:
+                raise ValueError(f"fast_rmsnorm: outs[{i}] must be {out_dtype} TILE, got {yt.dtype} {yt.layout}")
+            if yt.memory_config().memory_layout != ttnn.TensorMemoryLayout.INTERLEAVED:
+                raise ValueError(f"fast_rmsnorm: outs[{i}] must be INTERLEAVED")
+            if list(yt.shape) != shape:
+                raise ValueError(f"fast_rmsnorm: outs[{i}] shape {list(yt.shape)} != {shape}")
+            if yt.memory_config().buffer_type != ys[0].memory_config().buffer_type:
+                raise ValueError("fast_rmsnorm: all outs must share the same buffer_type")
+    else:
+        if out_dtype is None:
+            out_dtype = residual.dtype if has_res else ttnn.bfloat16
+        if out_dtype not in (ttnn.bfloat16, ttnn.float32):
+            raise ValueError(f"fast_rmsnorm: out_dtype must be bf16 or fp32, got {out_dtype}")
+        mc = memory_config or ttnn.L1_MEMORY_CONFIG
+        if mc.memory_layout != ttnn.TensorMemoryLayout.INTERLEAVED:
+            raise ValueError("fast_rmsnorm: memory_config must be INTERLEAVED")
         ys = [
             ttnn.allocate_tensor_on_device(ttnn.Shape(shape), out_dtype, ttnn.TILE_LAYOUT, device, mc)
             for _ in range(nout)
         ]
-    else:
-        ys = list(outs)
-        if len(ys) != nout:
-            raise ValueError(f"fast_rmsnorm: outs length {len(ys)} != nout {nout}")
+    out_fp32 = out_dtype == ttnn.float32
+    out_tb = FP32_TILE if out_fp32 else BF_TILE
 
     g = device.compute_with_storage_grid_size()
     use_cores = 32 if cores is None else int(cores)
@@ -162,7 +176,7 @@ def _rms_norm_impl(
     res_direct = (not res_dram) or res_fp32
     add_direct = not res_dram
     nw = 1 if pre_add else nout
-    out_dram = mc.buffer_type == ttnn.BufferType.DRAM
+    out_dram = ys[0].memory_config().buffer_type == ttnn.BufferType.DRAM
 
     def _l1_calc(one_r):
         x_direct = (not one_r) and ((not x_dram) or x_fp32)
@@ -623,4 +637,623 @@ def gated_group_rmsnorm(y, z, weight, groups, eps=1e-5, *, memory_config=None, o
             cp[c.x][c.y][1] = inv_g_b
 
     ttnn.generic_op([y, z, weight, out], prog)
+    return out
+
+
+def _partition_dense_slices(kt: int, max_cores: int, target_cores: int | None = None):
+    """Partition KT tiles across cores so every core stays inside one 32-tile dense tile."""
+    np_cnt = (kt + 31) // 32
+    if target_cores is None:
+        nc_target = min(kt, max_cores, 16 if kt <= 64 else 32)
+    else:
+        nc_target = max(np_cnt, min(int(target_cores), kt, max_cores))
+    groups = [min(32, kt - pt * 32) for pt in range(np_cnt)]
+    # Allocate cores across dense-tile groups proportionally, guaranteeing >= 1 per group.
+    alloc = [max(1, min(g, (nc_target * g) // kt)) for g in groups]
+    rem = nc_target - sum(alloc)
+    while rem > 0:
+        progressed = False
+        for idx in sorted(range(np_cnt), key=lambda j: groups[j] / alloc[j], reverse=True):
+            if alloc[idx] < groups[idx] and rem > 0:
+                alloc[idx] += 1
+                rem -= 1
+                progressed = True
+        if not progressed:
+            break
+    while sum(alloc) > max_cores:
+        for idx in sorted(range(np_cnt), key=lambda j: alloc[j], reverse=True):
+            if alloc[idx] > 1 and sum(alloc) > max_cores:
+                alloc[idx] -= 1
+    slices = []
+    for pt, (glen, nc_g) in enumerate(zip(groups, alloc)):
+        g0 = pt * 32
+        base, extra = divmod(glen, nc_g)
+        pos = g0
+        for j in range(nc_g):
+            cnt = base + (1 if j < extra else 0)
+            slices.append((pos, cnt))
+            pos += cnt
+    return slices
+
+
+def dense_add_rmsnorm(
+    y,
+    residual,
+    weight,
+    eps: float,
+    *,
+    cores: int | None = None,
+    memory_config=None,
+    dense_x_out: bool = False,
+):
+    """Single-rank fused dense-L1 residual add and decode RMSNorm.
+
+    Expects dense-packed y [1, 1, 32, NP*32] (BF16 TILE, L1 interleaved), optional residual
+    (sparse [1, 1, 1, K] or dense [1, 1, 32, NP*32], BF16 TILE, L1 interleaved), and standard
+    ROW_MAJOR BF16 weight (..., K/32, 32). Returns (x_new, h_norm).
+    """
+    return reduce2_add_rmsnorm(
+        y,
+        residual,
+        weight,
+        eps,
+        cores=cores,
+        memory_config=memory_config,
+        dense_in=True,
+        dense_x_out=dense_x_out,
+        two_ranks=False,
+    )
+
+
+def reduce2_add_rmsnorm(
+    y_all,
+    residual,
+    weight,
+    eps: float,
+    *,
+    cores: int | None = None,
+    memory_config=None,
+    dense_in: bool = False,
+    dense_x_out: bool = False,
+    two_ranks: bool = True,
+):
+    """Fused 2-rank partial reduction, optional residual add, and decode RMSNorm.
+
+    When dense_in=False, expects y_all of shape [1, 1, 1, 2*K] (BF16 TILE, L1 interleaved).
+    When dense_in=True, expects y_all of shape [1, 1, 32, 2*NP*32] holding rank-0 and rank-1
+    dense-packed partials (NP = ceil((K/32)/32) tiles each).
+    residual may be None, sparse [1, 1, 1, K], or dense-packed [1, 1, 32, NP*32] (auto-detected).
+    weight is standard ROW_MAJOR BF16 (..., K/32, 32) in DRAM or L1.
+    Returns (x_new, h_norm) in L1_MEMORY_CONFIG, with x_new dense-packed if dense_x_out=True.
+    """
+    device = y_all.device()
+    if y_all.dtype != ttnn.bfloat16 or y_all.layout != ttnn.TILE_LAYOUT:
+        raise ValueError(f"reduce2_add_rmsnorm: y_all must be BF16 TILE, got {y_all.dtype} {y_all.layout}")
+    if y_all.memory_config().buffer_type != ttnn.BufferType.L1 or y_all.memory_config().is_sharded():
+        raise ValueError("reduce2_add_rmsnorm: y_all must be L1 interleaved")
+    if weight.dtype != ttnn.bfloat16 or weight.layout != ttnn.ROW_MAJOR_LAYOUT or int(weight.shape[-1]) != TILE:
+        raise ValueError(
+            f"reduce2_add_rmsnorm: weight must be BF16 ROW_MAJOR (..., K/32, {TILE}), "
+            f"got {weight.dtype} {weight.layout} {tuple(weight.shape)}"
+        )
+    kt = int(weight.shape[-2])
+    K = kt * TILE
+    np_cnt = (kt + 31) // 32
+    use_dense_in = bool(dense_in)
+    use_dense_x_out = bool(dense_x_out)
+    use_two_ranks = bool(two_ranks)
+    r_mult = 2 if use_two_ranks else 1
+    if use_dense_in:
+        if int(y_all.shape[-2]) != TILE or int(y_all.shape[-1]) != r_mult * np_cnt * TILE:
+            raise ValueError(
+                f"reduce2_add_rmsnorm: dense y_all shape {tuple(y_all.shape)} != (..., {TILE}, {r_mult * np_cnt * TILE})"
+            )
+    else:
+        if int(y_all.shape[-2]) != 1 or int(y_all.shape[-1]) != r_mult * K:
+            raise ValueError(
+                f"reduce2_add_rmsnorm: sparse y_all shape {tuple(y_all.shape)} != (..., 1, {r_mult * K})"
+            )
+
+    has_res = residual is not None
+    use_dense_x_in = False
+    if has_res:
+        if residual.dtype != ttnn.bfloat16 or residual.layout != ttnn.TILE_LAYOUT:
+            raise ValueError("reduce2_add_rmsnorm: residual must be BF16 TILE")
+        if residual.memory_config().buffer_type != ttnn.BufferType.L1 or residual.memory_config().is_sharded():
+            raise ValueError("reduce2_add_rmsnorm: residual must be L1 interleaved")
+        if int(residual.shape[-2]) == TILE and int(residual.shape[-1]) == np_cnt * TILE:
+            use_dense_x_in = True
+        elif int(residual.shape[-2]) == 1 and int(residual.shape[-1]) == K:
+            use_dense_x_in = False
+        else:
+            raise ValueError(
+                f"reduce2_add_rmsnorm: residual shape {tuple(residual.shape)} incompatible with K={K}"
+            )
+
+    mc = memory_config or ttnn.L1_MEMORY_CONFIG
+    if mc.buffer_type != ttnn.BufferType.L1 or mc.is_sharded():
+        raise ValueError("reduce2_add_rmsnorm: output memory_config must be L1 interleaved")
+
+    grid = device.compute_with_storage_grid_size()
+    max_cores = grid.x * grid.y
+    slices = _partition_dense_slices(kt, max_cores, cores)
+    max_own = max(cnt for _, cnt in slices)
+    w_pages = max(1, (max_own * 64 + BF_TILE - 1) // BF_TILE)
+    wscr_pages = (max_own if use_dense_x_out else (2 * max_own)) + w_pages
+
+    # Device-queried L1 budget check
+    l1_need = (
+        (((1 if use_two_ranks else 0) + (2 if has_res else 1)) * np_cnt + 5 + wscr_pages) * BF_TILE
+        + (np_cnt + 2) * FP32_TILE
+    )
+    free = dev_mod.l1_free(device)
+    if free is not None and l1_need + 65536 > free:
+        raise ValueError(f"reduce2_add_rmsnorm: L1 need {l1_need} exceeds free L1 {free}")
+
+    nc = len(slices)
+    coords = [ttnn.CoreCoord(i % grid.x, i // grid.x) for i in range(nc)]
+    x_shape = ttnn.Shape([1, 1, TILE, np_cnt * TILE]) if use_dense_x_out else ttnn.Shape([1, 1, 1, K])
+    out_x = ttnn.allocate_tensor_on_device(x_shape, ttnn.bfloat16, ttnn.TILE_LAYOUT, device, mc)
+    out_h = ttnn.allocate_tensor_on_device(ttnn.Shape([1, 1, 1, K]), ttnn.bfloat16, ttnn.TILE_LAYOUT, device, mc)
+
+    eps_b = _bits(eps)
+    inv_k_b = _bits(1.0 / float(K))
+    ya = y_all.buffer_address()
+    xa = residual.buffer_address() if has_res else 0
+    wa = weight.buffer_address()
+    oxa = out_x.buffer_address()
+    oha = out_h.buffer_address()
+
+    w_dram = weight.memory_config().buffer_type == ttnn.BufferType.DRAM
+    key = (
+        "reduce2_add_rmsnorm_v3",
+        dev_mod.cache_device_id(device),
+        K,
+        has_res,
+        use_dense_in,
+        use_dense_x_in,
+        use_dense_x_out,
+        use_two_ranks,
+        w_dram,
+        tuple(slices),
+    )
+    prog = _PROGRAMS.get(key)
+    if prog is None:
+        crs = ttnn.CoreRangeSet([ttnn.CoreRange(c, c) for c in coords])
+        cbs = [
+            _cb(crs, 0, ttnn.bfloat16, BF_TILE, np_cnt),
+            _cb(crs, 3, ttnn.bfloat16, BF_TILE, 1),
+            _cb(crs, 4, ttnn.bfloat16, BF_TILE, 1),
+            _cb(crs, 5, ttnn.float32, FP32_TILE, np_cnt),
+            _cb(crs, 6, ttnn.float32, FP32_TILE, 1),
+            _cb(crs, 7, ttnn.float32, FP32_TILE, 1),
+            _cb(crs, 8, ttnn.bfloat16, BF_TILE, 1),
+            _cb(crs, 16, ttnn.bfloat16, BF_TILE, 1),
+            _cb(crs, 17, ttnn.bfloat16, BF_TILE, 1),
+            _cb(crs, 18, ttnn.bfloat16, BF_TILE, wscr_pages),
+        ]
+        if use_two_ranks:
+            cbs.append(_cb(crs, 2, ttnn.bfloat16, BF_TILE, np_cnt))
+        if has_res:
+            cbs.append(_cb(crs, 1, ttnn.bfloat16, BF_TILE, np_cnt))
+
+        ct_r = [kt, np_cnt, int(has_res), int(use_dense_in), int(use_dense_x_in)]
+        ct_w = [kt, np_cnt, int(use_dense_in), int(use_dense_x_out), int(use_two_ranks)] + list(
+            ttnn.TensorAccessorArgs(weight).get_compile_time_args()
+        )
+        ct_c = [np_cnt, int(has_res), int(use_two_ranks)]
+        rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
+        for c, (t0, cnt) in zip(coords, slices):
+            rd[c.x][c.y] = [ya, xa, t0]
+            wr[c.x][c.y] = [ya, wa, oxa, oha, t0, cnt]
+            cp[c.x][c.y] = [t0 >> 5, eps_b, inv_k_b]
+
+        ccfg = ttnn.ComputeConfigDescriptor(
+            math_fidelity=ttnn.MathFidelity.HiFi4,
+            math_approx_mode=False,
+            fp32_dest_acc_en=True,
+            dst_full_sync_en=False,
+        )
+        unpack = [ttnn.UnpackToDestMode.Default] * 64
+        unpack[7] = ttnn.UnpackToDestMode.UnpackToDestFp32
+        ccfg.unpack_to_dest_mode = unpack
+
+        prog = ttnn.ProgramDescriptor(
+            kernels=[
+                ttnn.KernelDescriptor(
+                    kernel_source=_source("reduce2_add_rmsnorm_reader.cpp"),
+                    source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+                    core_ranges=crs,
+                    compile_time_args=ct_r,
+                    runtime_args=rd,
+                    config=ttnn.ReaderConfigDescriptor(),
+                ),
+                ttnn.KernelDescriptor(
+                    kernel_source=_source("reduce2_add_rmsnorm_writer.cpp"),
+                    source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+                    core_ranges=crs,
+                    compile_time_args=ct_w,
+                    runtime_args=wr,
+                    config=ttnn.WriterConfigDescriptor(),
+                ),
+                ttnn.KernelDescriptor(
+                    kernel_source=_source("reduce2_add_rmsnorm_compute.cpp"),
+                    source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+                    core_ranges=crs,
+                    compile_time_args=ct_c,
+                    runtime_args=cp,
+                    config=ccfg,
+                ),
+            ],
+            semaphores=[],
+            cbs=cbs,
+        )
+        _PROGRAMS[key] = prog
+    else:
+        rd = prog.kernels[0].runtime_args
+        wr = prog.kernels[1].runtime_args
+        cp = prog.kernels[2].runtime_args
+        for c, (t0, cnt) in zip(coords, slices):
+            rd[c.x][c.y][0] = ya
+            rd[c.x][c.y][1] = xa
+            wr[c.x][c.y][0] = ya
+            wr[c.x][c.y][1] = wa
+            wr[c.x][c.y][2] = oxa
+            wr[c.x][c.y][3] = oha
+            cp[c.x][c.y][1] = eps_b
+            cp[c.x][c.y][2] = inv_k_b
+
+    tensors = [y_all, residual, weight, out_x, out_h] if has_res else [y_all, weight, out_x, out_h]
+    ttnn.generic_op(tensors, prog)
+    return out_x, out_h
+
+
+def reduce2_unpack(
+    y_all,
+    *,
+    kt: int,
+    cores: int | None = None,
+    memory_config=None,
+):
+    """Sum rank-0 and rank-1 dense-packed partials [1, 1, 32, 2*NP*32] -> [1, 1, 1, kt*32] BF16 L1."""
+    device = y_all.device()
+    if y_all.dtype != ttnn.bfloat16 or y_all.layout != ttnn.TILE_LAYOUT:
+        raise ValueError(f"reduce2_unpack: y_all must be BF16 TILE, got {y_all.dtype} {y_all.layout}")
+    if y_all.memory_config().buffer_type != ttnn.BufferType.L1 or y_all.memory_config().is_sharded():
+        raise ValueError("reduce2_unpack: y_all must be L1 interleaved")
+    kt = int(kt)
+    K = kt * TILE
+    np_cnt = (kt + 31) // 32
+    if int(y_all.shape[-2]) != TILE or int(y_all.shape[-1]) != 2 * np_cnt * TILE:
+        raise ValueError(
+            f"reduce2_unpack: y_all shape {tuple(y_all.shape)} != (..., {TILE}, {2 * np_cnt * TILE})"
+        )
+    mc = memory_config or ttnn.L1_MEMORY_CONFIG
+    if mc.buffer_type != ttnn.BufferType.L1 or mc.is_sharded():
+        raise ValueError("reduce2_unpack: output memory_config must be L1 interleaved")
+
+    grid = device.compute_with_storage_grid_size()
+    max_cores = grid.x * grid.y
+    nc_target = min(kt, max_cores) if cores is None else max(1, min(int(cores), kt, max_cores))
+    base, extra = divmod(kt, nc_target)
+    slices = []
+    pos = 0
+    for i in range(nc_target):
+        cnt = base + (1 if i < extra else 0)
+        slices.append((pos, cnt))
+        pos += cnt
+    max_own = max(cnt for _, cnt in slices)
+    l1_need = 3 * max_own * BF_TILE
+    free = dev_mod.l1_free(device)
+    if free is not None and l1_need + 65536 > free:
+        raise ValueError(f"reduce2_unpack: L1 need {l1_need} exceeds free L1 {free}")
+
+    coords = [ttnn.CoreCoord(i % grid.x, i // grid.x) for i in range(nc_target)]
+    out = ttnn.allocate_tensor_on_device(ttnn.Shape([1, 1, 1, K]), ttnn.bfloat16, ttnn.TILE_LAYOUT, device, mc)
+    ya, oa = y_all.buffer_address(), out.buffer_address()
+
+    key = ("reduce2_unpack_v1", dev_mod.cache_device_id(device), kt, tuple(slices))
+    prog = _PROGRAMS.get(key)
+    if prog is None:
+        crs = ttnn.CoreRangeSet([ttnn.CoreRange(c, c) for c in coords])
+        cbs = [
+            _cb(crs, 0, ttnn.bfloat16, BF_TILE, max_own),
+            _cb(crs, 1, ttnn.bfloat16, BF_TILE, max_own),
+            _cb(crs, 16, ttnn.bfloat16, BF_TILE, max_own),
+        ]
+        rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
+        for c, (t0, cnt) in zip(coords, slices):
+            rd[c.x][c.y] = [ya, t0, cnt]
+            wr[c.x][c.y] = [ya, oa, t0, cnt]
+            cp[c.x][c.y] = [cnt]
+        ccfg = ttnn.ComputeConfigDescriptor(
+            math_fidelity=ttnn.MathFidelity.HiFi4,
+            math_approx_mode=False,
+            fp32_dest_acc_en=True,
+            dst_full_sync_en=False,
+        )
+        prog = ttnn.ProgramDescriptor(
+            kernels=[
+                ttnn.KernelDescriptor(
+                    kernel_source=_source("reduce2_unpack_reader.cpp"),
+                    source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+                    core_ranges=crs,
+                    compile_time_args=[],
+                    runtime_args=rd,
+                    config=ttnn.ReaderConfigDescriptor(),
+                ),
+                ttnn.KernelDescriptor(
+                    kernel_source=_source("reduce2_unpack_writer.cpp"),
+                    source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+                    core_ranges=crs,
+                    compile_time_args=[np_cnt],
+                    runtime_args=wr,
+                    config=ttnn.WriterConfigDescriptor(),
+                ),
+                ttnn.KernelDescriptor(
+                    kernel_source=_source("reduce2_unpack_compute.cpp"),
+                    source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+                    core_ranges=crs,
+                    compile_time_args=[],
+                    runtime_args=cp,
+                    config=ccfg,
+                ),
+            ],
+            semaphores=[],
+            cbs=cbs,
+        )
+        _PROGRAMS[key] = prog
+    else:
+        rd = prog.kernels[0].runtime_args
+        wr = prog.kernels[1].runtime_args
+        for c in coords:
+            rd[c.x][c.y][0] = ya
+            wr[c.x][c.y][0] = ya
+            wr[c.x][c.y][1] = oa
+
+    ttnn.generic_op([y_all, out], prog)
+    return out
+
+
+def dense_rmsnorm(
+    y,
+    weight,
+    eps: float,
+    *,
+    residual=None,
+    scalar: float = 1.0,
+    cores: int | None = None,
+    memory_config=None,
+    dense_out: bool = False,
+):
+    """Single-rank fused dense-L1 post-RMSNorm, optional BF16/FP32 residual add, and optional scalar.
+
+    Expects dense-packed y [1, 1, 32, NP*32] (BF16 TILE, L1 interleaved), standard ROW_MAJOR
+    BF16 weight (..., K/32, 32), and optional residual (sparse [1, 1, 1, K] BF16/FP32 or dense
+    [1, 1, 32, NP*32] BF16 L1 interleaved). Computes (rms_norm(y, weight, eps) + residual) * scalar.
+    """
+    return reduce2_rmsnorm(
+        y,
+        weight,
+        eps,
+        residual=residual,
+        scalar=scalar,
+        cores=cores,
+        memory_config=memory_config,
+        dense_out=dense_out,
+        two_ranks=False,
+    )
+
+
+def reduce2_rmsnorm(
+    y_all,
+    weight,
+    eps: float,
+    *,
+    residual=None,
+    scalar: float = 1.0,
+    cores: int | None = None,
+    memory_config=None,
+    dense_out: bool = False,
+    two_ranks: bool = True,
+):
+    """Fused 2-rank dense partial reduction, post-RMSNorm, and optional BF16/FP32 residual add.
+
+    Expects dense-packed y_all [1, 1, 32, 2*NP*32] (BF16 TILE, L1 interleaved), standard ROW_MAJOR
+    BF16 weight (..., K/32, 32), and optional residual [1, 1, 1, K] (BF16 or FP32 TILE, L1 or DRAM).
+    Returns rms_norm(bf16(y0 + y1), weight, eps) (+ residual), preserving FP32 output when residual is FP32.
+    """
+    device = y_all.device()
+    if y_all.dtype != ttnn.bfloat16 or y_all.layout != ttnn.TILE_LAYOUT:
+        raise ValueError(f"reduce2_rmsnorm: y_all must be BF16 TILE, got {y_all.dtype} {y_all.layout}")
+    if y_all.memory_config().buffer_type != ttnn.BufferType.L1 or y_all.memory_config().is_sharded():
+        raise ValueError("reduce2_rmsnorm: y_all must be L1 interleaved")
+    if weight.dtype != ttnn.bfloat16 or weight.layout != ttnn.ROW_MAJOR_LAYOUT or int(weight.shape[-1]) != TILE:
+        raise ValueError(
+            f"reduce2_rmsnorm: weight must be BF16 ROW_MAJOR (..., K/32, {TILE}), "
+            f"got {weight.dtype} {weight.layout} {tuple(weight.shape)}"
+        )
+    kt = int(weight.shape[-2])
+    K = kt * TILE
+    np_cnt = (kt + 31) // 32
+    use_two_ranks = bool(two_ranks)
+    r_mult = 2 if use_two_ranks else 1
+    if int(y_all.shape[-2]) != TILE or int(y_all.shape[-1]) != r_mult * np_cnt * TILE:
+        raise ValueError(
+            f"reduce2_rmsnorm: y_all shape {tuple(y_all.shape)} != (..., {TILE}, {r_mult * np_cnt * TILE})"
+        )
+    has_res = residual is not None
+    res_fp32 = False
+    dense_res_in = False
+    if has_res:
+        if residual.dtype not in (ttnn.bfloat16, ttnn.float32) or residual.layout != ttnn.TILE_LAYOUT:
+            raise ValueError(f"reduce2_rmsnorm: residual must be BF16/FP32 TILE, got {residual.dtype} {residual.layout}")
+        if (
+            residual.dtype == ttnn.bfloat16
+            and residual.memory_config().buffer_type == ttnn.BufferType.L1
+            and not residual.memory_config().is_sharded()
+            and int(residual.shape[-2]) == TILE
+            and int(residual.shape[-1]) == np_cnt * TILE
+        ):
+            dense_res_in = True
+        elif int(residual.shape[-2]) == 1 and int(residual.shape[-1]) == K:
+            dense_res_in = False
+        else:
+            raise ValueError(f"reduce2_rmsnorm: residual shape {tuple(residual.shape)} incompatible with K={K}")
+        res_fp32 = residual.dtype == ttnn.float32
+
+    sc_f = float(scalar)
+    has_scalar = sc_f != 1.0
+    use_dense_out = bool(dense_out)
+    out_fp32 = res_fp32
+    out_dt = ttnn.float32 if out_fp32 else ttnn.bfloat16
+    mc = memory_config or ttnn.L1_MEMORY_CONFIG
+    if mc.is_sharded():
+        raise ValueError("reduce2_rmsnorm: output memory_config must be interleaved")
+    if use_dense_out and (out_fp32 or mc.buffer_type != ttnn.BufferType.L1):
+        raise ValueError("reduce2_rmsnorm: dense_out requires BF16 L1 interleaved output")
+    out_dram = mc.buffer_type == ttnn.BufferType.DRAM
+
+    grid = device.compute_with_storage_grid_size()
+    max_cores = grid.x * grid.y
+    slices = _partition_dense_slices(kt, max_cores, cores)
+    max_own = max(cnt for _, cnt in slices)
+    o_pages = 0 if use_dense_out else ((2 * max_own) if out_fp32 else max_own)
+    w_pages = max(1, (max_own * 64 + BF_TILE - 1) // BF_TILE)
+    wscr_pages = o_pages + w_pages
+    rscr_pages = 0 if (not has_res or dense_res_in) else max(1, (max_own * 128 + BF_TILE - 1) // BF_TILE)
+
+    l1_need = (
+        ((2 if use_two_ranks else 1) * np_cnt + 3 + wscr_pages + rscr_pages) * BF_TILE
+        + (np_cnt + 2 + (1 if out_fp32 else 0) + (1 if res_fp32 else 0)) * FP32_TILE
+    )
+    free = dev_mod.l1_free(device)
+    if free is not None and l1_need + 65536 > free:
+        raise ValueError(f"reduce2_rmsnorm: L1 need {l1_need} exceeds free L1 {free}")
+
+    nc = len(slices)
+    coords = [ttnn.CoreCoord(i % grid.x, i // grid.x) for i in range(nc)]
+    out_shape = ttnn.Shape([1, 1, TILE, np_cnt * TILE]) if use_dense_out else ttnn.Shape([1, 1, 1, K])
+    out = ttnn.allocate_tensor_on_device(out_shape, out_dt, ttnn.TILE_LAYOUT, device, mc)
+
+    eps_b = _bits(eps)
+    inv_k_b = _bits(1.0 / float(K))
+    sc_b = _bits(sc_f)
+    ya = y_all.buffer_address()
+    ra = residual.buffer_address() if has_res else 0
+    wa = weight.buffer_address()
+    oa = out.buffer_address()
+
+    w_dram = weight.memory_config().buffer_type == ttnn.BufferType.DRAM
+    r_dram = residual.memory_config().buffer_type == ttnn.BufferType.DRAM if has_res else False
+    res_t = residual if has_res else y_all
+
+    key = (
+        "reduce2_post_rmsnorm_v3",
+        dev_mod.cache_device_id(device),
+        K,
+        has_res,
+        res_fp32,
+        dense_res_in,
+        has_scalar,
+        use_dense_out,
+        use_two_ranks,
+        r_dram,
+        w_dram,
+        out_dram,
+        tuple(slices),
+    )
+    prog = _PROGRAMS.get(key)
+    if prog is None:
+        crs = ttnn.CoreRangeSet([ttnn.CoreRange(c, c) for c in coords])
+        cbs = [
+            _cb(crs, 0, ttnn.bfloat16, BF_TILE, np_cnt),
+            _cb(crs, 3, ttnn.bfloat16, BF_TILE, 1),
+            _cb(crs, 4, ttnn.bfloat16, BF_TILE, 1),
+            _cb(crs, 5, ttnn.float32, FP32_TILE, np_cnt),
+            _cb(crs, 6, ttnn.float32, FP32_TILE, 1),
+            _cb(crs, 7, ttnn.float32, FP32_TILE, 1),
+            _cb(crs, 8, ttnn.bfloat16, BF_TILE, 1),
+            _cb(crs, 16, out_dt, FP32_TILE if out_fp32 else BF_TILE, 1),
+            _cb(crs, 18, ttnn.bfloat16, BF_TILE, wscr_pages),
+        ]
+        if use_two_ranks:
+            cbs.append(_cb(crs, 2, ttnn.bfloat16, BF_TILE, np_cnt))
+        if has_res:
+            cbs.append(_cb(crs, 1, ttnn.float32 if res_fp32 else ttnn.bfloat16, FP32_TILE if res_fp32 else BF_TILE, 1))
+            if not dense_res_in:
+                cbs.append(_cb(crs, 10, ttnn.bfloat16, BF_TILE, rscr_pages))
+
+        ct_r = [kt, np_cnt, int(has_res), int(res_fp32), int(dense_res_in)] + list(
+            ttnn.TensorAccessorArgs(res_t).get_compile_time_args()
+        )
+        ct_w = [kt, np_cnt, int(out_fp32), int(out_dram), int(use_two_ranks), int(use_dense_out)] + list(
+            ttnn.TensorAccessorArgs(weight).get_compile_time_args()
+        )
+        ct_c = [np_cnt, int(has_res), int(out_fp32), int(use_two_ranks), int(has_scalar)]
+        rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
+        for c, (t0, cnt) in zip(coords, slices):
+            rd[c.x][c.y] = [ya, ra, t0, cnt]
+            wr[c.x][c.y] = [ya, wa, oa, t0, cnt]
+            cp[c.x][c.y] = [t0 >> 5, eps_b, inv_k_b, sc_b]
+
+        ccfg = ttnn.ComputeConfigDescriptor(
+            math_fidelity=ttnn.MathFidelity.HiFi4,
+            math_approx_mode=False,
+            fp32_dest_acc_en=True,
+            dst_full_sync_en=False,
+        )
+        unpack = [ttnn.UnpackToDestMode.Default] * 64
+        unpack[7] = ttnn.UnpackToDestMode.UnpackToDestFp32
+        if res_fp32:
+            unpack[1] = ttnn.UnpackToDestMode.UnpackToDestFp32
+        ccfg.unpack_to_dest_mode = unpack
+
+        prog = ttnn.ProgramDescriptor(
+            kernels=[
+                ttnn.KernelDescriptor(
+                    kernel_source=_source("reduce2_post_rmsnorm_reader.cpp"),
+                    source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+                    core_ranges=crs,
+                    compile_time_args=ct_r,
+                    runtime_args=rd,
+                    config=ttnn.ReaderConfigDescriptor(),
+                ),
+                ttnn.KernelDescriptor(
+                    kernel_source=_source("reduce2_post_rmsnorm_writer.cpp"),
+                    source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+                    core_ranges=crs,
+                    compile_time_args=ct_w,
+                    runtime_args=wr,
+                    config=ttnn.WriterConfigDescriptor(),
+                ),
+                ttnn.KernelDescriptor(
+                    kernel_source=_source("reduce2_post_rmsnorm_compute.cpp"),
+                    source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+                    core_ranges=crs,
+                    compile_time_args=ct_c,
+                    runtime_args=cp,
+                    config=ccfg,
+                ),
+            ],
+            semaphores=[],
+            cbs=cbs,
+        )
+        _PROGRAMS[key] = prog
+    else:
+        rd = prog.kernels[0].runtime_args
+        wr = prog.kernels[1].runtime_args
+        cp = prog.kernels[2].runtime_args
+        for c in coords:
+            rd[c.x][c.y][0] = ya
+            rd[c.x][c.y][1] = ra
+            wr[c.x][c.y][0] = ya
+            wr[c.x][c.y][1] = wa
+            wr[c.x][c.y][2] = oa
+            cp[c.x][c.y][1] = eps_b
+            cp[c.x][c.y][2] = inv_k_b
+            cp[c.x][c.y][3] = sc_b
+
+    tensors = [y_all, residual, weight, out] if has_res else [y_all, weight, out]
+    ttnn.generic_op(tensors, prog)
     return out

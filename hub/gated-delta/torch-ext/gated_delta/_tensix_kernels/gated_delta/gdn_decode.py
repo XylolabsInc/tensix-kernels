@@ -50,6 +50,7 @@ def gated_delta_decode(
     conv=None,
     output_gate_type="silu",
     cold_os=None,
+    gate_tensor=None,
 ):
     gdn_scan._check_output_gate_type(output_gate_type)
     assert list(x.shape)[-2] == 1, f"gdn_decode: one token, got {x.shape}"
@@ -78,4 +79,5 @@ def gated_delta_decode(
         conv=conv,
         output_gate_type=output_gate_type,
         cold_os=cold_os,
+        gate_tensor=gate_tensor,
     )

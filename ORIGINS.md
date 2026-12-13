@@ -57,6 +57,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `attention/sdpa_sink.py` | ours |  | 176 | 14 | copy of attention/sdpa_sink.py (hub/sync.py) |
 | `attention/tests/test_attention.py` | ours |  | 272 | 9 | its float64 reference is the one attention-prep.md gives |
 | `attention/tests/test_prep_kv.py` | ours |  | 75 | 3 | device parity tests for attention/prep_kv.py against float32 reference |
+| `attention/tests/test_sdpa_sink.py` | ours |  | 173 | 5 | multi-tile and Split-K decode parity tests for `attention/sdpa_sink.py` |
 | `common/__init__.py` | ours |  | 2 | 1 |  |
 | `common/device.py` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/factory/matmul_multicore_reuse_mcast_dram_sharded_program_factory.cpp` | 77 | 9 | `read_vcs` follows the read-VC assignment of tt-metal's `matmul_multicore_reuse_mcast_dram_sharded_program_factory.cpp`; the rest is ours |
 | `common/kernels/dense_ops.h` | ours, follows tt-metal | `tt_metal/hw/ckernels/blackhole/metal/llk_api/llk_sfpu/ckernel_sfpu_silu.h`; `models/demos/gpt_oss/tt/fused_decode/kernels/stream_gate_up_compute.cpp` | 116 | 40 | the SFPU functions take the form of tt-metal's `calculate_silu` (`ckernel_sfpu_silu.h`), and the "rows" helpers (`silu_rows`, `mul_rows`, ...) that of the helpers of the same names in tt-metal's `models/demos/gpt_oss/tt/fused_decode/kernels/stream_gate_up_compute.cpp`; its shared lines are that form (loop header, `dst_reg` access, the bf16 convert) and include lines |
@@ -84,9 +85,19 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `dense_reader/kernels/fast_rmsnorm_compute.cpp` | ours |  | 63 | 11 | FP32 reduction and scale compute kernel for `fast_rmsnorm.py` |
 | `dense_reader/kernels/fast_rmsnorm_reader.cpp` | ours |  | 195 | 13 | 64B-aligned row-0 reader kernel for `fast_rmsnorm.py` |
 | `dense_reader/kernels/fast_rmsnorm_writer.cpp` | ours |  | 123 | 7 | tile writer kernel for `fast_rmsnorm.py` |
+| `dense_reader/kernels/reduce2_add_rmsnorm_compute.cpp` | ours |  | 124 | 16 | fused 1-rank / 2-rank dense-L1 partial reduction, unpack, and RMSNorm kernel |
+| `dense_reader/kernels/reduce2_add_rmsnorm_reader.cpp` | ours |  | 111 | 10 | fused 1-rank / 2-rank dense-L1 partial reduction, unpack, and RMSNorm kernel |
+| `dense_reader/kernels/reduce2_add_rmsnorm_writer.cpp` | ours |  | 201 | 13 | fused 1-rank / 2-rank dense-L1 partial reduction, unpack, and RMSNorm kernel |
+| `dense_reader/kernels/reduce2_post_rmsnorm_compute.cpp` | ours |  | 137 | 15 | fused 1-rank / 2-rank dense-L1 partial reduction, unpack, and RMSNorm kernel |
+| `dense_reader/kernels/reduce2_post_rmsnorm_reader.cpp` | ours |  | 120 | 11 | fused 1-rank / 2-rank dense-L1 partial reduction, unpack, and RMSNorm kernel |
+| `dense_reader/kernels/reduce2_post_rmsnorm_writer.cpp` | ours |  | 181 | 11 | fused 1-rank / 2-rank dense-L1 partial reduction, unpack, and RMSNorm kernel |
+| `dense_reader/kernels/reduce2_unpack_compute.cpp` | ours |  | 29 | 8 | fused 1-rank / 2-rank dense-L1 partial reduction, unpack, and RMSNorm kernel |
+| `dense_reader/kernels/reduce2_unpack_reader.cpp` | ours |  | 27 | 9 | fused 1-rank / 2-rank dense-L1 partial reduction, unpack, and RMSNorm kernel |
+| `dense_reader/kernels/reduce2_unpack_writer.cpp` | ours |  | 43 | 8 | fused 1-rank / 2-rank dense-L1 partial reduction, unpack, and RMSNorm kernel |
 | `dense_reader/linear.py` | ours |  | 518 | 9 |  |
 | `dense_reader/tests/test_dense_reader.py` | ours |  | 190 | 8 |  |
 | `dense_reader/tests/test_fast_linear_host.py` | ours |  | 104 | 4 | host-only unit tests for `fast_linear.py` |
+| `dense_reader/tests/test_fast_rmsnorm.py` | ours |  | 87 | 2 | silicon parity tests for `dense_reader/fast_rmsnorm.py` |
 | `dense_reader/tests/test_fast_rmsnorm_host.py` | ours |  | 9 | 1 | host-only unit tests for `fast_rmsnorm.py` |
 | `dense_reader/tests/test_wave5_host.py` | ours |  | 62 | 2 | copy of attention/sdpa_sink.py (hub/sync.py) |
 | `examples/attention_example.py` | ours |  | 62 | 8 | a runnable example |
@@ -223,6 +234,15 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_compute.cpp` | ours |  | 63 | 11 | a copy of `dense_reader/kernels/fast_rmsnorm_compute.cpp` (`hub/sync.py`) |
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_reader.cpp` | ours |  | 195 | 13 | a copy of `dense_reader/kernels/fast_rmsnorm_reader.cpp` (`hub/sync.py`) |
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_writer.cpp` | ours |  | 123 | 7 | a copy of `dense_reader/kernels/fast_rmsnorm_writer.cpp` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/reduce2_add_rmsnorm_compute.cpp` | ours |  | 124 | 16 | a copy of `dense_reader/kernels/reduce2_add_rmsnorm_compute.cpp` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/reduce2_add_rmsnorm_reader.cpp` | ours |  | 111 | 10 | a copy of `dense_reader/kernels/reduce2_add_rmsnorm_reader.cpp` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/reduce2_add_rmsnorm_writer.cpp` | ours |  | 201 | 13 | a copy of `dense_reader/kernels/reduce2_add_rmsnorm_writer.cpp` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/reduce2_post_rmsnorm_compute.cpp` | ours |  | 137 | 15 | a copy of `dense_reader/kernels/reduce2_post_rmsnorm_compute.cpp` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/reduce2_post_rmsnorm_reader.cpp` | ours |  | 120 | 11 | a copy of `dense_reader/kernels/reduce2_post_rmsnorm_reader.cpp` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/reduce2_post_rmsnorm_writer.cpp` | ours |  | 181 | 11 | a copy of `dense_reader/kernels/reduce2_post_rmsnorm_writer.cpp` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/reduce2_unpack_compute.cpp` | ours |  | 29 | 8 | a copy of `dense_reader/kernels/reduce2_unpack_compute.cpp` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/reduce2_unpack_reader.cpp` | ours |  | 27 | 9 | a copy of `dense_reader/kernels/reduce2_unpack_reader.cpp` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/reduce2_unpack_writer.cpp` | ours |  | 43 | 8 | a copy of `dense_reader/kernels/reduce2_unpack_writer.cpp` (`hub/sync.py`) |
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/linear.py` | ours |  | 517 | 9 | a copy of `dense_reader/linear.py`, its imports made relative (`hub/sync.py`) |
 | `hub/fast-linear/CARD.md` | ours |  | 29 | 0 | the kernel card (documentation) |
 | `hub/fast-linear/build.toml` | ours |  | 3 | 0 | kernel-builder's build configuration |
@@ -263,6 +283,15 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_compute.cpp` | ours |  | 63 | 11 | a copy of `dense_reader/kernels/fast_rmsnorm_compute.cpp` (`hub/sync.py`) |
 | `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_reader.cpp` | ours |  | 195 | 13 | a copy of `dense_reader/kernels/fast_rmsnorm_reader.cpp` (`hub/sync.py`) |
 | `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_writer.cpp` | ours |  | 123 | 7 | a copy of `dense_reader/kernels/fast_rmsnorm_writer.cpp` (`hub/sync.py`) |
+| `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/dense_reader/kernels/reduce2_add_rmsnorm_compute.cpp` | ours |  | 124 | 16 | a copy of `dense_reader/kernels/reduce2_add_rmsnorm_compute.cpp` (`hub/sync.py`) |
+| `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/dense_reader/kernels/reduce2_add_rmsnorm_reader.cpp` | ours |  | 111 | 10 | a copy of `dense_reader/kernels/reduce2_add_rmsnorm_reader.cpp` (`hub/sync.py`) |
+| `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/dense_reader/kernels/reduce2_add_rmsnorm_writer.cpp` | ours |  | 201 | 13 | a copy of `dense_reader/kernels/reduce2_add_rmsnorm_writer.cpp` (`hub/sync.py`) |
+| `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/dense_reader/kernels/reduce2_post_rmsnorm_compute.cpp` | ours |  | 137 | 15 | a copy of `dense_reader/kernels/reduce2_post_rmsnorm_compute.cpp` (`hub/sync.py`) |
+| `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/dense_reader/kernels/reduce2_post_rmsnorm_reader.cpp` | ours |  | 120 | 11 | a copy of `dense_reader/kernels/reduce2_post_rmsnorm_reader.cpp` (`hub/sync.py`) |
+| `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/dense_reader/kernels/reduce2_post_rmsnorm_writer.cpp` | ours |  | 181 | 11 | a copy of `dense_reader/kernels/reduce2_post_rmsnorm_writer.cpp` (`hub/sync.py`) |
+| `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/dense_reader/kernels/reduce2_unpack_compute.cpp` | ours |  | 29 | 8 | a copy of `dense_reader/kernels/reduce2_unpack_compute.cpp` (`hub/sync.py`) |
+| `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/dense_reader/kernels/reduce2_unpack_reader.cpp` | ours |  | 27 | 9 | a copy of `dense_reader/kernels/reduce2_unpack_reader.cpp` (`hub/sync.py`) |
+| `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/dense_reader/kernels/reduce2_unpack_writer.cpp` | ours |  | 43 | 8 | a copy of `dense_reader/kernels/reduce2_unpack_writer.cpp` (`hub/sync.py`) |
 | `hub/gated-delta/CARD.md` | ours |  | 31 | 0 | the kernel card (documentation) |
 | `hub/gated-delta/build.toml` | ours |  | 3 | 0 | kernel-builder's build configuration |
 | `hub/gated-delta/example.py` | ours |  | 12 | 2 | a runnable example |
@@ -395,6 +424,15 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_compute.cpp` | ours |  | 63 | 11 | a copy of `dense_reader/kernels/fast_rmsnorm_compute.cpp` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_reader.cpp` | ours |  | 195 | 13 | a copy of `dense_reader/kernels/fast_rmsnorm_reader.cpp` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_writer.cpp` | ours |  | 123 | 7 | a copy of `dense_reader/kernels/fast_rmsnorm_writer.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/reduce2_add_rmsnorm_compute.cpp` | ours |  | 124 | 16 | a copy of `dense_reader/kernels/reduce2_add_rmsnorm_compute.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/reduce2_add_rmsnorm_reader.cpp` | ours |  | 111 | 10 | a copy of `dense_reader/kernels/reduce2_add_rmsnorm_reader.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/reduce2_add_rmsnorm_writer.cpp` | ours |  | 201 | 13 | a copy of `dense_reader/kernels/reduce2_add_rmsnorm_writer.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/reduce2_post_rmsnorm_compute.cpp` | ours |  | 137 | 15 | a copy of `dense_reader/kernels/reduce2_post_rmsnorm_compute.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/reduce2_post_rmsnorm_reader.cpp` | ours |  | 120 | 11 | a copy of `dense_reader/kernels/reduce2_post_rmsnorm_reader.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/reduce2_post_rmsnorm_writer.cpp` | ours |  | 181 | 11 | a copy of `dense_reader/kernels/reduce2_post_rmsnorm_writer.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/reduce2_unpack_compute.cpp` | ours |  | 29 | 8 | a copy of `dense_reader/kernels/reduce2_unpack_compute.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/reduce2_unpack_reader.cpp` | ours |  | 27 | 9 | a copy of `dense_reader/kernels/reduce2_unpack_reader.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/reduce2_unpack_writer.cpp` | ours |  | 43 | 8 | a copy of `dense_reader/kernels/reduce2_unpack_writer.cpp` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/linear.py` | ours |  | 517 | 9 | a copy of `dense_reader/linear.py`, its imports made relative (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/__init__.py` | ours |  | 1 | 1 | a copy of `lm_head_topk/__init__.py` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/fast_head.py` | ours |  | 206 | 10 | a copy of `lm_head_topk/fast_head.py` (`hub/sync.py`) |

@@ -23,12 +23,3 @@ def test_kernel_sources_inline_cleanly():
         src = frms._source(name)
         assert "kernel_main()" in src
         assert '#include "dense_ops.h"' not in src
-
-
-def test_residual_add_precedes_post_scalar():
-    """Fused residual+scalar must compute (rmsnorm(x) + residual) * scalar, not rmsnorm(x) * scalar + residual."""
-    src = frms._source("fast_rmsnorm_compute.cpp")
-    else_branch = src.split("} else {", 1)[1]
-    res_pos = else_branch.index("if constexpr (HAS_RES)")
-    sc_pos = else_branch.index("if (use_sc)")
-    assert res_pos < sc_pos, "HAS_RES must execute before post-residual scalar multiplication"

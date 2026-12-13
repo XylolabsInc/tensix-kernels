@@ -79,6 +79,10 @@ void kernel_main() {
             }
             cb_push_back(cb_out, D_T);
         }
+        cb_wait_front(cb_one, 1);
+        cb_wait_front(cb_q, D_T);
+        cb_pop_front(cb_one, 1);
+        cb_pop_front(cb_q, D_T);
         cb_pop_front(cb_m0, 1);
         cb_pop_front(cb_l0, 1);
         return;

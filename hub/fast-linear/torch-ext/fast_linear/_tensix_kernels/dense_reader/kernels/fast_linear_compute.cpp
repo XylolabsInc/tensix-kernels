@@ -34,8 +34,11 @@ void kernel_main() {
     constexpr uint32_t X_STRIDE = X_STREAM ? KW : KT;
     constexpr uint32_t OUT_SBW = GLU ? (SBW / 2) : SBW;
     static_assert(KT % KW == 0 && MT * SBW <= 8, "fast_linear compute: KT % KW == 0 and MT * SBW <= 8");
+    static_assert(X_STREAM || MT == 1, "fast_linear compute: resident X requires MT == 1");
     static_assert(!GLU || (SBW % 2 == 0 && !HAS_RES), "fast_linear compute: GLU requires even SBW and no HAS_RES");
     static_assert(!HAS_RES2 || (HAS_RES && !GLU && !OUT32 && MT * SBW <= 7), "fast_linear compute: HAS_RES2 requires HAS_RES, !GLU, !OUT32, MT*SBW<=7");
+    static_assert(!(HAS_RES && GLU_ACT == 2), "fast_linear compute: HAS_RES cannot combine with relu2");
+    static_assert(!HAS_SCALE || GLU, "fast_linear compute: HAS_SCALE requires GLU");
 
     const uint32_t n_sb = get_arg_val<uint32_t>(0);
 

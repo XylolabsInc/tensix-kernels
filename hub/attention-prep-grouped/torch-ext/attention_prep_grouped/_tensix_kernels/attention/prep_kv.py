@@ -18,7 +18,7 @@ import ttnn
 from ..common import device as dev_mod  # noqa: E402
 from ..common import source as src_mod  # noqa: E402
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 TILE = dev_mod.TILE
 BF_TILE = 2048
 BFP8_TILE = 1088
@@ -68,10 +68,10 @@ def attn_prep_kv(
     *,
     kv_src=None,
     eps=1e-6,
-    heads=16,
-    kv_heads=2,
-    head_dim=256,
-    rotary_dim=64,
+    heads,
+    kv_heads,
+    head_dim,
+    rotary_dim,
     q_then_gate=True,
     gate_cores=8,
     batch4=True,
@@ -99,6 +99,13 @@ def attn_prep_kv(
     dt = head_dim // TILE
     rt = rotary_dim // TILE
     kv_in = q_src if kv_src is None else kv_src
+    for name, t in (("q_src", q_src), ("kv_src", kv_in), ("qw", qw), ("kw", kw)):
+        if t.dtype != ttnn.bfloat16 or t.layout != ttnn.TILE_LAYOUT:
+            raise ValueError(f"attn_prep_kv: {name} must be bfloat16 TILE, got {t.dtype} {t.layout}")
+    if int(q_src.shape[-2]) != 1 or int(kv_in.shape[-2]) != 1:
+        raise ValueError(
+            f"attn_prep_kv: single-token decode requires 1 row, got q_src={tuple(q_src.shape)} kv_src={tuple(kv_in.shape)}"
+        )
 
     blocks, cache_h, bs, cache_d = (int(v) for v in cache_k.shape)
     if cache_h != kv_heads or cache_d != head_dim or bs <= 0 or bs % TILE:
@@ -142,9 +149,11 @@ def attn_prep_kv(
         raise ValueError(f"attn_prep_kv: need at least {base_cores} cores, grid has {max_cores}")
 
     n_gate_tiles = heads * dt
-    if skip_gate or gate_cores <= 0:
+    if skip_gate:
         eff_gate_cores = 0
     else:
+        if int(gate_cores) <= 0:
+            raise ValueError(f"attn_prep_kv: gate_cores={gate_cores} must be >= 1 when skip_gate=False")
         avail_gate = max_cores - base_cores
         if avail_gate <= 0:
             raise ValueError(f"attn_prep_kv: no spare cores for gate copy on {grid.x}x{grid.y} grid")
@@ -205,6 +214,7 @@ def attn_prep_kv(
         eff_gate_cores,
         bool(batch4),
         bool(skip_gate),
+        blocks,
         bs,
         pt_bytes,
         _f32_bits(eps),

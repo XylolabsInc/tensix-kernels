@@ -1145,10 +1145,14 @@ def test_attn_prep_kv_guards_and_dispatch(load):
 
     with pytest.raises(ValueError, match="rotary_dim"):
         pkv.attn_prep_kv(q_src, qw, kw, cos, sin, ck, cv, pos, pt, heads=8, kv_heads=2, head_dim=128, rotary_dim=32)
+    with pytest.raises(TypeError, match="rotary_dim"):
+        pkv.attn_prep_kv(q_src, qw, kw, cos, sin, ck, cv, pos, pt, heads=8, kv_heads=2, head_dim=128)
     with pytest.raises(ValueError, match="bfloat8_b"):
-        pkv.attn_prep_kv(q_src, qw, kw, cos, sin, mk((4, 2, 64, 128)), cv, pos, pt, heads=8, kv_heads=2, head_dim=128)
+        pkv.attn_prep_kv(q_src, qw, kw, cos, sin, mk((4, 2, 64, 128)), cv, pos, pt, heads=8, kv_heads=2, head_dim=128, rotary_dim=64)
     with pytest.raises(ValueError, match="fused q_src width"):
-        pkv.attn_prep_kv(mk((1, 1, 1, 512)), qw, kw, cos, sin, ck, cv, pos, pt, heads=8, kv_heads=2, head_dim=128)
+        pkv.attn_prep_kv(mk((1, 1, 1, 512)), qw, kw, cos, sin, ck, cv, pos, pt, heads=8, kv_heads=2, head_dim=128, rotary_dim=64)
+    with pytest.raises(ValueError, match="gate_cores"):
+        pkv.attn_prep_kv(q_src, qw, kw, cos, sin, ck, cv, pos, pt, heads=8, kv_heads=2, head_dim=128, rotary_dim=64, gate_cores=0)
     assert ttnn.generic_op.call_count == 0
 
     q_out, g_out = pkv.attn_prep_kv(

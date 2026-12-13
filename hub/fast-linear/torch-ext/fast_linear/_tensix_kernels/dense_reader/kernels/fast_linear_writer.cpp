@@ -156,8 +156,8 @@ void kernel_main() {
         }
     }
 
-    uint32_t yb = 0, yoff = 0;
-    if constexpr (MT == 1 && Y_MODE != 0) {
+    [[maybe_unused]] uint32_t yb = 0, yoff = 0;
+    if constexpr (MT == 1 && (Y_MODE == 1 || Y_MODE == 2)) {
         constexpr uint32_t Y_NB = (Y_MODE == 2) ? NUM_DRAM_BANKS : NUM_L1_BANKS;
         yb = page0 % Y_NB;
         yoff = (page0 / Y_NB) * Y_TILE;
@@ -168,7 +168,25 @@ void kernel_main() {
     auto drain_subblock = [&](uint32_t sb_idx) {
         cb_wait_front(cb_out, MT * OUT_SBW);
         const uint32_t rd = get_read_ptr(cb_out);
-        if constexpr (MT == 1 && Y_MODE != 0) {
+        if constexpr (MT == 1 && Y_MODE == 3) {
+            if (mt_valid > 0) {
+                for (uint32_t j = 0; j < OUT_SBW; ++j) {
+                    const uint32_t col = sb_idx * OUT_SBW + j;
+                    if (col < nv_out) {
+                        const uint32_t t = out_col0 + col;
+                        const uint32_t pt = t >> 5;
+                        const uint32_t r = t & 31u;
+                        const uint32_t fl = (r < 16u) ? 0u : 2u;
+                        const uint32_t fr = r & 15u;
+                        const uint64_t da = get_noc_addr_from_bank_id<false>(
+                            pt % NUM_L1_BANKS, y_addr + (pt / NUM_L1_BANKS) * flin::BF_TILE);
+                        const uint32_t src = rd + j * flin::BF_TILE;
+                        noc_async_write(src, da + fl * 512u + fr * 32u, 32u);
+                        noc_async_write(src + 512u, da + (fl + 1u) * 512u + fr * 32u, 32u);
+                    }
+                }
+            }
+        } else if constexpr (MT == 1 && (Y_MODE == 1 || Y_MODE == 2)) {
             if (mt_valid > 0) {
                 for (uint32_t j = 0; j < OUT_SBW; ++j) {
                     const uint32_t col = sb_idx * OUT_SBW + j;

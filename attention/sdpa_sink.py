@@ -167,6 +167,8 @@ def paged_sdpa_sink_decode(
     scr_tiles = d_t + math.ceil((192 + t_bytes) / TB)
     mc_out = ttnn.L1_MEMORY_CONFIG if memory_config is None else memory_config
     has_sinks = 1 if sinks is not None else 0
+    if has_sinks and (sinks.dtype != ttnn.float32 or sinks.layout != ttnn.TILE_LAYOUT):
+        raise ValueError(f"sdpa_sink: sinks must be float32 TILE, got {sinks.dtype} {sinks.layout}")
     sinks_t = sinks if sinks is not None else q
     split_out = 1 if splits > 1 else 0
 
@@ -210,6 +212,8 @@ def paged_sdpa_sink_decode(
         _bits(scale),
         str(k_cache.dtype),
         str(v_cache.dtype),
+        str(q.dtype),
+        str(sinks_t.dtype),
         str(q.memory_config()),
         str(k_cache.memory_config()),
         str(v_cache.memory_config()),

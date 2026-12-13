@@ -97,6 +97,13 @@ void kernel_main() {
 #ifdef GDN_FOLD
     constexpr auto p_args = TensorAccessorArgs<w_args.next_compile_time_args_offset()>();  // the packed taps
 #endif
+#ifdef GDN_GATE_TENSOR
+#ifdef GDN_FOLD
+    constexpr auto gp_a = TensorAccessorArgs<p_args.next_compile_time_args_offset()>();
+#else
+    constexpr auto gp_a = TensorAccessorArgs<w_args.next_compile_time_args_offset()>();
+#endif
+#endif
     static_assert(R >= 1 && R <= 4, "the fast path: 1 to 4 rows (rows 0..3 of a span)");
 
     uint32_t i = 0;
@@ -136,7 +143,11 @@ void kernel_main() {
     const uint32_t o_cs = get_arg_val<uint32_t>(i++);    // the conv state's spans (read by the writer)
     (void)f_ct;
 #endif
-    const uint32_t rt_heads = i;  // then per head: dt_bias, a_neg (RAW; fp32 bits)
+#ifdef GDN_GATE_TENSOR
+    const uint32_t gp_addr = get_arg_val<uint32_t>(i++);
+    const uint32_t o_gp = get_arg_val<uint32_t>(i++);
+#endif
+    [[maybe_unused]] const uint32_t rt_heads = i;  // then per head: dt_bias, a_neg (RAW; fp32 bits)
 
     const uint32_t G = HV / H;
     const uint32_t items = nh * R;
@@ -184,6 +195,10 @@ void kernel_main() {
         wd = get_write_ptr(cb_gd);
         wn = get_write_ptr(cb_gn);
     }
+#ifdef GDN_GATE_TENSOR
+    const auto gp_acc = TensorAccessor(gp_a, gp_addr, GDN_GP_BYTES);
+    noc_async_read_page(0, gp_acc, rb + o_gp);
+#endif
     noc_async_read_barrier();
     invalidate_l1_cache();
     {
@@ -205,9 +220,15 @@ void kernel_main() {
             a32[at(0, j)] = bits(rb + o_a + slot_a[hl] * sa, r, (a_col + hv) % 32, EA);
             b32[at(0, j)] = bits(rb + o_b + slot_b[hl] * sb, r, (b_col + hv) % 32, EB);
             if (raw) {
+#ifdef GDN_GATE_TENSOR
+                volatile tt_l1_ptr uint32_t* gp = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(rb + o_gp);
+                reinterpret_cast<volatile tt_l1_ptr uint32_t*>(wd)[at(0, j)] = gp[hv];
+                reinterpret_cast<volatile tt_l1_ptr uint32_t*>(wn)[at(0, j)] = gp[GDN_GP_STRIDE + hv];
+#else
                 reinterpret_cast<volatile tt_l1_ptr uint32_t*>(wd)[at(0, j)] = get_arg_val<uint32_t>(rt_heads + 2 * hl);
                 reinterpret_cast<volatile tt_l1_ptr uint32_t*>(wn)[at(0, j)] =
                     get_arg_val<uint32_t>(rt_heads + 2 * hl + 1);
+#endif
             }
         }
         asm volatile("fence" ::: "memory");

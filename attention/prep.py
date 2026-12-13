@@ -39,7 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common import device as cdev  # noqa: E402
 from common import source as src  # noqa: E402
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 TILE = 32
 TB = 2048  # a bf16 tile's bytes
 FB = 4096  # an fp32 tile's bytes
@@ -222,8 +222,8 @@ def attention_prep(
     head_dim,
     rotary_dim=None,
     gate="none",
-    q_norm=True,
-    k_norm=True,
+    q_norm=None,
+    k_norm=None,
     v_norm=False,
     kv_from_k=False,
     eps=1e-6,
@@ -286,6 +286,12 @@ def attention_prep(
                 raise ValueError(f"{op}: {name} is needed for rotary_dim {R}")
             _check_tile(op, name, t)
             _rows_shape(op, name, t, T, R)
+    q_norm = (q_weight is not None) if q_norm is None else bool(q_norm)
+    k_norm = (k_weight is not None) if k_norm is None else bool(k_norm)
+    if q_norm and q_weight is None:
+        raise ValueError(f"{op}: q_norm=True requires q_weight")
+    if k_norm and k_weight is None:
+        raise ValueError(f"{op}: k_norm=True requires k_weight")
     for name, t in (("q_weight", q_weight), ("k_weight", k_weight)):
         if t is not None:
             _check_tile(op, name, t)
@@ -334,7 +340,7 @@ def attention_prep(
     cores = _cores(device, len(sets) + ng, op)
     # circular buffers per core (the largest role's)
     m = 2 * (rt // 2) + (nt - rt)
-    cb_bytes = (nt + m + 2 * rt + 1) * TB + (nt + 1 + m) * FB + m * TB + nt * TB + (TB + 256 + 4 * 1024)
+    cb_bytes = (nt + m + 2 * max(rt, 1) + 1) * TB + (nt + 1 + m) * FB + m * TB + nt * TB + (TB + 256 + 4 * 1024)
     _fit(device, op, cb_bytes)
     if cache is not None and paged and 4 * list(pt.shape)[-1] > 4 * 1024 - 64:
         raise ValueError(f"{op}: the page table holds more than {(4 * 1024 - 64) // 4} blocks")
@@ -594,7 +600,7 @@ def attention_prep_grouped(
 
     cores = _cores(device, 3 * G, op)
     m = 2 * (rt // 2) + (nt - rt)
-    cb_bytes = (nt + m + 2 * rt + 1) * TB + (nt + 1 + m) * FB + m * TB + nt * TB + (TB + 256 + 4 * 1024)
+    cb_bytes = (nt + m + 2 * max(rt, 1) + 1) * TB + (nt + 1 + m) * FB + m * TB + nt * TB + (TB + 256 + 4 * 1024)
     _fit(device, op, cb_bytes)
 
     q_list = [
