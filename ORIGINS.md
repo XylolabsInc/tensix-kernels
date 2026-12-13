@@ -26,7 +26,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 |---|---|---|---|---|---|
 | `.gitignore` | ours |  | 0 | 0 | ignore patterns |
 | `AGENTS.md` | ours |  | 124 | 0 | instructions for coding agents |
-| `CHANGELOG.md` | ours |  | 128 | 0 | release notes |
+| `CHANGELOG.md` | ours |  | 129 | 0 | release notes |
 | `CLAUDE.md` | ours |  | 0 | 0 | symbolic link to AGENTS.md |
 | `README.md` | ours |  | 62 | 1 | documentation |
 | `RUNNING.md` | ours |  | 55 | 0 | documentation |
@@ -47,8 +47,14 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `attention/kernels/prep_kv_v_reader.cpp` | ours |  | 55 | 2 | V head reader and paged BFP8 cache prefetcher for attn_prep_kv |
 | `attention/kernels/prep_reader.cpp` | ours |  | 96 | 13 | written from the specification attention-prep.md |
 | `attention/kernels/prep_writer.cpp` | ours |  | 84 | 5 | written from the specification attention-prep.md |
+| `attention/kernels/sdpa_sink_compute.cpp` | ours |  | 94 | 13 | copy of attention/sdpa_sink.py (hub/sync.py) |
+| `attention/kernels/sdpa_sink_merge_compute.cpp` | ours |  | 45 | 7 | copy of attention/sdpa_sink.py (hub/sync.py) |
+| `attention/kernels/sdpa_sink_merge_reader.cpp` | ours |  | 24 | 4 | copy of attention/sdpa_sink.py (hub/sync.py) |
+| `attention/kernels/sdpa_sink_reader.cpp` | ours |  | 129 | 15 | copy of attention/sdpa_sink.py (hub/sync.py) |
+| `attention/kernels/sdpa_sink_writer.cpp` | ours |  | 42 | 4 | copy of attention/sdpa_sink.py (hub/sync.py) |
 | `attention/prep.py` | ours |  | 369 | 13 | written from the specification attention-prep.md |
 | `attention/prep_kv.py` | ours |  | 169 | 22 | single-dispatch decode attention prep + direct Q + direct BFP8 paged KV update launcher |
+| `attention/sdpa_sink.py` | ours |  | 175 | 14 | copy of attention/sdpa_sink.py (hub/sync.py) |
 | `attention/tests/test_attention.py` | ours |  | 272 | 9 | its float64 reference is the one attention-prep.md gives |
 | `attention/tests/test_prep_kv.py` | ours |  | 75 | 3 | device parity tests for attention/prep_kv.py against float32 reference |
 | `common/__init__.py` | ours |  | 2 | 1 |  |
@@ -60,29 +66,29 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `conftest.py` | ours |  | 7 | 4 |  |
 | `dense_reader/README.md` | ours |  | 28 | 0 | documentation |
 | `dense_reader/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
-| `dense_reader/fast_linear.py` | ours |  | 384 | 15 | subblock-major contiguous TRID-ring decode and prefill linear op |
-| `dense_reader/fast_rmsnorm.py` | ours |  | 173 | 17 | multi-core single-row decode RMSNorm op |
+| `dense_reader/fast_linear.py` | ours |  | 400 | 15 | subblock-major contiguous TRID-ring decode and prefill linear op |
+| `dense_reader/fast_rmsnorm.py` | ours |  | 227 | 17 | multi-core single-row decode RMSNorm op |
 | `dense_reader/kernels/dense_compute.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp` | 206 | 11 | the matmul loop follows tt-metal's `bmm_large_block_zm_fused_bias_activation.cpp` |
 | `dense_reader/kernels/dense_reader.cpp` | ours |  | 119 | 5 |  |
 | `dense_reader/kernels/dense_wload.h` | ours |  | 54 | 2 |  |
 | `dense_reader/kernels/dense_writer.cpp` | ours |  | 174 | 5 |  |
 | `dense_reader/kernels/fast_gated_gnorm_compute.cpp` | ours |  | 39 | 9 | FP32 gated group RMSNorm compute kernel for `fast_rmsnorm.py` |
-| `dense_reader/kernels/fast_gated_gnorm_reader.cpp` | ours |  | 59 | 4 | 64B-aligned row-0 reader kernel for `gated_group_rmsnorm` |
-| `dense_reader/kernels/fast_gated_gnorm_writer.cpp` | ours |  | 31 | 5 | packed tile unpacker and writer kernel for `gated_group_rmsnorm` |
-| `dense_reader/kernels/fast_linear_compute.cpp` | ours |  | 69 | 2 | K-innermost FP32-dest compute kernel for `fast_linear.py` |
+| `dense_reader/kernels/fast_gated_gnorm_reader.cpp` | ours |  | 62 | 6 | 64B-aligned row-0 reader kernel for `gated_group_rmsnorm` |
+| `dense_reader/kernels/fast_gated_gnorm_writer.cpp` | ours |  | 64 | 8 | packed tile unpacker and writer kernel for `gated_group_rmsnorm` |
+| `dense_reader/kernels/fast_linear_compute.cpp` | ours |  | 79 | 2 | K-innermost FP32-dest compute kernel for `fast_linear.py` |
 | `dense_reader/kernels/fast_linear_prefill_compute.cpp` | ours |  | 83 | 5 | L1-accumulating K-chunked prefill compute kernel for `fast_linear.py` |
 | `dense_reader/kernels/fast_linear_prefill_reader.cpp` | ours |  | 31 | 2 | bank-staggered activation reader kernel for `fast_linear.py` prefill |
 | `dense_reader/kernels/fast_linear_prefill_writer.cpp` | ours |  | 77 | 2 | weight loader and output writer kernel for `fast_linear.py` prefill |
 | `dense_reader/kernels/fast_linear_reader.cpp` | ours |  | 118 | 8 | TRID-ring weight and activation reader kernel for `fast_linear.py` |
-| `dense_reader/kernels/fast_linear_writer.cpp` | ours |  | 89 | 2 | TRID-ring split weight loader and output writer kernel for `fast_linear.py` |
-| `dense_reader/kernels/fast_rmsnorm_compute.cpp` | ours |  | 48 | 12 | FP32 reduction and scale compute kernel for `fast_rmsnorm.py` |
-| `dense_reader/kernels/fast_rmsnorm_reader.cpp` | ours |  | 106 | 11 | 64B-aligned row-0 reader kernel for `fast_rmsnorm.py` |
-| `dense_reader/kernels/fast_rmsnorm_writer.cpp` | ours |  | 43 | 5 | tile writer kernel for `fast_rmsnorm.py` |
+| `dense_reader/kernels/fast_linear_writer.cpp` | ours |  | 100 | 3 | TRID-ring split weight loader and output writer kernel for `fast_linear.py` |
+| `dense_reader/kernels/fast_rmsnorm_compute.cpp` | ours |  | 63 | 11 | FP32 reduction and scale compute kernel for `fast_rmsnorm.py` |
+| `dense_reader/kernels/fast_rmsnorm_reader.cpp` | ours |  | 159 | 15 | 64B-aligned row-0 reader kernel for `fast_rmsnorm.py` |
+| `dense_reader/kernels/fast_rmsnorm_writer.cpp` | ours |  | 105 | 8 | tile writer kernel for `fast_rmsnorm.py` |
 | `dense_reader/linear.py` | ours |  | 518 | 9 |  |
 | `dense_reader/tests/test_dense_reader.py` | ours |  | 190 | 8 |  |
 | `dense_reader/tests/test_fast_linear_host.py` | ours |  | 104 | 4 | host-only unit tests for `fast_linear.py` |
-| `dense_reader/tests/test_wave5_host.py` | Original (Xylolabs, Apache-2.0) | Host unit tests for folded GDN head-split planning and multi-chip `FastDeviceHead` sharding. |
 | `dense_reader/tests/test_fast_rmsnorm_host.py` | ours |  | 9 | 1 | host-only unit tests for `fast_rmsnorm.py` |
+| `dense_reader/tests/test_wave5_host.py` | ours |  | 62 | 2 | copy of attention/sdpa_sink.py (hub/sync.py) |
 | `examples/attention_example.py` | ours |  | 62 | 8 | a runnable example |
 | `examples/dense_reader_example.py` | ours |  | 16 | 3 | a runnable example |
 | `examples/int4_example.py` | ours |  | 17 | 3 | a runnable example |
@@ -111,7 +117,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `gated_delta/gdn_decode.py` | ours |  | 19 | 1 | Run one Gated DeltaNet decode step in a single device launch |
 | `gated_delta/gdn_pconv.py` | ours |  | 157 | 19 | `gdn_pconv.stock` calls upstream's model code, which is not included here |
 | `gated_delta/gdn_scan.py` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/chunk_gdn_mono_program_factory.cpp` | 242 | 11 | its program layout follows that file; `chunk_gated_delta_rule_seq_adapter` has the interface of upstream's adapter of the same name |
-| `gated_delta/gdn_verify.py` | ours |  | 417 | 12 | Run R Gated DeltaNet decode steps in order in one device launch |
+| `gated_delta/gdn_verify.py` | ours |  | 429 | 14 | Run R Gated DeltaNet decode steps in order in one device launch |
 | `gated_delta/kernels/gdn_commit_reader.cpp` | ours |  | 29 | 3 | the commit kernels |
 | `gated_delta/kernels/gdn_commit_writer.cpp` | ours |  | 25 | 3 | the commit kernels |
 | `gated_delta/kernels/gdn_compat.h` | ours |  | 67 | 15 | one name for each compute-API call the kernels make, and partial-tile SFPU helpers on tt-metal's LLK entry points |
@@ -120,7 +126,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `gated_delta/kernels/gdn_conv_reader.cpp` | ours |  | 136 | 9 | computes what upstream's `_causal_conv1d_decode_t1` and `_causal_conv1d_fir` compute (tt-metal v0.81.1, `models/experimental/gated_attention_gated_deltanet/tt/ttnn_gated_deltanet.py`) |
 | `gated_delta/kernels/gdn_conv_writer.cpp` | ours |  | 43 | 6 | computes what upstream's `_causal_conv1d_decode_t1` and `_causal_conv1d_fir` compute (tt-metal v0.81.1, `models/experimental/gated_attention_gated_deltanet/tt/ttnn_gated_deltanet.py`) |
 | `gated_delta/kernels/gdn_fast_reader.cpp` | ours |  | 239 | 13 | the verify step's fast data-movement path, written from the specification gdn-decode-step.md; it feeds `gdn_verify_compute.cpp` |
-| `gated_delta/kernels/gdn_fast_writer.cpp` | ours |  | 152 | 14 | the verify step's fast data-movement path, written from the specification gdn-decode-step.md; it feeds `gdn_verify_compute.cpp` |
+| `gated_delta/kernels/gdn_fast_writer.cpp` | ours |  | 155 | 14 | the verify step's fast data-movement path, written from the specification gdn-decode-step.md; it feeds `gdn_verify_compute.cpp` |
 | `gated_delta/kernels/gdn_ops.h` | adapted | the tile helpers of `gdn_compute.cpp` (above), shared with the verify kernel; tt-metal v0.81.1, Apache-2.0 | 126 | 16 |  |
 | `gated_delta/kernels/gdn_pconv_compute.cpp` | ours |  | 59 | 5 | bit for bit with upstream's `_causal_conv1d_fir` and the gate ops of its prefill, by using the same SFPU operations in the same order |
 | `gated_delta/kernels/gdn_pconv_reader.cpp` | ours |  | 43 | 5 | bit for bit with upstream's `_causal_conv1d_fir` and the gate ops of its prefill, by using the same SFPU operations in the same order |
@@ -131,7 +137,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `gated_delta/kernels/gdn_reader.cpp` | adapted | tt-metal v0.81.1, `ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/kernels/dataflow/reader_chunk_gated_delta_rule.cpp` and `chunk_gdn_gate_read.hpp`, Apache-2.0 | 187 | 27 | flat token-major or head-major inputs with a column offset; several heads per core |
 | `gated_delta/kernels/gdn_verify_compute.cpp` | adapted | the tile helpers of `gdn_ops.h` and `gdn_compute.cpp` (above); tt-metal v0.81.1, Apache-2.0 | 560 | 15 | R decode steps of the gated delta rule in order on one state, as a speculative verify runs them |
 | `gated_delta/kernels/gdn_verify_reader.cpp` | adapted | the tile helpers of `gdn_reader.cpp` (above); tt-metal v0.81.1, Apache-2.0 | 400 | 20 | R rows of the decode step a call, the gates packed per group, and q, k and output-gate rows gathered for the grouped normalization |
-| `gated_delta/kernels/gdn_verify_writer.cpp` | adapted | tt-metal v0.81.1, `ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/kernels/dataflow/writer_chunk_gated_delta_rule.cpp`, Apache-2.0 | 158 | 14 | multi-row recurrent states and slots, output row gathering, gated normalization and folded convolution |
+| `gated_delta/kernels/gdn_verify_writer.cpp` | adapted | tt-metal v0.81.1, `ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/kernels/dataflow/writer_chunk_gated_delta_rule.cpp`, Apache-2.0 | 161 | 14 | multi-row recurrent states and slots, output row gathering, gated normalization and folded convolution |
 | `gated_delta/kernels/gdn_writer.cpp` | adapted | tt-metal v0.81.1, `ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/kernels/dataflow/writer_chunk_gated_delta_rule.cpp`, Apache-2.0 | 40 | 11 | flat or head-major output; several heads per core |
 | `gated_delta/mamba2.py` | ours |  | 86 | 6 | Run a Nemotron-H Mamba-2 mixer in TT-NN |
 | `gated_delta/run_tests.sh` | ours |  | 27 | 1 | every check of `gated_delta/tests/`, then the examples |
@@ -149,13 +155,13 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `gated_delta/tests/check_sigmoid_gate.py` | ours |  | 101 | 5 | compare Gated DeltaNet sigmoid output gate mode with a float64 reference |
 | `gated_delta/tests/check_ssm.py` | ours |  | 85 | 5 | Compare Mamba-2 decode and verification with an fp64 SSM recurrence |
 | `hub/README.md` | ours |  | 27 | 0 | documentation |
-| `hub/attention-prep-grouped/CARD.md` | ours |  | 28 | 0 | the kernel card (documentation) |
+| `hub/attention-prep-grouped/CARD.md` | ours |  | 31 | 0 | the kernel card (documentation) |
 | `hub/attention-prep-grouped/build.toml` | ours |  | 4 | 0 | kernel-builder's build configuration |
 | `hub/attention-prep-grouped/example.py` | ours |  | 6 | 1 | a runnable example |
 | `hub/attention-prep-grouped/flake.lock` | ours |  | 16 | 0 | written by Nix: the pinned revisions of kernel-builder and its inputs |
 | `hub/attention-prep-grouped/flake.nix` | ours |  | 4 | 0 | the Nix flake kernel-builder builds, in the form of kernel-builder's template |
 | `hub/attention-prep-grouped/tests/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
-| `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/__init__.py` | ours |  | 30 | 1 | the kernel's entry points |
+| `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/__init__.py` | ours |  | 38 | 1 | the kernel's entry points |
 | `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/__init__.py` | ours |  | 2 | 1 | package marker of the copy (written by `hub/sync.py`) |
 | `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/attention/__init__.py` | ours |  | 1 | 1 | a copy of `attention/__init__.py` (`hub/sync.py`) |
 | `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/attention/kernels/join_compute.cpp` | ours |  | 13 | 5 | a copy of `attention/kernels/join_compute.cpp` (`hub/sync.py`) |
@@ -173,8 +179,14 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/attention/kernels/prep_kv_v_reader.cpp` | ours |  | 55 | 2 | a copy of `attention/kernels/prep_kv_v_reader.cpp` (`hub/sync.py`) |
 | `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/attention/kernels/prep_reader.cpp` | ours |  | 96 | 13 | a copy of `attention/kernels/prep_reader.cpp` (`hub/sync.py`) |
 | `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/attention/kernels/prep_writer.cpp` | ours |  | 84 | 5 | a copy of `attention/kernels/prep_writer.cpp` (`hub/sync.py`) |
+| `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/attention/kernels/sdpa_sink_compute.cpp` | ours |  | 94 | 13 | copy of attention/sdpa_sink.py (hub/sync.py) |
+| `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/attention/kernels/sdpa_sink_merge_compute.cpp` | ours |  | 45 | 7 | copy of attention/sdpa_sink.py (hub/sync.py) |
+| `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/attention/kernels/sdpa_sink_merge_reader.cpp` | ours |  | 24 | 4 | copy of attention/sdpa_sink.py (hub/sync.py) |
+| `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/attention/kernels/sdpa_sink_reader.cpp` | ours |  | 129 | 15 | copy of attention/sdpa_sink.py (hub/sync.py) |
+| `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/attention/kernels/sdpa_sink_writer.cpp` | ours |  | 42 | 4 | copy of attention/sdpa_sink.py (hub/sync.py) |
 | `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/attention/prep.py` | ours |  | 368 | 13 | a copy of `attention/prep.py` (`hub/sync.py`) |
 | `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/attention/prep_kv.py` | ours |  | 168 | 22 | a copy of `attention/prep_kv.py` (`hub/sync.py`) |
+| `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/attention/sdpa_sink.py` | ours |  | 174 | 14 | copy of attention/sdpa_sink.py (hub/sync.py) |
 | `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/common/__init__.py` | ours |  | 2 | 1 | a copy of `common/__init__.py` (`hub/sync.py`) |
 | `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/common/device.py` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/factory/matmul_multicore_reuse_mcast_dram_sharded_program_factory.cpp` | 77 | 9 | a copy of `common/device.py` (`hub/sync.py`) |
 | `hub/attention-prep-grouped/torch-ext/attention_prep_grouped/_tensix_kernels/common/kernels/dense_ops.h` | ours, follows tt-metal | `tt_metal/hw/ckernels/blackhole/metal/llk_api/llk_sfpu/ckernel_sfpu_silu.h`; `models/demos/gpt_oss/tt/fused_decode/kernels/stream_gate_up_compute.cpp` | 116 | 40 | a copy of `common/kernels/dense_ops.h` (`hub/sync.py`) |
@@ -200,17 +212,17 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/dense_wload.h` | ours |  | 54 | 2 | a copy of `dense_reader/kernels/dense_wload.h` (`hub/sync.py`) |
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/dense_writer.cpp` | ours |  | 174 | 5 | a copy of `dense_reader/kernels/dense_writer.cpp` (`hub/sync.py`) |
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_gated_gnorm_compute.cpp` | ours |  | 39 | 9 | a copy of `dense_reader/kernels/fast_gated_gnorm_compute.cpp` (`hub/sync.py`) |
-| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_gated_gnorm_reader.cpp` | ours |  | 59 | 4 | a copy of `dense_reader/kernels/fast_gated_gnorm_reader.cpp` (`hub/sync.py`) |
-| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_gated_gnorm_writer.cpp` | ours |  | 31 | 5 | a copy of `dense_reader/kernels/fast_gated_gnorm_writer.cpp` (`hub/sync.py`) |
-| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_linear_compute.cpp` | ours |  | 69 | 2 | a copy of `dense_reader/kernels/fast_linear_compute.cpp` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_gated_gnorm_reader.cpp` | ours |  | 62 | 6 | a copy of `dense_reader/kernels/fast_gated_gnorm_reader.cpp` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_gated_gnorm_writer.cpp` | ours |  | 64 | 8 | a copy of `dense_reader/kernels/fast_gated_gnorm_writer.cpp` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_linear_compute.cpp` | ours |  | 79 | 2 | a copy of `dense_reader/kernels/fast_linear_compute.cpp` (`hub/sync.py`) |
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_linear_prefill_compute.cpp` | ours |  | 83 | 5 | a copy of `dense_reader/kernels/fast_linear_prefill_compute.cpp` (`hub/sync.py`) |
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_linear_prefill_reader.cpp` | ours |  | 31 | 2 | a copy of `dense_reader/kernels/fast_linear_prefill_reader.cpp` (`hub/sync.py`) |
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_linear_prefill_writer.cpp` | ours |  | 77 | 2 | a copy of `dense_reader/kernels/fast_linear_prefill_writer.cpp` (`hub/sync.py`) |
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_linear_reader.cpp` | ours |  | 118 | 8 | a copy of `dense_reader/kernels/fast_linear_reader.cpp` (`hub/sync.py`) |
-| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_linear_writer.cpp` | ours |  | 89 | 2 | a copy of `dense_reader/kernels/fast_linear_writer.cpp` (`hub/sync.py`) |
-| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_compute.cpp` | ours |  | 48 | 12 | a copy of `dense_reader/kernels/fast_rmsnorm_compute.cpp` (`hub/sync.py`) |
-| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_reader.cpp` | ours |  | 106 | 11 | a copy of `dense_reader/kernels/fast_rmsnorm_reader.cpp` (`hub/sync.py`) |
-| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_writer.cpp` | ours |  | 43 | 5 | a copy of `dense_reader/kernels/fast_rmsnorm_writer.cpp` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_linear_writer.cpp` | ours |  | 100 | 3 | a copy of `dense_reader/kernels/fast_linear_writer.cpp` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_compute.cpp` | ours |  | 63 | 11 | a copy of `dense_reader/kernels/fast_rmsnorm_compute.cpp` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_reader.cpp` | ours |  | 159 | 15 | a copy of `dense_reader/kernels/fast_rmsnorm_reader.cpp` (`hub/sync.py`) |
+| `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_writer.cpp` | ours |  | 105 | 8 | a copy of `dense_reader/kernels/fast_rmsnorm_writer.cpp` (`hub/sync.py`) |
 | `hub/dense-reader/torch-ext/dense_reader/_tensix_kernels/dense_reader/linear.py` | ours |  | 517 | 9 | a copy of `dense_reader/linear.py`, its imports made relative (`hub/sync.py`) |
 | `hub/fast-linear/CARD.md` | ours |  | 29 | 0 | the kernel card (documentation) |
 | `hub/fast-linear/build.toml` | ours |  | 3 | 0 | kernel-builder's build configuration |
@@ -226,13 +238,13 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/fast-linear/torch-ext/fast_linear/_tensix_kernels/common/kernels/split.h` | ours |  | 19 | 1 | a copy of `common/kernels/split.h` (`hub/sync.py`) |
 | `hub/fast-linear/torch-ext/fast_linear/_tensix_kernels/common/source.py` | ours |  | 18 | 1 | a copy of `common/source.py` (`hub/sync.py`) |
 | `hub/fast-linear/torch-ext/fast_linear/_tensix_kernels/dense_reader/__init__.py` | ours |  | 1 | 1 | a copy of `dense_reader/__init__.py` (`hub/sync.py`) |
-| `hub/fast-linear/torch-ext/fast_linear/_tensix_kernels/dense_reader/fast_linear.py` | ours |  | 383 | 15 | a copy of `dense_reader/fast_linear.py` (`hub/sync.py`) |
-| `hub/fast-linear/torch-ext/fast_linear/_tensix_kernels/dense_reader/kernels/fast_linear_compute.cpp` | ours |  | 69 | 2 | a copy of `dense_reader/kernels/fast_linear_compute.cpp` (`hub/sync.py`) |
+| `hub/fast-linear/torch-ext/fast_linear/_tensix_kernels/dense_reader/fast_linear.py` | ours |  | 399 | 15 | a copy of `dense_reader/fast_linear.py` (`hub/sync.py`) |
+| `hub/fast-linear/torch-ext/fast_linear/_tensix_kernels/dense_reader/kernels/fast_linear_compute.cpp` | ours |  | 79 | 2 | a copy of `dense_reader/kernels/fast_linear_compute.cpp` (`hub/sync.py`) |
 | `hub/fast-linear/torch-ext/fast_linear/_tensix_kernels/dense_reader/kernels/fast_linear_prefill_compute.cpp` | ours |  | 83 | 5 | a copy of `dense_reader/kernels/fast_linear_prefill_compute.cpp` (`hub/sync.py`) |
 | `hub/fast-linear/torch-ext/fast_linear/_tensix_kernels/dense_reader/kernels/fast_linear_prefill_reader.cpp` | ours |  | 31 | 2 | a copy of `dense_reader/kernels/fast_linear_prefill_reader.cpp` (`hub/sync.py`) |
 | `hub/fast-linear/torch-ext/fast_linear/_tensix_kernels/dense_reader/kernels/fast_linear_prefill_writer.cpp` | ours |  | 77 | 2 | a copy of `dense_reader/kernels/fast_linear_prefill_writer.cpp` (`hub/sync.py`) |
 | `hub/fast-linear/torch-ext/fast_linear/_tensix_kernels/dense_reader/kernels/fast_linear_reader.cpp` | ours |  | 118 | 8 | a copy of `dense_reader/kernels/fast_linear_reader.cpp` (`hub/sync.py`) |
-| `hub/fast-linear/torch-ext/fast_linear/_tensix_kernels/dense_reader/kernels/fast_linear_writer.cpp` | ours |  | 89 | 2 | a copy of `dense_reader/kernels/fast_linear_writer.cpp` (`hub/sync.py`) |
+| `hub/fast-linear/torch-ext/fast_linear/_tensix_kernels/dense_reader/kernels/fast_linear_writer.cpp` | ours |  | 100 | 3 | a copy of `dense_reader/kernels/fast_linear_writer.cpp` (`hub/sync.py`) |
 | `hub/fast-rmsnorm/CARD.md` | ours |  | 24 | 0 | the kernel card (documentation) |
 | `hub/fast-rmsnorm/build.toml` | ours |  | 3 | 0 | kernel-builder's build configuration |
 | `hub/fast-rmsnorm/example.py` | ours |  | 14 | 2 | a runnable example |
@@ -247,10 +259,10 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/common/kernels/split.h` | ours |  | 19 | 1 | a copy of `common/kernels/split.h` (`hub/sync.py`) |
 | `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/common/source.py` | ours |  | 18 | 1 | a copy of `common/source.py` (`hub/sync.py`) |
 | `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/dense_reader/__init__.py` | ours |  | 1 | 1 | a copy of `dense_reader/__init__.py` (`hub/sync.py`) |
-| `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/dense_reader/fast_rmsnorm.py` | ours |  | 172 | 17 | a copy of `dense_reader/fast_rmsnorm.py` (`hub/sync.py`) |
-| `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_compute.cpp` | ours |  | 48 | 12 | a copy of `dense_reader/kernels/fast_rmsnorm_compute.cpp` (`hub/sync.py`) |
-| `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_reader.cpp` | ours |  | 106 | 11 | a copy of `dense_reader/kernels/fast_rmsnorm_reader.cpp` (`hub/sync.py`) |
-| `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_writer.cpp` | ours |  | 43 | 5 | a copy of `dense_reader/kernels/fast_rmsnorm_writer.cpp` (`hub/sync.py`) |
+| `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/dense_reader/fast_rmsnorm.py` | ours |  | 226 | 17 | a copy of `dense_reader/fast_rmsnorm.py` (`hub/sync.py`) |
+| `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_compute.cpp` | ours |  | 63 | 11 | a copy of `dense_reader/kernels/fast_rmsnorm_compute.cpp` (`hub/sync.py`) |
+| `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_reader.cpp` | ours |  | 159 | 15 | a copy of `dense_reader/kernels/fast_rmsnorm_reader.cpp` (`hub/sync.py`) |
+| `hub/fast-rmsnorm/torch-ext/fast_rmsnorm/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_writer.cpp` | ours |  | 105 | 8 | a copy of `dense_reader/kernels/fast_rmsnorm_writer.cpp` (`hub/sync.py`) |
 | `hub/gated-delta/CARD.md` | ours |  | 31 | 0 | the kernel card (documentation) |
 | `hub/gated-delta/build.toml` | ours |  | 3 | 0 | kernel-builder's build configuration |
 | `hub/gated-delta/example.py` | ours |  | 12 | 2 | a runnable example |
@@ -265,7 +277,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/gdn_decode.py` | ours |  | 19 | 1 | a copy of `gated_delta/gdn_decode.py` (`hub/sync.py`) |
 | `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/gdn_pconv.py` | ours |  | 157 | 19 | a copy of `gated_delta/gdn_pconv.py` (`hub/sync.py`) |
 | `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/gdn_scan.py` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/chunk_gdn_mono_program_factory.cpp` | 242 | 11 | a copy of `gated_delta/gdn_scan.py` (`hub/sync.py`) |
-| `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/gdn_verify.py` | ours |  | 417 | 12 | a copy of `gated_delta/gdn_verify.py` (`hub/sync.py`) |
+| `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/gdn_verify.py` | ours |  | 429 | 14 | a copy of `gated_delta/gdn_verify.py` (`hub/sync.py`) |
 | `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/kernels/gdn_commit_reader.cpp` | ours |  | 29 | 3 | a copy of `gated_delta/kernels/gdn_commit_reader.cpp` (`hub/sync.py`) |
 | `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/kernels/gdn_commit_writer.cpp` | ours |  | 25 | 3 | a copy of `gated_delta/kernels/gdn_commit_writer.cpp` (`hub/sync.py`) |
 | `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/kernels/gdn_compat.h` | ours |  | 67 | 15 | a copy of `gated_delta/kernels/gdn_compat.h` (`hub/sync.py`) |
@@ -274,7 +286,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/kernels/gdn_conv_reader.cpp` | ours |  | 136 | 9 | a copy of `gated_delta/kernels/gdn_conv_reader.cpp` (`hub/sync.py`) |
 | `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/kernels/gdn_conv_writer.cpp` | ours |  | 43 | 6 | a copy of `gated_delta/kernels/gdn_conv_writer.cpp` (`hub/sync.py`) |
 | `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/kernels/gdn_fast_reader.cpp` | ours |  | 239 | 13 | a copy of `gated_delta/kernels/gdn_fast_reader.cpp` (`hub/sync.py`) |
-| `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/kernels/gdn_fast_writer.cpp` | ours |  | 152 | 14 | a copy of `gated_delta/kernels/gdn_fast_writer.cpp` (`hub/sync.py`) |
+| `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/kernels/gdn_fast_writer.cpp` | ours |  | 155 | 14 | a copy of `gated_delta/kernels/gdn_fast_writer.cpp` (`hub/sync.py`) |
 | `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/kernels/gdn_ops.h` | adapted | the tile helpers of `gdn_compute.cpp` (above), shared with the verify kernel; tt-metal v0.81.1, Apache-2.0 | 126 | 16 | a copy of `gated_delta/kernels/gdn_ops.h` (`hub/sync.py`) |
 | `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/kernels/gdn_pconv_compute.cpp` | ours |  | 59 | 5 | a copy of `gated_delta/kernels/gdn_pconv_compute.cpp` (`hub/sync.py`) |
 | `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/kernels/gdn_pconv_reader.cpp` | ours |  | 43 | 5 | a copy of `gated_delta/kernels/gdn_pconv_reader.cpp` (`hub/sync.py`) |
@@ -285,7 +297,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/kernels/gdn_reader.cpp` | adapted | tt-metal v0.81.1, `ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/kernels/dataflow/reader_chunk_gated_delta_rule.cpp` and `chunk_gdn_gate_read.hpp`, Apache-2.0 | 187 | 27 | a copy of `gated_delta/kernels/gdn_reader.cpp` (`hub/sync.py`) |
 | `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/kernels/gdn_verify_compute.cpp` | adapted | the tile helpers of `gdn_ops.h` and `gdn_compute.cpp` (above); tt-metal v0.81.1, Apache-2.0 | 560 | 15 | a copy of `gated_delta/kernels/gdn_verify_compute.cpp` (`hub/sync.py`) |
 | `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/kernels/gdn_verify_reader.cpp` | adapted | the tile helpers of `gdn_reader.cpp` (above); tt-metal v0.81.1, Apache-2.0 | 400 | 20 | a copy of `gated_delta/kernels/gdn_verify_reader.cpp` (`hub/sync.py`) |
-| `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/kernels/gdn_verify_writer.cpp` | adapted | tt-metal v0.81.1, `ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/kernels/dataflow/writer_chunk_gated_delta_rule.cpp`, Apache-2.0 | 158 | 14 | a copy of `gated_delta/kernels/gdn_verify_writer.cpp` (`hub/sync.py`) |
+| `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/kernels/gdn_verify_writer.cpp` | adapted | tt-metal v0.81.1, `ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/kernels/dataflow/writer_chunk_gated_delta_rule.cpp`, Apache-2.0 | 161 | 14 | a copy of `gated_delta/kernels/gdn_verify_writer.cpp` (`hub/sync.py`) |
 | `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/kernels/gdn_writer.cpp` | adapted | tt-metal v0.81.1, `ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/kernels/dataflow/writer_chunk_gated_delta_rule.cpp`, Apache-2.0 | 40 | 11 | a copy of `gated_delta/kernels/gdn_writer.cpp` (`hub/sync.py`) |
 | `hub/gated-delta/torch-ext/gated_delta/_tensix_kernels/gated_delta/mamba2.py` | ours |  | 86 | 6 | a copy of `gated_delta/mamba2.py` (`hub/sync.py`) |
 | `hub/gated-group-rmsnorm/CARD.md` | ours |  | 23 | 0 | the kernel card (documentation) |
@@ -302,10 +314,10 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/gated-group-rmsnorm/torch-ext/gated_group_rmsnorm/_tensix_kernels/common/kernels/split.h` | ours |  | 19 | 1 | a copy of `common/kernels/split.h` (`hub/sync.py`) |
 | `hub/gated-group-rmsnorm/torch-ext/gated_group_rmsnorm/_tensix_kernels/common/source.py` | ours |  | 18 | 1 | a copy of `common/source.py` (`hub/sync.py`) |
 | `hub/gated-group-rmsnorm/torch-ext/gated_group_rmsnorm/_tensix_kernels/dense_reader/__init__.py` | ours |  | 1 | 1 | a copy of `dense_reader/__init__.py` (`hub/sync.py`) |
-| `hub/gated-group-rmsnorm/torch-ext/gated_group_rmsnorm/_tensix_kernels/dense_reader/fast_rmsnorm.py` | ours |  | 172 | 17 | a copy of `dense_reader/fast_rmsnorm.py` (`hub/sync.py`) |
+| `hub/gated-group-rmsnorm/torch-ext/gated_group_rmsnorm/_tensix_kernels/dense_reader/fast_rmsnorm.py` | ours |  | 226 | 17 | a copy of `dense_reader/fast_rmsnorm.py` (`hub/sync.py`) |
 | `hub/gated-group-rmsnorm/torch-ext/gated_group_rmsnorm/_tensix_kernels/dense_reader/kernels/fast_gated_gnorm_compute.cpp` | ours |  | 39 | 9 | a copy of `dense_reader/kernels/fast_gated_gnorm_compute.cpp` (`hub/sync.py`) |
-| `hub/gated-group-rmsnorm/torch-ext/gated_group_rmsnorm/_tensix_kernels/dense_reader/kernels/fast_gated_gnorm_reader.cpp` | ours |  | 59 | 4 | a copy of `dense_reader/kernels/fast_gated_gnorm_reader.cpp` (`hub/sync.py`) |
-| `hub/gated-group-rmsnorm/torch-ext/gated_group_rmsnorm/_tensix_kernels/dense_reader/kernels/fast_gated_gnorm_writer.cpp` | ours |  | 31 | 5 | a copy of `dense_reader/kernels/fast_gated_gnorm_writer.cpp` (`hub/sync.py`) |
+| `hub/gated-group-rmsnorm/torch-ext/gated_group_rmsnorm/_tensix_kernels/dense_reader/kernels/fast_gated_gnorm_reader.cpp` | ours |  | 62 | 6 | a copy of `dense_reader/kernels/fast_gated_gnorm_reader.cpp` (`hub/sync.py`) |
+| `hub/gated-group-rmsnorm/torch-ext/gated_group_rmsnorm/_tensix_kernels/dense_reader/kernels/fast_gated_gnorm_writer.cpp` | ours |  | 64 | 8 | a copy of `dense_reader/kernels/fast_gated_gnorm_writer.cpp` (`hub/sync.py`) |
 | `hub/gdn-gates-sfpu/CARD.md` | ours |  | 30 | 0 | Hugging Face Kernel Hub card |
 | `hub/gdn-gates-sfpu/build.toml` | ours |  | 3 | 0 | kernel-builder configuration |
 | `hub/gdn-gates-sfpu/torch-ext/gdn_gates_sfpu/__init__.py` | ours |  | 34 | 2 | Hub package entry point |
@@ -340,27 +352,27 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/common/kernels/split.h` | ours |  | 19 | 1 | a copy of `common/kernels/split.h` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/common/source.py` | ours |  | 18 | 1 | a copy of `common/source.py` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/__init__.py` | ours |  | 1 | 1 | a copy of `dense_reader/__init__.py` (`hub/sync.py`) |
-| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/fast_linear.py` | ours |  | 383 | 15 | a copy of `dense_reader/fast_linear.py` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/fast_linear.py` | ours |  | 399 | 15 | a copy of `dense_reader/fast_linear.py` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/dense_compute.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp` | 206 | 11 | a copy of `dense_reader/kernels/dense_compute.cpp` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/dense_reader.cpp` | ours |  | 119 | 5 | a copy of `dense_reader/kernels/dense_reader.cpp` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/dense_wload.h` | ours |  | 54 | 2 | a copy of `dense_reader/kernels/dense_wload.h` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/dense_writer.cpp` | ours |  | 174 | 5 | a copy of `dense_reader/kernels/dense_writer.cpp` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_gated_gnorm_compute.cpp` | ours |  | 39 | 9 | a copy of `dense_reader/kernels/fast_gated_gnorm_compute.cpp` (`hub/sync.py`) |
-| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_gated_gnorm_reader.cpp` | ours |  | 59 | 4 | a copy of `dense_reader/kernels/fast_gated_gnorm_reader.cpp` (`hub/sync.py`) |
-| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_gated_gnorm_writer.cpp` | ours |  | 31 | 5 | a copy of `dense_reader/kernels/fast_gated_gnorm_writer.cpp` (`hub/sync.py`) |
-| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_linear_compute.cpp` | ours |  | 69 | 2 | a copy of `dense_reader/kernels/fast_linear_compute.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_gated_gnorm_reader.cpp` | ours |  | 62 | 6 | a copy of `dense_reader/kernels/fast_gated_gnorm_reader.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_gated_gnorm_writer.cpp` | ours |  | 64 | 8 | a copy of `dense_reader/kernels/fast_gated_gnorm_writer.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_linear_compute.cpp` | ours |  | 79 | 2 | a copy of `dense_reader/kernels/fast_linear_compute.cpp` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_linear_prefill_compute.cpp` | ours |  | 83 | 5 | a copy of `dense_reader/kernels/fast_linear_prefill_compute.cpp` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_linear_prefill_reader.cpp` | ours |  | 31 | 2 | a copy of `dense_reader/kernels/fast_linear_prefill_reader.cpp` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_linear_prefill_writer.cpp` | ours |  | 77 | 2 | a copy of `dense_reader/kernels/fast_linear_prefill_writer.cpp` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_linear_reader.cpp` | ours |  | 118 | 8 | a copy of `dense_reader/kernels/fast_linear_reader.cpp` (`hub/sync.py`) |
-| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_linear_writer.cpp` | ours |  | 89 | 2 | a copy of `dense_reader/kernels/fast_linear_writer.cpp` (`hub/sync.py`) |
-| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_compute.cpp` | ours |  | 48 | 12 | a copy of `dense_reader/kernels/fast_rmsnorm_compute.cpp` (`hub/sync.py`) |
-| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_reader.cpp` | ours |  | 106 | 11 | a copy of `dense_reader/kernels/fast_rmsnorm_reader.cpp` (`hub/sync.py`) |
-| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_writer.cpp` | ours |  | 43 | 5 | a copy of `dense_reader/kernels/fast_rmsnorm_writer.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_linear_writer.cpp` | ours |  | 100 | 3 | a copy of `dense_reader/kernels/fast_linear_writer.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_compute.cpp` | ours |  | 63 | 11 | a copy of `dense_reader/kernels/fast_rmsnorm_compute.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_reader.cpp` | ours |  | 159 | 15 | a copy of `dense_reader/kernels/fast_rmsnorm_reader.cpp` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_writer.cpp` | ours |  | 105 | 8 | a copy of `dense_reader/kernels/fast_rmsnorm_writer.cpp` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/dense_reader/linear.py` | ours |  | 517 | 9 | a copy of `dense_reader/linear.py`, its imports made relative (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/__init__.py` | ours |  | 1 | 1 | a copy of `lm_head_topk/__init__.py` (`hub/sync.py`) |
-| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/fast_head.py` | ours |  | 190 | 9 | a copy of `lm_head_topk/fast_head.py` (`hub/sync.py`) |
-| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/head_pick.py` | ours |  | 148 | 8 | a copy of `lm_head_topk/head_pick.py`, its imports made relative (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/fast_head.py` | ours |  | 206 | 10 | a copy of `lm_head_topk/fast_head.py` (`hub/sync.py`) |
+| `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/head_pick.py` | ours |  | 183 | 10 | a copy of `lm_head_topk/head_pick.py`, its imports made relative (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/kernels/fast_head_compute.cpp` | ours |  | 30 | 2 | a copy of `lm_head_topk/kernels/fast_head_compute.cpp` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/kernels/fast_head_reader.cpp` | ours |  | 74 | 5 | a copy of `lm_head_topk/kernels/fast_head_reader.cpp` (`hub/sync.py`) |
 | `hub/lm-head-topk/torch-ext/lm_head_topk/_tensix_kernels/lm_head_topk/kernels/fast_head_writer.cpp` | ours |  | 106 | 4 | a copy of `lm_head_topk/kernels/fast_head_writer.cpp` (`hub/sync.py`) |
@@ -420,15 +432,15 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_dn_writer.cpp` | ours |  | 14 | 3 | a copy of `moe/kernels/moe_dn_writer.cpp` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_dnr2_writer.cpp` | ours |  | 57 | 5 | a copy of `moe/kernels/moe_dnr2_writer.cpp` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_dnr_reader.cpp` | ours |  | 57 | 5 | a copy of `moe/kernels/moe_dnr_reader.cpp` (`hub/sync.py`) |
-| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_fast_dn_reader.cpp` | ours |  | 91 | 5 | a copy of `moe/kernels/moe_fast_dn_reader.cpp` (`hub/sync.py`) |
-| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_fast_dn_compute.cpp` | Original (Xylolabs, Apache-2.0) | Synced from `moe/kernels/moe_fast_dn_compute.cpp` by `hub/sync.py`. |
-| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_fast_dn_writer.cpp` | ours |  | 74 | 6 | a copy of `moe/kernels/moe_fast_dn_writer.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_fast_dn_compute.cpp` | ours |  | 38 | 4 | copy of attention/sdpa_sink.py (hub/sync.py) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_fast_dn_reader.cpp` | ours |  | 107 | 6 | a copy of `moe/kernels/moe_fast_dn_reader.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_fast_dn_writer.cpp` | ours |  | 100 | 8 | a copy of `moe/kernels/moe_fast_dn_writer.cpp` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_fast_gu_compute.cpp` | ours |  | 49 | 7 | a copy of `moe/kernels/moe_fast_gu_compute.cpp` (`hub/sync.py`) |
-| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_fast_gu_reader.cpp` | ours |  | 188 | 13 | a copy of `moe/kernels/moe_fast_gu_reader.cpp` (`hub/sync.py`) |
-| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_fast_gu_writer.cpp` | ours |  | 127 | 6 | a copy of `moe/kernels/moe_fast_gu_writer.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_fast_gu_reader.cpp` | ours |  | 199 | 13 | a copy of `moe/kernels/moe_fast_gu_reader.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_fast_gu_writer.cpp` | ours |  | 137 | 6 | a copy of `moe/kernels/moe_fast_gu_writer.cpp` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_fast_up_compute.cpp` | ours |  | 38 | 6 | a copy of `moe/kernels/moe_fast_up_compute.cpp` (`hub/sync.py`) |
-| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_fast_up_reader.cpp` | ours |  | 117 | 10 | a copy of `moe/kernels/moe_fast_up_reader.cpp` (`hub/sync.py`) |
-| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_fast_up_writer.cpp` | ours |  | 94 | 5 | a copy of `moe/kernels/moe_fast_up_writer.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_fast_up_reader.cpp` | ours |  | 126 | 10 | a copy of `moe/kernels/moe_fast_up_reader.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_fast_up_writer.cpp` | ours |  | 103 | 5 | a copy of `moe/kernels/moe_fast_up_writer.cpp` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_grp.h` | ours |  | 33 | 1 | a copy of `moe/kernels/moe_grp.h` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_grp_compute.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp` | 114 | 3 | a copy of `moe/kernels/moe_grp_compute.cpp` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_grp_plan.cpp` | ours |  | 88 | 7 | a copy of `moe/kernels/moe_grp_plan.cpp` (`hub/sync.py`) |
@@ -445,20 +457,20 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_gur2_writer.cpp` | ours |  | 83 | 5 | a copy of `moe/kernels/moe_gur2_writer.cpp` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_gur_reader.cpp` | ours |  | 126 | 9 | a copy of `moe/kernels/moe_gur_reader.cpp` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_gur_writer.cpp` | ours |  | 42 | 3 | a copy of `moe/kernels/moe_gur_writer.cpp` (`hub/sync.py`) |
-| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_route.cpp` | ours |  | 246 | 19 | a copy of `moe/kernels/moe_route.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_route.cpp` | ours |  | 255 | 19 | a copy of `moe/kernels/moe_route.cpp` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_router_fused_compute.cpp` | ours |  | 45 | 4 | a copy of `moe/kernels/moe_router_fused_compute.cpp` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_router_fused_reader.cpp` | ours |  | 37 | 2 | a copy of `moe/kernels/moe_router_fused_reader.cpp` (`hub/sync.py`) |
-| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_router_fused_writer.cpp` | ours |  | 124 | 7 | a copy of `moe/kernels/moe_router_fused_writer.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_router_fused_writer.cpp` | ours |  | 131 | 7 | a copy of `moe/kernels/moe_router_fused_writer.cpp` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_router_math.h` | ours |  | 49 | 1 | a copy of `moe/kernels/moe_router_math.h` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_sigmoid_q30.h` | ours |  | 69 | 1 | a copy of `moe/kernels/moe_sigmoid_q30.h` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_upr2_writer.cpp` | ours |  | 71 | 5 | a copy of `moe/kernels/moe_upr2_writer.cpp` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_upr_compute.cpp` | ours |  | 24 | 3 | a copy of `moe/kernels/moe_upr_compute.cpp` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_upr_reader.cpp` | ours |  | 90 | 10 | a copy of `moe/kernels/moe_upr_reader.cpp` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/moe8.py` | ours |  | 745 | 18 | a copy of `moe/moe8.py`, its imports made relative (`hub/sync.py`) |
-| `hub/moe/torch-ext/moe/_tensix_kernels/moe/moe_fast.py` | ours |  | 177 | 14 | a copy of `moe/moe_fast.py` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/moe_fast.py` | ours |  | 212 | 14 | a copy of `moe/moe_fast.py` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/moe_grouped.py` | ours |  | 393 | 7 | a copy of `moe/moe_grouped.py`, its imports made relative (`hub/sync.py`) |
-| `hub/moe/torch-ext/moe/_tensix_kernels/moe/moe_relu2.py` | ours |  | 205 | 13 | a copy of `moe/moe_relu2.py` (`hub/sync.py`) |
-| `hub/moe/torch-ext/moe/_tensix_kernels/moe/router_fused.py` | ours |  | 137 | 6 | a copy of `moe/router_fused.py` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/moe_relu2.py` | ours |  | 207 | 13 | a copy of `moe/moe_relu2.py` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/router_fused.py` | ours |  | 149 | 6 | a copy of `moe/router_fused.py` (`hub/sync.py`) |
 | `hub/ple/CARD.md` | ours |  | 31 | 0 | the kernel card (documentation) |
 | `hub/ple/build.toml` | ours |  | 2 | 0 | kernel-builder's build configuration |
 | `hub/ple/example.py` | ours |  | 9 | 2 | a runnable example |
@@ -495,8 +507,8 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/sinkhorn-mhc/torch-ext/sinkhorn_mhc/_tensix_kernels/common/kernels/split.h` | ours |  | 19 | 1 | copy of common/kernels/split.h (hub/sync.py) |
 | `hub/sinkhorn-mhc/torch-ext/sinkhorn_mhc/_tensix_kernels/common/source.py` | ours |  | 18 | 1 | copy of common/source.py (hub/sync.py) |
 | `hub/sinkhorn-mhc/torch-ext/sinkhorn_mhc/_tensix_kernels/dense_reader/__init__.py` | ours |  | 1 | 1 | copy of dense_reader/__init__.py (hub/sync.py) |
-| `hub/sinkhorn-mhc/torch-ext/sinkhorn_mhc/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_compute.cpp` | ours |  | 48 | 12 | copy of dense_reader/kernels/fast_rmsnorm_compute.cpp (hub/sync.py) |
-| `hub/sinkhorn-mhc/torch-ext/sinkhorn_mhc/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_writer.cpp` | ours |  | 43 | 5 | copy of dense_reader/kernels/fast_rmsnorm_writer.cpp (hub/sync.py) |
+| `hub/sinkhorn-mhc/torch-ext/sinkhorn_mhc/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_compute.cpp` | ours |  | 63 | 11 | copy of dense_reader/kernels/fast_rmsnorm_compute.cpp (hub/sync.py) |
+| `hub/sinkhorn-mhc/torch-ext/sinkhorn_mhc/_tensix_kernels/dense_reader/kernels/fast_rmsnorm_writer.cpp` | ours |  | 105 | 8 | copy of dense_reader/kernels/fast_rmsnorm_writer.cpp (hub/sync.py) |
 | `hub/sinkhorn-mhc/torch-ext/sinkhorn_mhc/_tensix_kernels/strata/__init__.py` | ours |  | 2 | 1 | copy of strata/__init__.py (hub/sync.py) |
 | `hub/sinkhorn-mhc/torch-ext/sinkhorn_mhc/_tensix_kernels/strata/bh_fast_aux.py` | ours |  | 311 | 41 | copy of strata/bh_fast_aux.py (hub/sync.py) |
 | `hub/sinkhorn-mhc/torch-ext/sinkhorn_mhc/_tensix_kernels/strata/bh_sinkhorn_mhc.py` | ours |  | 135 | 12 | copy of strata/bh_sinkhorn_mhc.py (hub/sync.py) |
@@ -553,8 +565,8 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `int4/w4a16.py` | ours |  | 150 | 13 |  |
 | `lm_head_topk/README.md` | ours |  | 21 | 0 | documentation |
 | `lm_head_topk/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
-| `lm_head_topk/fast_head.py` | ours |  | 191 | 9 | single-dispatch K-innermost TRID-ring BFP4 LM head launcher and FastDeviceHead wrapper |
-| `lm_head_topk/head_pick.py` | ours |  | 149 | 8 |  |
+| `lm_head_topk/fast_head.py` | ours |  | 207 | 10 | single-dispatch K-innermost TRID-ring BFP4 LM head launcher and FastDeviceHead wrapper |
+| `lm_head_topk/head_pick.py` | ours |  | 185 | 10 |  |
 | `lm_head_topk/kernels/fast_head_compute.cpp` | ours |  | 30 | 2 | K-innermost FP32-dest LM head compute kernel |
 | `lm_head_topk/kernels/fast_head_reader.cpp` | ours |  | 74 | 5 | TRID-ring subblock-major BFP4 LM head reader kernel |
 | `lm_head_topk/kernels/fast_head_writer.cpp` | ours |  | 106 | 4 | TRID-ring writer with overlapped NaN-safe SWAR top-k scan for fast_head.py |
@@ -590,15 +602,15 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `moe/kernels/moe_dn_writer.cpp` | ours |  | 14 | 3 |  |
 | `moe/kernels/moe_dnr2_writer.cpp` | ours |  | 57 | 5 |  |
 | `moe/kernels/moe_dnr_reader.cpp` | ours |  | 57 | 5 |  |
-| `moe/kernels/moe_fast_dn_reader.cpp` | ours |  | 91 | 5 | TRID-ring + XROWS MoE down projection reader kernel |
-| `moe/kernels/moe_fast_dn_compute.cpp` | Original (Xylolabs, Apache-2.0) | Dedicated `down_fast` compute kernel with optional FP32 residual preload and weighted `down_bias` matmul. |
-| `moe/kernels/moe_fast_dn_writer.cpp` | ours |  | 74 | 6 | TRID-ring MoE down projection writer kernel |
+| `moe/kernels/moe_fast_dn_compute.cpp` | ours |  | 38 | 4 | copy of attention/sdpa_sink.py (hub/sync.py) |
+| `moe/kernels/moe_fast_dn_reader.cpp` | ours |  | 107 | 6 | TRID-ring + XROWS MoE down projection reader kernel |
+| `moe/kernels/moe_fast_dn_writer.cpp` | ours |  | 100 | 8 | TRID-ring MoE down projection writer kernel |
 | `moe/kernels/moe_fast_gu_compute.cpp` | ours |  | 49 | 7 | compact exact-width SiLU SwiGLU MoE gate/up compute kernel |
-| `moe/kernels/moe_fast_gu_reader.cpp` | ours |  | 188 | 13 | TRID-ring + XROWS + compact/split_last MoE gate/up reader kernel |
-| `moe/kernels/moe_fast_gu_writer.cpp` | ours |  | 127 | 6 | TRID-ring + compact/split_last MoE gate/up writer kernel |
+| `moe/kernels/moe_fast_gu_reader.cpp` | ours |  | 199 | 13 | TRID-ring + XROWS + compact/split_last MoE gate/up reader kernel |
+| `moe/kernels/moe_fast_gu_writer.cpp` | ours |  | 137 | 6 | TRID-ring + compact/split_last MoE gate/up writer kernel |
 | `moe/kernels/moe_fast_up_compute.cpp` | ours |  | 38 | 6 | compact exact-width ReLU^2 non-gated MoE up compute kernel |
-| `moe/kernels/moe_fast_up_reader.cpp` | ours |  | 117 | 10 | TRID-ring + XROWS non-gated ReLU^2 MoE up reader kernel |
-| `moe/kernels/moe_fast_up_writer.cpp` | ours |  | 94 | 5 | TRID-ring non-gated ReLU^2 MoE up writer kernel |
+| `moe/kernels/moe_fast_up_reader.cpp` | ours |  | 126 | 10 | TRID-ring + XROWS non-gated ReLU^2 MoE up reader kernel |
+| `moe/kernels/moe_fast_up_writer.cpp` | ours |  | 103 | 5 | TRID-ring non-gated ReLU^2 MoE up writer kernel |
 | `moe/kernels/moe_grp.h` | ours |  | 33 | 1 | the walk the grouped expert kernels share, written from the specification moe-grouped-prefill.md |
 | `moe/kernels/moe_grp_compute.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp` | 114 | 3 | the matmul loop follows tt-metal's `bmm_large_block_zm_fused_bias_activation.cpp`; written from the specification moe-grouped-prefill.md |
 | `moe/kernels/moe_grp_plan.cpp` | ours |  | 88 | 7 | written from the specification moe-grouped-prefill.md |
@@ -615,20 +627,20 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `moe/kernels/moe_gur2_writer.cpp` | ours |  | 83 | 5 |  |
 | `moe/kernels/moe_gur_reader.cpp` | ours |  | 126 | 9 |  |
 | `moe/kernels/moe_gur_writer.cpp` | ours |  | 42 | 3 |  |
-| `moe/kernels/moe_route.cpp` | ours |  | 246 | 19 |  |
+| `moe/kernels/moe_route.cpp` | ours |  | 255 | 19 |  |
 | `moe/kernels/moe_router_fused_compute.cpp` | ours |  | 45 | 4 | fused Split-K MoE router compute kernel |
 | `moe/kernels/moe_router_fused_reader.cpp` | ours |  | 37 | 2 | fused Split-K MoE router reader kernel |
-| `moe/kernels/moe_router_fused_writer.cpp` | ours |  | 124 | 7 | fused Split-K MoE router writer and top-k selector kernel |
+| `moe/kernels/moe_router_fused_writer.cpp` | ours |  | 131 | 7 | fused Split-K MoE router writer and top-k selector kernel |
 | `moe/kernels/moe_router_math.h` | ours |  | 49 | 1 | shared math helpers for fused Split-K MoE routing |
 | `moe/kernels/moe_sigmoid_q30.h` | ours |  | 69 | 1 | a fixed-point sigmoid table; `moe8.sigmoid_table()` regenerates it exactly (the test checks it) |
 | `moe/kernels/moe_upr2_writer.cpp` | ours |  | 71 | 5 | two-loader union-of-experts ReLU^2 MoE up prefill writer kernel |
 | `moe/kernels/moe_upr_compute.cpp` | ours |  | 24 | 3 | union-of-experts ReLU^2 MoE up prefill compute kernel |
 | `moe/kernels/moe_upr_reader.cpp` | ours |  | 90 | 10 | union-of-experts ReLU^2 MoE up prefill reader kernel |
 | `moe/moe8.py` | ours |  | 746 | 18 |  |
-| `moe/moe_fast.py` | ours |  | 178 | 14 | TRID-ring + XROWS + compact fast MoE decode launchers consuming moe8.pack() tensors |
+| `moe/moe_fast.py` | ours |  | 213 | 14 | TRID-ring + XROWS + compact fast MoE decode launchers consuming moe8.pack() tensors |
 | `moe/moe_grouped.py` | ours |  | 394 | 7 | written from the specification moe-grouped-prefill.md |
-| `moe/moe_relu2.py` | ours |  | 206 | 13 | banked BFP4 non-gated ReLU^2 MoE packer and decode/prefill launchers |
-| `moe/router_fused.py` | ours |  | 138 | 6 | fused Split-K MoE router host launcher and planner |
+| `moe/moe_relu2.py` | ours |  | 208 | 13 | banked BFP4 non-gated ReLU^2 MoE packer and decode/prefill launchers |
+| `moe/router_fused.py` | ours |  | 150 | 6 | fused Split-K MoE router host launcher and planner |
 | `moe/tests/test_moe.py` | ours |  | 189 | 7 |  |
 | `moe/tests/test_moe_fast.py` | ours |  | 40 | 6 | device parity tests for moe/moe_fast.py against moe/moe8.py |
 | `moe/tests/test_moe_grouped.py` | ours |  | 204 | 6 | its references are the ones moe-grouped-prefill.md gives |

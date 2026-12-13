@@ -103,6 +103,7 @@ PROJECTS = {
         "attention/__init__.py",
         "attention/prep.py",
         "attention/prep_kv.py",
+        "attention/sdpa_sink.py",
         "attention/kernels",
     ],
     "mhc": COMMON

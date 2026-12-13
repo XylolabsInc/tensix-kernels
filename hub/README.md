@@ -12,7 +12,7 @@ Projects for the Hugging Face [Kernel Hub](https://huggingface.co/docs/kernels),
 | [`lm-head-topk/`](lm-head-topk/CARD.md) | `Xylolabs/lm-head-topk` | `lm_head_topk` (`lmhead`, `fast_head`, `head_pick`) |
 | [`moe/`](moe/CARD.md) | `Xylolabs/moe` | `moe` (`moe8`, `moe_fast`, `moe_grouped`, `moe_relu2`, `router_fused`) |
 | [`gated-delta/`](gated-delta/CARD.md) | `Xylolabs/gated-delta` | `gated_delta` (`gdn_scan`, `gdn_verify`, `gdn_decode`, `gdn_conv`, `gdn_pconv`, `gdn_commit`, `mamba2`) |
-| [`attention-prep-grouped/`](attention-prep-grouped/CARD.md) | `Xylolabs/attention-prep-grouped` | `attention` (`prep`, `prep_kv`) |
+| [`attention-prep-grouped/`](attention-prep-grouped/CARD.md) | `Xylolabs/attention-prep-grouped` | `attention` (`prep`, `prep_kv`, `sdpa_sink`) |
 | [`mhc/`](mhc/CARD.md) | `Xylolabs/mhc` | `mhc` (`mhc4`, `mega`) |
 | [`ple/`](ple/CARD.md) | `Xylolabs/ple` | `ple` (`gather`, `fused`, `tok_ring`) |
 | [`strata-moe/`](strata-moe/CARD.md) | `Xylolabs/strata-moe` | `strata` (`strata_format`, `strata_moe`, `strata_moe_prefill`, `bh_group_router`) |

@@ -9,9 +9,10 @@ tags:
 
 # attention-prep-grouped
 
-Decode attention head preparation, RoPE, paged KV cache update and gated output join for Tenstorrent Tensix devices,
-including single-launch multi-group `attention_prep_grouped` and `gated_join_grouped` plus fused `attn_prep_kv`, from
-the `attention` package of [tensix-kernels](https://github.com/XylolabsInc/tensix-kernels).
+Decode attention head preparation, RoPE, paged KV cache update, gated output join, and paged GQA decode SDPA with
+optional attention sinks for Tenstorrent Tensix devices (`attention_prep`, `attention_prep_grouped`,
+`gated_join_grouped`, `attn_prep_kv`, `pack_sinks`, `paged_sdpa_sink_decode`), from the `attention` package of
+[tensix-kernels](https://github.com/XylolabsInc/tensix-kernels).
 
 ## Requirements
 
@@ -53,6 +54,8 @@ when `trust_remote_code` names it, as above.
 | `attention_prep_grouped(src, cos=None, sin=None, *, heads, kv_heads, head_dim, caches, pos, page_table, ...)` | ttnn bf16 TILE tensors and per-group paged caches | list of per-group `q` tensors | Single-launch multi-group Q/K/V prep and paged KV update |
 | `gated_join_grouped(o_list, *, heads, head_dim, ...)` | list of G per-group SDPA outputs | `y [1, 1, 1, H * D]` | Join G per-group decode SDPA outputs in one launch |
 | `attn_prep_kv(q_src, qw, kw, cos, sin, cache_k, cache_v, pos, page_table, ...)` | ttnn bf16 TILE tensors and BFP8 paged KV caches | `(q[, gate])` | Fused Q/K prep with direct DRAM Q output and BFP8 paged KV write |
+| `pack_sinks(device, sinks_1d, kv_heads)` | 1-D float tensor of attention sinks | `[1, G, 32, 32]` fp32 TILE | Pack per-head attention sinks for `paged_sdpa_sink_decode` |
+| `paged_sdpa_sink_decode(q, k_cache, v_cache, cur_pos, page_table, *, heads, kv_heads, head_dim, scale, sinks=None, sliding_window=0, splits=1, ...)` | `q`, paged KV caches, position, page table, optional sinks | `o [1, 1, 1, H * D]` bf16 TILE | Single-dispatch paged GQA decode SDPA with optional sinks and sliding window |
 
 ## Supported dtypes
 

@@ -8,6 +8,8 @@ Wraps the `attention` package of tensix-kernels:
 - `attention_prep_grouped` and `gated_join_grouped`: single-launch multi-group preparation and join over per-group
   1-head paged caches.
 - `attn_prep_kv`: fused Q/K prep with direct DRAM Q output and direct BFP8 paged KV cache update.
+- `pack_sinks` and `paged_sdpa_sink_decode`: single-dispatch paged GQA decode SDPA with optional per-head sinks and
+  sliding-window masking.
 
 ttnn (0.83.0) is imported at the first call. The device kernels (`_tensix_kernels/attention/kernels/`) are compiled
 by tt-metal's JIT at their first call.
@@ -21,6 +23,8 @@ __all__ = [
     "gated_join",
     "gated_join_grouped",
     "open_device",
+    "pack_sinks",
+    "paged_sdpa_sink_decode",
 ]
 
 
@@ -40,6 +44,12 @@ def _prep_kv():
     from ._tensix_kernels.attention import prep_kv
 
     return prep_kv
+
+
+def _sdpa_sink():
+    from ._tensix_kernels.attention import sdpa_sink
+
+    return sdpa_sink
 
 
 def open_device(device_id: int = 0):
@@ -75,3 +85,13 @@ def gated_join_grouped(*args, **kwargs):
 def attn_prep_kv(*args, **kwargs):
     """Fused Q/K prep with direct DRAM Q output and direct BFP8 paged KV cache write (attention.prep_kv.attn_prep_kv)."""
     return _prep_kv().attn_prep_kv(*args, **kwargs)
+
+
+def pack_sinks(*args, **kwargs):
+    """Pack per-head attention sinks into float32 TILE layout for paged_sdpa_sink_decode (attention.sdpa_sink.pack_sinks)."""
+    return _sdpa_sink().pack_sinks(*args, **kwargs)
+
+
+def paged_sdpa_sink_decode(*args, **kwargs):
+    """Single-dispatch paged GQA decode SDPA with optional per-head sinks and sliding window (attention.sdpa_sink.paged_sdpa_sink_decode)."""
+    return _sdpa_sink().paged_sdpa_sink_decode(*args, **kwargs)
