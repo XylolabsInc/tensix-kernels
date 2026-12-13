@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Xylolabs
-"""Clean-room 0-semaphore Blackhole auxiliary fused kernels for 4-chip Strata models.
+"""0-semaphore Blackhole auxiliary fused kernels for 4-chip Strata models.
 
 All kernels have semaphores=[] and zero NOC multicast:
   1. softmax_topk_router:   [1,1,R,E] FP32 logits -> (ids_u16 [1,1,R,32], w_bf16 [1,1,R,32]) in L1/DRAM

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room 0-semaphore 1-core BRISC Reduce + RMS-Scale + Q3.29 Fixed-Point Sinkhorn-Knopp (20 iters).
+// 0-semaphore 1-core BRISC Reduce + RMS-Scale + Q3.29 Fixed-Point Sinkhorn-Knopp (20 iters).
 // Replaces mhc_rms_flat + fn_fl + soft-float Sinkhorn with fixed-point reduce + Sinkhorn.
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"

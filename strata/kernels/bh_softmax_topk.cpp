@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room 0-semaphore 1-core BRISC Softmax-TopK Router kernel for Blackhole.
+// 0-semaphore 1-core BRISC Softmax-TopK Router kernel for Blackhole.
 // Single-pass min-K scan using integer-ordered IEEE-754 bits (10x fewer L1 loads, 0 floats in scan!).
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"

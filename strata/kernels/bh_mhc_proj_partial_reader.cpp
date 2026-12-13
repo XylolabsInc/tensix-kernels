@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room 0-semaphore 16-core Reader for GLM-5.3 algebraic MHC (proj_raw + partial_sum_sq).
+// 0-semaphore 16-core Reader for GLM-5.3 algebraic MHC (proj_raw + partial_sum_sq).
 // Each core owns K_PER = KT_H / 16 tiles across all HC=4 streams (4 * 8 = 32 rows -> 1 exact 32x32 cb_hpack tile!).
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"

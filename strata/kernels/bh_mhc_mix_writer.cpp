@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room 0-semaphore multicore Writer for MHC collapse / fused inject.
+// 0-semaphore multicore Writer for MHC collapse / fused inject.
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
 

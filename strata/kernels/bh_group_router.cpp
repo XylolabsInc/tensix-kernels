@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room ultra-fast 1-core BRISC Group-Limited Top-K Router kernel for Blackhole.
+// Ultra-fast 1-core BRISC Group-Limited Top-K Router kernel for Blackhole.
 // Hardware SFPU computes scores=sigmoid(logits) & choice=scores+bias; this kernel reads ONLY row-0
 // (64 B x 2 per tile = 2 KB total!) in ONE pipelined NOC burst, runs 1-cycle integer-ordered IEEE-754
 // top-k (ZERO soft-float compares!), normalizes top-k weights, and writes ids_u16 + w_bf16 straight to L1!

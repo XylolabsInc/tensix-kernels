@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room 0-semaphore FPU Compute for MHC collapse (pre @ hyper) and fused inject (comb_t @ hyper + post @ branch).
+// 0-semaphore FPU Compute for MHC collapse (pre @ hyper) and fused inject (comb_t @ hyper + post @ branch).
 #include <cstdint>
 #include "api/compute/common.h"
 #include "api/compute/matmul.h"

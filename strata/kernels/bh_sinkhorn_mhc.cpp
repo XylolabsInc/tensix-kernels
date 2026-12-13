@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room 1-core BRISC Sinkhorn-Knopp mHC kernel for Blackhole.
+// 1-core BRISC Sinkhorn-Knopp mHC kernel for Blackhole.
 // Fuses slice + sigmoid + row-softmax + N-iter Sinkhorn-Knopp + transpose + BF16 pack
 // (replaces ~140 TT-NN ops/layer with 1 single-core kernel launch, bit-exact IEEE-754 FP32!).
 

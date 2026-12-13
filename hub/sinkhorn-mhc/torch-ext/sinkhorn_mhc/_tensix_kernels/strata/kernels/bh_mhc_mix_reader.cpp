@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room 0-semaphore multicore Reader for MHC collapse (HAS_BRANCH=0) and fused inject (HAS_BRANCH=1).
+// 0-semaphore multicore Reader for MHC collapse (HAS_BRANCH=0) and fused inject (HAS_BRANCH=1).
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
 

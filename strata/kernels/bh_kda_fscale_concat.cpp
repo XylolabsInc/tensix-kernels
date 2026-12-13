@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room 0-semaphore multicore BRISC KDA fused f-scale + concat kernel for Blackhole.
+// 0-semaphore multicore BRISC KDA fused f-scale + concat kernel for Blackhole.
 // Inputs:
 //   conv_3d [1, 1, 3*QL] BF16 TILE (3*QT tiles)
 //   f_raw   [1, 1, 1, QL] BF16 TILE (QT tiles)

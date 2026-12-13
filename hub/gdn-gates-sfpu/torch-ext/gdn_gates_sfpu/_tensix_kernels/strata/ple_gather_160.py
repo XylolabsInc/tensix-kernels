@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Xylolabs
-"""Clean-room Blackhole PLE gather + RNE BF16 unpacker for ROW_DIM=160 (Qwen/Qwen3.8-Flash-Next).
+"""Blackhole PLE gather + RNE BF16 unpacker for ROW_DIM=160 (Qwen/Qwen3.8-Flash-Next).
 
 Supports:
   - INT4-b32 (90 B/row -> 32 rows/page = 2880 B = 720 uint32, 45x64B aligned)

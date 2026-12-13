@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room 0-semaphore multicore Reader for GLM-5.3 4-stream MHC RMSNorm + Flatten.
+// 0-semaphore multicore Reader for GLM-5.3 4-stream MHC RMSNorm + Flatten.
 // Pairs directly with wave4 fast_rmsnorm_compute.cpp + fast_rmsnorm_writer.cpp!
 // Input:  hyper_4xh [1, 1, 4, H] BF16 TILE (KT = H/32 tiles; rows 0..3 live = 128 B face0 + 128 B face1)
 // Output: flat_n    [1, 1, 1, 4*H] BF16 TILE (4*KT tiles; tile s*KT + k has row 0 = normalized stream s, tile k)

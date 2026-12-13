@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room Blackhole PLE gather + RNE BF16 unpacker for ROW_DIM=160 (Qwen3.8-Flash-Next).
+// Blackhole PLE gather + RNE BF16 unpacker for ROW_DIM=160 (Qwen3.8-Flash-Next).
 //
 // Supports:
 //   - IS_INT4 == 1: INT4-b32 symmetric [-7..+7] stored as nibble (q+8 in 1..15).
