@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Xylolabs
 //
-// Compute of paged_sdpa_sink_decode Split-K Stage 2 merge: combines S partial FlashAttention
-// states (m_s, l_s, acc_s) in FP32, normalizes by 1 / sum_s l_s * exp(m_s - M), and rounds
-// once to BF16 in cb_out.
+// Stage-2 compute of paged_sdpa_sink_decode (sdpa_sink.py): merges S split partial records
+// (m_s, l_s, acc_s[0..D_T-1]) in FP32 Dst and emits the BF16 attention output [GQA, D].
 
 #include "dense_ops.h"
 #include "api/compute/binary_max_min.h"
@@ -24,10 +23,10 @@ void kernel_main() {
     constexpr uint32_t D_T = get_compile_time_arg_val(0);
     constexpr uint32_t S = get_compile_time_arg_val(1);
 
-    compute_kernel_hw_startup(cb_m, cb_m, cb_M);
-    cb_wait_front(cb_m, S);
+    compute_kernel_hw_startup(cb_acc, cb_w, cb_acc_a);
 
     // 1. M = max_{s=0..S-1} m_s
+    cb_wait_front(cb_m, S);
     cb_reserve_back(cb_M, 1);
     pack_reconfig_data_format(cb_M);
     tile_regs_acquire();
@@ -42,8 +41,8 @@ void kernel_main() {
     pack_tile(0, cb_M);
     tile_regs_release();
     cb_push_back(cb_M, 1);
-    cb_wait_front(cb_M, 1);
 
+    cb_wait_front(cb_M, 1);
     uint32_t cur_l = cb_l_a, nxt_l = cb_l_b;
     uint32_t cur_acc = cb_acc_a, nxt_acc = cb_acc_b;
 
@@ -85,18 +84,23 @@ void kernel_main() {
             cb_pop_front(cur_l, 1);
         }
 
-        // ACC_new[d] = (s == 0 ? 0 : ACC_prev[d]) + acc_s[d] * w
+        // ACC_new[d] = (s == 0 ? 0 : ACC_prev[d]) + acc_s[d] * w (batched up to 4 tiles)
         cb_wait_front(cb_w, 1);
         if (s == 0) {
             cb_reserve_back(nxt_acc, D_T);
             reconfig_data_format(cb_acc, cb_w);
             mul_bcast_cols_init(cb_acc, cb_w);
-            for (uint32_t d = 0; d < D_T; ++d) {
+            for (uint32_t d0 = 0; d0 < D_T; d0 += 4) {
+                const uint32_t cnt = (D_T - d0 < 4) ? (D_T - d0) : 4;
                 tile_regs_acquire();
-                mul_tiles_bcast_cols(cb_acc, cb_w, d, 0, 0);
+                for (uint32_t k = 0; k < cnt; ++k) {
+                    mul_tiles_bcast_cols(cb_acc, cb_w, d0 + k, 0, k);
+                }
                 tile_regs_commit();
                 tile_regs_wait();
-                pack_tile(0, nxt_acc);
+                for (uint32_t k = 0; k < cnt; ++k) {
+                    pack_tile(k, nxt_acc);
+                }
                 tile_regs_release();
             }
             cb_push_back(nxt_acc, D_T);
@@ -104,12 +108,17 @@ void kernel_main() {
             cb_reserve_back(cb_acc_sc, D_T);
             reconfig_data_format(cb_acc, cb_w);
             mul_bcast_cols_init(cb_acc, cb_w);
-            for (uint32_t d = 0; d < D_T; ++d) {
+            for (uint32_t d0 = 0; d0 < D_T; d0 += 4) {
+                const uint32_t cnt = (D_T - d0 < 4) ? (D_T - d0) : 4;
                 tile_regs_acquire();
-                mul_tiles_bcast_cols(cb_acc, cb_w, d, 0, 0);
+                for (uint32_t k = 0; k < cnt; ++k) {
+                    mul_tiles_bcast_cols(cb_acc, cb_w, d0 + k, 0, k);
+                }
                 tile_regs_commit();
                 tile_regs_wait();
-                pack_tile(0, cb_acc_sc);
+                for (uint32_t k = 0; k < cnt; ++k) {
+                    pack_tile(k, cb_acc_sc);
+                }
                 tile_regs_release();
             }
             cb_push_back(cb_acc_sc, D_T);
@@ -119,12 +128,17 @@ void kernel_main() {
             cb_reserve_back(nxt_acc, D_T);
             reconfig_data_format(cur_acc, cb_acc_sc);
             add_init(cur_acc, cb_acc_sc);
-            for (uint32_t d = 0; d < D_T; ++d) {
+            for (uint32_t d0 = 0; d0 < D_T; d0 += 4) {
+                const uint32_t cnt = (D_T - d0 < 4) ? (D_T - d0) : 4;
                 tile_regs_acquire();
-                add_tiles(cur_acc, cb_acc_sc, d, d, 0);
+                for (uint32_t k = 0; k < cnt; ++k) {
+                    add_tiles(cur_acc, cb_acc_sc, d0 + k, d0 + k, k);
+                }
                 tile_regs_commit();
                 tile_regs_wait();
-                pack_tile(0, nxt_acc);
+                for (uint32_t k = 0; k < cnt; ++k) {
+                    pack_tile(k, nxt_acc);
+                }
                 tile_regs_release();
             }
             cb_push_back(nxt_acc, D_T);
@@ -161,13 +175,18 @@ void kernel_main() {
     pack_reconfig_data_format(cb_out);
     reconfig_data_format(cur_acc, cb_inv_l);
     mul_bcast_cols_init(cur_acc, cb_inv_l);
-    for (uint32_t d = 0; d < D_T; ++d) {
+    for (uint32_t d0 = 0; d0 < D_T; d0 += 4) {
+        const uint32_t cnt = (D_T - d0 < 4) ? (D_T - d0) : 4;
         tile_regs_acquire();
-        mul_tiles_bcast_cols(cur_acc, cb_inv_l, d, 0, 0);
-        tk::round_full(0);
+        for (uint32_t k = 0; k < cnt; ++k) {
+            mul_tiles_bcast_cols(cur_acc, cb_inv_l, d0 + k, 0, k);
+            tk::round_full(k);
+        }
         tile_regs_commit();
         tile_regs_wait();
-        pack_tile(0, cb_out);
+        for (uint32_t k = 0; k < cnt; ++k) {
+            pack_tile(k, cb_out);
+        }
         tile_regs_release();
     }
     cb_push_back(cb_out, D_T);

@@ -39,11 +39,6 @@ inline uint64_t next_x_addr(uint32_t x_addr, uint32_t& bank, uint32_t& boff) {
     return a;
 }
 
-inline uint32_t f32x2_to_bf16x2(uint32_t a, uint32_t b) {
-    const uint32_t ra = ((a & 0x7F800000u) == 0x7F800000u) ? (a >> 16) : ((a + 0x7FFFu + ((a >> 16) & 1u)) >> 16);
-    const uint32_t rb = ((b & 0x7F800000u) == 0x7F800000u) ? (b >> 16) : ((b + 0x7FFFu + ((b >> 16) & 1u)) >> 16);
-    return (ra & 0xFFFFu) | (rb << 16);
-}
 
 template <bool OUT_FP32, typename Acc>
 inline void unpack_write_out(
@@ -101,8 +96,9 @@ void kernel_main() {
     constexpr auto y1_args = TensorAccessorArgs<y_args.next_compile_time_args_offset()>();
     constexpr auto y2_args = TensorAccessorArgs<y1_args.next_compile_time_args_offset()>();
     constexpr uint32_t cb_pack1 = 9, cb_wscr1 = 10, cb_out = 16, cb_wscr = 17;
-    constexpr uint32_t STRIDE = (!X_FP32 && ONE_READ) ? 576u : 128u;
-    constexpr uint32_t R_OFF = (!X_FP32 && ONE_READ) ? 512u : 64u;
+    constexpr uint32_t STRIDE = X_FP32 ? (ONE_READ ? 1152u : 128u) : (ONE_READ ? 576u : 128u);
+    constexpr uint32_t R_OFF = X_FP32 ? (ONE_READ ? 1024u : 64u) : (ONE_READ ? 512u : 64u);
+    constexpr uint32_t X_CB_TILE = X_FP32 ? frms_w::FP32_TILE : frms_w::BF_TILE;
 
     const uint32_t y_addr = get_arg_val<uint32_t>(0);
     const uint32_t t0 = get_arg_val<uint32_t>(1);
@@ -123,7 +119,9 @@ void kernel_main() {
         uint32_t boff = (X_DRAM ? (KT0 / NUM_DRAM_BANKS) : (KT0 / NUM_L1_BANKS)) * (X_FP32 ? frms_w::FP32_TILE : frms_w::BF_TILE);
         for (uint32_t j = 0; j < KT1; ++j) {
             const uint64_t xa = frms_w::next_x_addr<X_DRAM, X_FP32>(x_addr, bank, boff);
-            if constexpr (X_FP32) {
+            if constexpr (X_FP32 && ONE_READ) {
+                noc_async_read(xa, lscr1 + j * STRIDE, 1088);
+            } else if constexpr (X_FP32) {
                 noc_async_read(xa, lscr1 + j * STRIDE, 64);
                 noc_async_read(xa + 1024u, lscr1 + j * STRIDE + 64u, 64);
             } else if constexpr (ONE_READ) {
@@ -135,7 +133,7 @@ void kernel_main() {
         }
         cb_reserve_back(cb_pack1, NP1);
         const uint32_t lp1 = get_write_ptr(cb_pack1);
-        frms_w::zero_bytes(z, lp1, NP1 * frms_w::BF_TILE);
+        frms_w::zero_bytes(z, lp1, NP1 * X_CB_TILE);
         noc_async_read_barrier();
         invalidate_l1_cache();
 
@@ -144,19 +142,23 @@ void kernel_main() {
             const uint32_t r = j & 31u;
             const uint32_t fl = (r < 16u) ? 0u : 2u;
             const uint32_t fr = r & 15u;
-            const uint32_t off_l = pt * frms_w::BF_TILE + fl * 512u + fr * 32u;
-            const uint32_t off_r = pt * frms_w::BF_TILE + (fl + 1u) * 512u + fr * 32u;
             const tt_l1_ptr uint32_t* sl = reinterpret_cast<const tt_l1_ptr uint32_t*>(lscr1 + j * STRIDE);
             const tt_l1_ptr uint32_t* sr = reinterpret_cast<const tt_l1_ptr uint32_t*>(lscr1 + j * STRIDE + R_OFF);
-            tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(lp1 + off_l);
-            tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(lp1 + off_r);
             if constexpr (X_FP32) {
+                const uint32_t off_l = pt * frms_w::FP32_TILE + fl * 1024u + fr * 64u;
+                const uint32_t off_r = pt * frms_w::FP32_TILE + (fl + 1u) * 1024u + fr * 64u;
+                tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(lp1 + off_l);
+                tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(lp1 + off_r);
 #pragma GCC unroll 8
-                for (uint32_t q = 0; q < 8; ++q) {
-                    dl[q] = frms_w::f32x2_to_bf16x2(sl[2 * q], sl[2 * q + 1]);
-                    dr[q] = frms_w::f32x2_to_bf16x2(sr[2 * q], sr[2 * q + 1]);
+                for (uint32_t q = 0; q < 16; ++q) {
+                    dl[q] = sl[q];
+                    dr[q] = sr[q];
                 }
             } else {
+                const uint32_t off_l = pt * frms_w::BF_TILE + fl * 512u + fr * 32u;
+                const uint32_t off_r = pt * frms_w::BF_TILE + (fl + 1u) * 512u + fr * 32u;
+                tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(lp1 + off_l);
+                tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(lp1 + off_r);
 #pragma GCC unroll 8
                 for (uint32_t q = 0; q < 8; ++q) {
                     dl[q] = sl[q];

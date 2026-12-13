@@ -142,7 +142,23 @@ def _page_bytes(t, elem_bytes):
     return int(t.padded_shape[-1]) * elem_bytes
 
 
-def moe_router_fused(x, w_sk, ids_out, w_out, *, e, k, slot_id=None, bias=None, banks=None, cores_per_bank=2):
+def moe_router_fused(
+    x,
+    w_sk,
+    ids_out,
+    w_out,
+    *,
+    e,
+    k,
+    slot_id=None,
+    bias=None,
+    kind="softmax",
+    score_bias=None,
+    norm=True,
+    scale=1.0,
+    banks=None,
+    cores_per_bank=2,
+):
     """Fused Split-K decode router: computes logits = x @ W_sk in FP32, selects top-k experts (ties to lower ID),
     computes Q30 softmax weights (+ optional slot k = (slot_id, sigmoid_q30(logit[e]))), and writes ids_out (uint16)
     and w_out (bf16) in TILE or ROW_MAJOR layout, DRAM or L1. Returns (ids_out, w_out)."""
@@ -207,6 +223,17 @@ def moe_router_fused(x, w_sk, ids_out, w_out, *, e, k, slot_id=None, bias=None, 
             f"moe_router_fused: outputs need width >= {k_eff}, got {ids_out.shape}, {w_out.shape}"
         )
 
+    if kind not in ("softmax", "sigmoid"):
+        raise ValueError(f"moe_router_fused: unsupported kind={kind!r}")
+    has_score_bias = score_bias is not None
+    if has_score_bias and kind != "sigmoid":
+        raise ValueError("moe_router_fused: score_bias requires kind='sigmoid'")
+    if kind == "softmax" and not norm:
+        raise ValueError("moe_router_fused: softmax kind requires norm=True")
+    kind_id = 0 if kind == "softmax" else (1 if has_score_bias else 2)
+    scale_q30 = int(round(float(scale) * (1 << 30)))
+    if scale_q30 <= 0 or scale_q30 >= (1 << 32):
+        raise ValueError(f"moe_router_fused: scale={scale} out of Q2.30 range")
     has_bias = bias is not None
     if has_bias:
         if bias.dtype != ttnn.float32 or bias.layout != ttnn.TILE_LAYOUT:
@@ -215,6 +242,15 @@ def moe_router_fused(x, w_sk, ids_out, w_out, *, e, k, slot_id=None, bias=None, 
             raise ValueError("moe_router_fused: bias must be interleaved")
         if int(bias.padded_shape[-1]) < nt * TILE:
             raise ValueError(f"moe_router_fused: bias width {bias.padded_shape[-1]} < {nt * TILE}")
+    if has_score_bias:
+        if score_bias.dtype != ttnn.float32 or score_bias.layout != ttnn.TILE_LAYOUT:
+            raise ValueError(
+                f"moe_router_fused: score_bias must be float32 TILE, got {score_bias.dtype} {score_bias.layout}"
+            )
+        if score_bias.memory_config().memory_layout != ttnn.TensorMemoryLayout.INTERLEAVED:
+            raise ValueError("moe_router_fused: score_bias must be interleaved")
+        if int(score_bias.padded_shape[-1]) < E:
+            raise ValueError(f"moe_router_fused: score_bias width {score_bias.padded_shape[-1]} < {E}")
     G = banks * cores_per_bank
     g_sum = G + (1 if has_bias else 0)
     grid = device.compute_with_storage_grid_size()
@@ -244,7 +280,8 @@ def moe_router_fused(x, w_sk, ids_out, w_out, *, e, k, slot_id=None, bias=None, 
     w_page = _page_bytes(w_out, 2)
     ids_cb_bytes = -(-max(64, ids_page) // 64) * 64
     w_cb_bytes = -(-max(64, w_page) // 64) * 64
-    gather_bytes = -(-(nt * 128) // 64) * 64
+    gather_raw = nt * 128 + (E * 4 + (8 + 8 + 4) * E if kind_id == 1 else 0)
+    gather_bytes = -(-gather_raw // 64) * 64
 
     # Pick buffer depths (prefer 2 for full t=0 burst, step to 1 if L1 is tight)
     free = dev.l1_free(device)
@@ -297,6 +334,11 @@ def moe_router_fused(x, w_sk, ids_out, w_out, *, e, k, slot_id=None, bias=None, 
         w_page,
         int(has_bias),
         str(bias.memory_config()) if has_bias else "",
+        kind_id,
+        int(bool(norm)),
+        scale_q30,
+        int(has_score_bias),
+        str(score_bias.memory_config()) if has_score_bias else "",
     )
     prog = _PROGRAMS.get(key)
     if prog is None:
@@ -344,9 +386,14 @@ def moe_router_fused(x, w_sk, ids_out, w_out, *, e, k, slot_id=None, bias=None, 
             ids_page,
             w_page,
             int(has_bias),
+            kind_id,
+            int(bool(norm)),
+            scale_q30,
+            int(has_score_bias),
             *ttnn.TensorAccessorArgs(ids_out).get_compile_time_args(),
             *ttnn.TensorAccessorArgs(w_out).get_compile_time_args(),
             *ttnn.TensorAccessorArgs(bias if has_bias else ids_out).get_compile_time_args(),
+            *ttnn.TensorAccessorArgs(score_bias if has_score_bias else ids_out).get_compile_time_args(),
         ]
         compute_ct = [nt, sbw, ns, g_sum]
 
@@ -369,6 +416,7 @@ def moe_router_fused(x, w_sk, ids_out, w_out, *, e, k, slot_id=None, bias=None, 
                 w_out.buffer_address(),
                 *red_phys,
                 bias.buffer_address() if has_bias else 0,
+                score_bias.buffer_address() if has_score_bias else 0,
             ]
             cp[c.x][c.y] = [cid, nk_c]
 
@@ -431,8 +479,14 @@ def moe_router_fused(x, w_sk, ids_out, w_out, *, e, k, slot_id=None, bias=None, 
             wr[c.x][c.y][6] = ia
             wr[c.x][c.y][7] = oa
             if has_bias:
-                wr[c.x][c.y][-1] = bias.buffer_address()
+                wr[c.x][c.y][-2] = bias.buffer_address()
+            if has_score_bias:
+                wr[c.x][c.y][-1] = score_bias.buffer_address()
 
-    ios = [x, w_sk, ids_out, w_out] + ([bias] if has_bias else [])
+    ios = (
+        [x, w_sk, ids_out, w_out]
+        + ([bias] if has_bias else [])
+        + ([score_bias] if has_score_bias else [])
+    )
     ttnn.generic_op(ios, prog)
     return ids_out, w_out

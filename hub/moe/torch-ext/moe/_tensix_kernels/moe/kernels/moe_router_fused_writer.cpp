@@ -40,9 +40,14 @@ void kernel_main() {
     constexpr uint32_t IDS_PAGE = get_compile_time_arg_val(9);
     constexpr uint32_t W_PAGE = get_compile_time_arg_val(10);
     constexpr bool HAS_BIAS = get_compile_time_arg_val(11) != 0;
-    constexpr auto i_args = TensorAccessorArgs<12>();
+    constexpr uint32_t KIND = get_compile_time_arg_val(12);  // 0 softmax, 1 sigmoid + score_bias, 2 sigmoid
+    constexpr bool NORM = get_compile_time_arg_val(13) != 0;
+    constexpr uint32_t SCALE_Q30 = get_compile_time_arg_val(14);
+    constexpr bool HAS_SCORE_BIAS = get_compile_time_arg_val(15) != 0;
+    constexpr auto i_args = TensorAccessorArgs<16>();
     constexpr auto w_args = TensorAccessorArgs<i_args.next_compile_time_args_offset()>();
     constexpr auto b_args = TensorAccessorArgs<w_args.next_compile_time_args_offset()>();
+    constexpr auto sb_args = TensorAccessorArgs<b_args.next_compile_time_args_offset()>();
 
     uint32_t a = 0;
     const uint32_t cid = get_arg_val<uint32_t>(a++);
@@ -59,6 +64,7 @@ void kernel_main() {
         red_y[n] = get_arg_val<uint32_t>(a++);
     }
     const uint32_t bias_addr = get_arg_val<uint32_t>(a++);
+    const uint32_t score_bias_addr = get_arg_val<uint32_t>(a++);
 
     const uint32_t sem_part_addr = get_semaphore(0);
     const uint32_t sem_red_addr = get_semaphore(1);
@@ -163,56 +169,136 @@ void kernel_main() {
         cb_pop_front(cb_red_out, 1);
     }
 
-    // Core 0: exact integer top-k + Q30 softmax + optional shared-expert slot -> ids_out and w_out.
+    // Core 0: exact integer top-k + Q30 softmax/sigmoid + optional shared-expert slot -> ids_out and w_out.
     if (cid == 0) {
-        noc_semaphore_wait(sem_red, NT);
-        noc_semaphore_set(sem_red, 0);
-        invalidate_l1_cache();
-
-        volatile tt_l1_ptr uint32_t* vals = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(gather_base);
-
-        uint32_t tk[K], ti[K];
-        for (uint32_t j = 0; j < K; ++j) {
-            tk[j] = 0u;
-            ti[j] = E;
-        }
-        for (uint32_t e = 0; e < E; ++e) {
-            const uint32_t kk = moe_rf::order_key(vals[e]);
-            if (ti[K - 1] != E && kk <= tk[K - 1]) {
-                continue;  // lower expert ID wins ties
+        const uint32_t lb = gather_base + NT * 128u;
+        if constexpr (KIND == 1 && HAS_SCORE_BIAS) {
+            constexpr uint32_t ET = E / 32u;
+            const auto sb_acc = TensorAccessor(sb_args, score_bias_addr, FB);
+            for (uint32_t t = 0; t < ET; ++t) {
+                noc_async_read(sb_acc.get_noc_addr(t, 0), lb + t * 128u, 64);
+                noc_async_read(sb_acc.get_noc_addr(t, 1024), lb + t * 128u + 64u, 64);
             }
-            uint32_t j = K - 1;
-            while (j > 0 && (ti[j - 1] == E || kk > tk[j - 1])) {
-                tk[j] = tk[j - 1];
-                ti[j] = ti[j - 1];
-                --j;
-            }
-            tk[j] = kk;
-            ti[j] = e;
         }
-
-        uint64_t sc[K];
-        const int64_t lmax = moe_rf::to_q32(vals[ti[0]]);
-        uint64_t sum = 0;
-        for (uint32_t j = 0; j < K; ++j) {
-            const uint64_t d = static_cast<uint64_t>(lmax) - static_cast<uint64_t>(moe_rf::to_q32(vals[ti[j]]));
-            sc[j] = d > (static_cast<uint64_t>(64) << 32) ? 0 : moe_rf::exp_q30(-static_cast<int64_t>(d));
-            sum += sc[j];
-        }
-        const uint64_t inv = sum ? moe_rf::udiv64(static_cast<uint64_t>(1) << 60, sum) : 0;
-
         cb_reserve_back(cb_out_i, 1);
         cb_reserve_back(cb_out_w, 1);
         const uint32_t li = get_write_ptr(cb_out_i);
         const uint32_t lw = get_write_ptr(cb_out_w);
         zero_l1(li, IDS_PAGE > 64 ? IDS_PAGE : 64);
         zero_l1(lw, W_PAGE > 64 ? W_PAGE : 64);
+
+        noc_semaphore_wait(sem_red, NT);
+        noc_semaphore_set(sem_red, 0);
         noc_async_read_barrier();
+        invalidate_l1_cache();
+
+        volatile tt_l1_ptr uint32_t* vals = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(gather_base);
+
+        uint32_t ti[K];
+        uint64_t sc[K];
+        if constexpr (KIND != 1) {
+            uint32_t tk[K];
+            for (uint32_t j = 0; j < K; ++j) {
+                tk[j] = 0u;
+                ti[j] = E;
+            }
+            for (uint32_t e = 0; e < E; ++e) {
+                const uint32_t kk = moe_rf::order_key(vals[e]);
+                if (ti[K - 1] != E && kk <= tk[K - 1]) {
+                    continue;  // lower expert ID wins ties
+                }
+                uint32_t j = K - 1;
+                while (j > 0 && (ti[j - 1] == E || kk > tk[j - 1])) {
+                    tk[j] = tk[j - 1];
+                    ti[j] = ti[j - 1];
+                    --j;
+                }
+                tk[j] = kk;
+                ti[j] = e;
+            }
+            if constexpr (KIND == 0) {
+                const int64_t lmax = moe_rf::to_q32(vals[ti[0]]);
+                for (uint32_t j = 0; j < K; ++j) {
+                    const uint64_t d = static_cast<uint64_t>(lmax) - static_cast<uint64_t>(moe_rf::to_q32(vals[ti[j]]));
+                    sc[j] = d > (static_cast<uint64_t>(64) << 32) ? 0 : moe_rf::exp_q30(-static_cast<int64_t>(d));
+                }
+            } else {
+                for (uint32_t j = 0; j < K; ++j) {
+                    sc[j] = moe_rf::sigmoid_q30(moe_rf::to_q32(vals[ti[j]]));
+                }
+            }
+        } else {
+            volatile tt_l1_ptr uint32_t* sbias = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(lb);
+            int64_t* bq = reinterpret_cast<int64_t*>(lb + E * 4u);
+            int64_t* xq = bq + E;
+            uint32_t* hq = reinterpret_cast<uint32_t*>(xq + E);
+            int64_t lk[K];
+            for (uint32_t j = 0; j < K; ++j) {
+                lk[j] = INT64_MIN;
+            }
+            for (uint32_t e = 0; e < E; ++e) {
+                bq[e] = moe_rf::to_q32(sbias[e]);
+                const int64_t x = moe_rf::to_q32(vals[e]);
+                xq[e] = x;
+                uint32_t lo, hi;
+                moe_rf::sigmoid_bounds(x, lo, hi);
+                hq[e] = hi;
+                const int64_t v = moe_rf::saturating_add(static_cast<int64_t>(lo) << 2, bq[e]);
+                if (v <= lk[K - 1]) {
+                    continue;
+                }
+                uint32_t j = K - 1;
+                while (j > 0 && v > lk[j - 1]) {
+                    lk[j] = lk[j - 1];
+                    --j;
+                }
+                lk[j] = v;
+            }
+            int64_t tk[K];
+            for (uint32_t j = 0; j < K; ++j) {
+                tk[j] = INT64_MIN;
+                ti[j] = E;
+                sc[j] = 0;
+            }
+            for (uint32_t e = 0; e < E; ++e) {
+                if (moe_rf::saturating_add(static_cast<int64_t>(hq[e]) << 2, bq[e]) < lk[K - 1]) {
+                    continue;
+                }
+                const uint64_t s = moe_rf::sigmoid_q30(xq[e]);
+                const int64_t v = moe_rf::saturating_add(static_cast<int64_t>(s) << 2, bq[e]);
+                if (v <= tk[K - 1]) {
+                    continue;  // lower expert ID wins ties
+                }
+                uint32_t j = K - 1;
+                while (j > 0 && v > tk[j - 1]) {
+                    tk[j] = tk[j - 1];
+                    ti[j] = ti[j - 1];
+                    sc[j] = sc[j - 1];
+                    --j;
+                }
+                tk[j] = v;
+                ti[j] = e;
+                sc[j] = s;
+            }
+        }
+
+        uint64_t sum = 0;
+        for (uint32_t j = 0; j < K; ++j) {
+            sum += sc[j];
+        }
+        const uint64_t inv = NORM && sum ? moe_rf::udiv64(static_cast<uint64_t>(SCALE_Q30) << 30, sum) : 0;
 
         volatile tt_l1_ptr uint16_t* oi = reinterpret_cast<volatile tt_l1_ptr uint16_t*>(li);
         volatile tt_l1_ptr uint16_t* ow = reinterpret_cast<volatile tt_l1_ptr uint16_t*>(lw);
         for (uint32_t j = 0; j < K; ++j) {
-            const uint64_t q = (sc[j] * inv) >> 30;
+            uint64_t q;
+            if constexpr (NORM) {
+                q = (sc[j] * inv) >> 30;
+            } else if constexpr (SCALE_Q30 == (1u << 30)) {
+                q = sc[j];
+            } else {
+                q = (sc[j] * SCALE_Q30) >> 30;
+            }
             oi[j] = static_cast<uint16_t>(ti[j]);
             ow[j] = moe_rf::q30_to_bf16(q);
         }

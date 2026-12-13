@@ -144,24 +144,36 @@ def _rms_norm_impl(
     nd_max = math.ceil(max_own / TILE)
     splits = [(i * base + min(i, rem), base + (1 if i < rem else 0)) for i in range(nc)]
 
-    stride = 576 if use_one_read else 128
-    scr_bytes = (
-        kt0 * stride
-        + max_own * stride
-        + (nout * max_own * 64 if has_w else 0)
-        + (max_own * 128 if has_res else 0)
-    )
-    scr_bytes = -(-scr_bytes // 64) * 64
-    scr1_bytes = -(-(kt1 * stride) // 64) * 64 if kt1 > 0 else 0
-    l1_need = (
-        (np0 + np1 + nd_max + 1 + (nout * nd_max if has_w else 0)) * BF_TILE
-        + (np_tot + 2) * FP32_TILE
-        + (nd_max * (FP32_TILE if res_fp32 else BF_TILE) if has_res else 0)
-        + nout * (nd_max + max_own) * out_tb
-        + scr_bytes
-        + scr1_bytes
-    )
+    x_cb_dt = ttnn.float32 if x_fp32 else ttnn.bfloat16
+    x_cb_tb = FP32_TILE if x_fp32 else BF_TILE
     free = dev_mod.l1_free(device)
+
+    def _l1_calc(one_r):
+        st = (1152 if x_fp32 else 576) if one_r else 128
+        sb = (
+            kt0 * st
+            + max_own * st
+            + (nout * max_own * 64 if has_w else 0)
+            + (max_own * 128 if has_res else 0)
+        )
+        sb = -(-sb // 64) * 64
+        sb1 = -(-(kt1 * st) // 64) * 64 if kt1 > 0 else 0
+        need = (
+            (np0 + np1 + nd_max) * x_cb_tb
+            + (1 + (nout * nd_max if has_w else 0)) * BF_TILE
+            + (np_tot + 2) * FP32_TILE
+            + (nd_max * (FP32_TILE if res_fp32 else BF_TILE) if has_res else 0)
+            + nout * (nd_max + max_own) * out_tb
+            + sb
+            + sb1
+        )
+        return sb, sb1, need
+
+    use_one_read = x_dram
+    scr_bytes, scr1_bytes, l1_need = _l1_calc(use_one_read)
+    if use_one_read and free is not None and l1_need + 65536 > free:
+        use_one_read = False
+        scr_bytes, scr1_bytes, l1_need = _l1_calc(False)
     if free is not None and l1_need + 65536 > free:
         raise ValueError(f"fast_rmsnorm: L1 need {l1_need} exceeds free L1 {free}")
 
@@ -210,8 +222,8 @@ def _rms_norm_impl(
     if prog is None:
         crs = ttnn.CoreRangeSet([ttnn.CoreRange(c, c) for c in coords])
         cbs = [
-            _cb(crs, 0, ttnn.bfloat16, BF_TILE, np0),
-            _cb(crs, 1, ttnn.bfloat16, BF_TILE, nd_max),
+            _cb(crs, 0, x_cb_dt, x_cb_tb, np0),
+            _cb(crs, 1, x_cb_dt, x_cb_tb, nd_max),
             _cb(crs, 3, ttnn.uint32, scr_bytes, 1),
             _cb(crs, 4, ttnn.bfloat16, BF_TILE, 1),
             _cb(crs, 5, ttnn.float32, FP32_TILE, np_tot),
@@ -221,7 +233,7 @@ def _rms_norm_impl(
             _cb(crs, 17, out_dtype, out_tb, nout * max_own),
         ]
         if kt1 > 0:
-            cbs.append(_cb(crs, 9, ttnn.bfloat16, BF_TILE, np1))
+            cbs.append(_cb(crs, 9, x_cb_dt, x_cb_tb, np1))
             cbs.append(_cb(crs, 10, ttnn.uint32, scr1_bytes, 1))
         if has_w:
             cbs.append(_cb(crs, 2, ttnn.bfloat16, BF_TILE, nout * nd_max))
@@ -267,6 +279,8 @@ def _rms_norm_impl(
             dst_full_sync_en=False,
         )
         unpack = [ttnn.UnpackToDestMode.Default] * 64
+        if x_fp32:
+            unpack[1] = ttnn.UnpackToDestMode.UnpackToDestFp32
         unpack[7] = ttnn.UnpackToDestMode.UnpackToDestFp32
         if res_fp32:
             unpack[8] = ttnn.UnpackToDestMode.UnpackToDestFp32

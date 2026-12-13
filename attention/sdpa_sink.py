@@ -44,8 +44,8 @@ S1_CB = {
     "meta": 8, "scr": 9,
     "s": 10, "m_cur": 11, "m_a": 12, "m_b": 13, "alpha": 14, "p": 15,
     "out": 16,
-    "l_a": 18, "l_b": 19, "acc_a": 20, "acc_b": 21, "pv": 22, "inv_l": 23,
-    "wscr": 24, "s_raw": 25, "m_fpu": 26, "alpha_fpu": 27, "l_sum": 28, "acc_sc": 29,
+    "l_a": 18, "l_b": 19, "acc_a": 20, "acc_b": 21, "inv_l": 23,
+    "wscr": 24, "m_fpu": 26, "alpha_fpu": 27,
 }
 # Stage 2 merge CB indices (matches sdpa_sink_merge_{reader,compute}.cpp + sdpa_sink_writer.cpp)
 S2_CB = {
@@ -54,6 +54,9 @@ S2_CB = {
     "out": 16, "inv_l": 17, "acc_sc": 18, "wscr": 24,
 }
 
+_S1_PROGS = {}
+_S2_PROGS = {}
+
 
 def _bits(x: float) -> int:
     return struct.unpack("<I", struct.pack("<f", float(x)))[0]
@@ -61,15 +64,6 @@ def _bits(x: float) -> int:
 
 def _source(name: str) -> str:
     return src.load(KERNELS, name)
-
-
-def _cb(idx: int, tiles: int, dtype: ttnn.DataType) -> ttnn.CBDescriptor:
-    pb = FB if dtype in (ttnn.float32, ttnn.uint32) else TB
-    return ttnn.CBDescriptor(
-        total_size=tiles * pb,
-        core_ranges=None,  # filled per dispatch
-        format_descriptors=[ttnn.CBFormatDescriptor(idx, dtype, pb)],
-    )
 
 
 def _make_cbs(specs, grid):
@@ -152,54 +146,14 @@ def paged_sdpa_sink_decode(
     d_t = head_dim // TILE
     blocks = int(page_table.shape[-1])
     t_bytes = blocks * 4
-    scr_tiles = 1 + math.ceil((192 + t_bytes) / TB)
+    scr_tiles = d_t + math.ceil((192 + t_bytes) / TB)
     mc_out = ttnn.L1_MEMORY_CONFIG if memory_config is None else memory_config
     has_sinks = 1 if sinks is not None else 0
     sinks_t = sinks if sinks is not None else q
     split_out = 1 if splits > 1 else 0
 
-    # Check device L1 budget dynamically from the device
     l1_limit = cdev.l1_free(dev)
-    s1_specs = [
-        (S1_CB["q"], d_t, ttnn.bfloat16),
-        (S1_CB["k"], 2 * d_t, ttnn.bfloat16),
-        (S1_CB["v"], 2 * d_t, ttnn.bfloat16),
-        (S1_CB["m0"], 1, ttnn.float32),
-        (S1_CB["l0"], 1, ttnn.float32),
-        (S1_CB["mask"], 2, ttnn.float32),
-        (S1_CB["one"], 1, ttnn.float32),
-        (S1_CB["meta"], 1, ttnn.uint32),
-        (S1_CB["scr"], scr_tiles, ttnn.bfloat16),
-        (S1_CB["s"], 1, ttnn.float32),
-        (S1_CB["m_cur"], 1, ttnn.float32),
-        (S1_CB["m_a"], 1, ttnn.float32),
-        (S1_CB["m_b"], 1, ttnn.float32),
-        (S1_CB["alpha"], 1, ttnn.float32),
-        (S1_CB["p"], 1, ttnn.float32),
-        (S1_CB["l_a"], 1, ttnn.float32),
-        (S1_CB["l_b"], 1, ttnn.float32),
-        (S1_CB["acc_a"], d_t, ttnn.float32),
-        (S1_CB["acc_b"], d_t, ttnn.float32),
-        (S1_CB["pv"], d_t, ttnn.float32),
-        (S1_CB["inv_l"], 1, ttnn.float32),
-        (S1_CB["s_raw"], 1, ttnn.float32),
-        (S1_CB["m_fpu"], 1, ttnn.float32),
-        (S1_CB["alpha_fpu"], 1, ttnn.float32),
-        (S1_CB["l_sum"], 1, ttnn.float32),
-        (S1_CB["acc_sc"], d_t, ttnn.float32),
-    ]
-    if split_out:
-        s1_specs.append((S1_CB["out"], 2 + d_t, ttnn.float32))
-    else:
-        s1_specs.append((S1_CB["out"], d_t, ttnn.bfloat16))
-        s1_specs.append((S1_CB["wscr"], 2, ttnn.bfloat16))
-    s1_bytes = sum(n * (FB if dt in (ttnn.float32, ttnn.uint32) else TB) for _, n, dt in s1_specs)
-    if l1_limit is not None and s1_bytes > l1_limit:
-        raise ValueError(f"sdpa_sink: stage-1 CBs {s1_bytes} B exceed device L1 {l1_limit} B")
-
     n_cores = kv_heads * splits
-    coords, grid = _cores_list(dev, n_cores)
-
     if split_out:
         out1 = ttnn.allocate_tensor_on_device(
             ttnn.Shape([1, 1, n_cores * TILE, (2 + d_t) * TILE]),
@@ -218,18 +172,6 @@ def paged_sdpa_sink_decode(
         )
 
     io1 = [q, k_cache, v_cache, sinks_t, cur_pos, page_table, out1]
-    r_cta = (
-        list(ttnn.TensorAccessorArgs(q).get_compile_time_args())
-        + list(ttnn.TensorAccessorArgs(k_cache).get_compile_time_args())
-        + list(ttnn.TensorAccessorArgs(v_cache).get_compile_time_args())
-        + list(ttnn.TensorAccessorArgs(sinks_t).get_compile_time_args())
-        + list(ttnn.TensorAccessorArgs(cur_pos).get_compile_time_args())
-        + list(ttnn.TensorAccessorArgs(page_table).get_compile_time_args())
-        + [kv_heads, gqa, d_t, sliding_window, splits, has_sinks, t_bytes, blocks]
-    )
-    w_cta = list(ttnn.TensorAccessorArgs(out1).get_compile_time_args()) + [gqa, d_t, splits, split_out]
-    c_cta = [d_t, _bits(scale), split_out]
-
     q_a, k_a, v_a = q.buffer_address(), k_cache.buffer_address(), v_cache.buffer_address()
     s_a, p_a, t_a, o1_a = (
         sinks_t.buffer_address(),
@@ -237,75 +179,127 @@ def paged_sdpa_sink_decode(
         page_table.buffer_address(),
         out1.buffer_address(),
     )
-    r_rta, w_rta = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
-    for i, c in enumerate(coords):
-        g = i // splits
-        s = i % splits
-        r_rta[c.x][c.y] = [q_a, k_a, v_a, s_a, p_a, t_a, g, s]
-        w_rta[c.x][c.y] = [o1_a, g, s]
 
-    utd1 = [ttnn.UnpackToDestMode.Default] * 64
-    for name in ("m0", "l0", "mask", "s_raw", "m_cur", "m_a", "m_b", "alpha", "l_a", "l_b", "l_sum"):
-        utd1[S1_CB[name]] = ttnn.UnpackToDestMode.UnpackToDestFp32
+    k1 = (
+        dev.id(),
+        kv_heads,
+        gqa,
+        d_t,
+        sliding_window,
+        splits,
+        has_sinks,
+        blocks,
+        _bits(scale),
+        str(q.memory_config()),
+        str(k_cache.memory_config()),
+        str(v_cache.memory_config()),
+        str(sinks_t.memory_config()),
+        str(cur_pos.memory_config()),
+        str(page_table.memory_config()),
+        str(out1.memory_config()),
+    )
+    entry1 = _S1_PROGS.get(k1)
+    if entry1 is None:
+        s1_specs = [
+            (S1_CB["q"], d_t, ttnn.bfloat16),
+            (S1_CB["k"], 2 * d_t, ttnn.bfloat16),
+            (S1_CB["v"], 2 * d_t, ttnn.bfloat16),
+            (S1_CB["m0"], 1, ttnn.float32),
+            (S1_CB["l0"], 1, ttnn.float32),
+            (S1_CB["mask"], 2, ttnn.float32),
+            (S1_CB["one"], 1, ttnn.float32),
+            (S1_CB["meta"], 1, ttnn.uint32),
+            (S1_CB["scr"], scr_tiles, ttnn.bfloat16),
+            (S1_CB["s"], 1, ttnn.float32),
+            (S1_CB["m_cur"], 1, ttnn.float32),
+            (S1_CB["m_a"], 1, ttnn.float32),
+            (S1_CB["m_b"], 1, ttnn.float32),
+            (S1_CB["alpha"], 1, ttnn.float32),
+            (S1_CB["p"], 1, ttnn.float32),
+            (S1_CB["l_a"], 1, ttnn.float32),
+            (S1_CB["l_b"], 1, ttnn.float32),
+            (S1_CB["acc_a"], d_t, ttnn.float32),
+            (S1_CB["acc_b"], d_t, ttnn.float32),
+            (S1_CB["inv_l"], 1, ttnn.float32),
+            (S1_CB["m_fpu"], 1, ttnn.float32),
+            (S1_CB["alpha_fpu"], 1, ttnn.float32),
+        ]
+        if split_out:
+            s1_specs.append((S1_CB["out"], 2 + d_t, ttnn.float32))
+        else:
+            s1_specs.append((S1_CB["out"], d_t, ttnn.bfloat16))
+            s1_specs.append((S1_CB["wscr"], 2, ttnn.bfloat16))
+        s1_bytes = sum(n * (FB if dt in (ttnn.float32, ttnn.uint32) else TB) for _, n, dt in s1_specs)
+        if l1_limit is not None and s1_bytes > l1_limit:
+            ttnn.deallocate(out1)
+            raise ValueError(f"sdpa_sink: stage-1 CBs {s1_bytes} B exceed device L1 {l1_limit} B")
 
-    k_r1 = ttnn.KernelDescriptor(
-        kernel_source=_source("sdpa_sink_reader.cpp"),
-        source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
-        core_ranges=grid,
-        compile_time_args=r_cta,
-        runtime_args=r_rta,
-        config=ttnn.ReaderConfigDescriptor(),
-    )
-    k_w1 = ttnn.KernelDescriptor(
-        kernel_source=_source("sdpa_sink_writer.cpp"),
-        source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
-        core_ranges=grid,
-        compile_time_args=w_cta,
-        runtime_args=w_rta,
-        config=ttnn.WriterConfigDescriptor(),
-    )
-    ccfg1 = ttnn.ComputeConfigDescriptor(
-        math_fidelity=ttnn.MathFidelity.HiFi4,
-        math_approx_mode=False,
-        fp32_dest_acc_en=True,
-    )
-    ccfg1.unpack_to_dest_mode = utd1
-    k_c1 = ttnn.KernelDescriptor(
-        kernel_source=_source("sdpa_sink_compute.cpp"),
-        source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
-        core_ranges=grid,
-        compile_time_args=c_cta,
-        config=ccfg1,
-    )
-    res1 = ttnn.generic_op(
-        io1,
-        ttnn.ProgramDescriptor(kernels=[k_r1, k_w1, k_c1], semaphores=[], cbs=_make_cbs(s1_specs, grid)),
-    )
+        coords, grid = _cores_list(dev, n_cores)
+        r_cta = (
+            list(ttnn.TensorAccessorArgs(q).get_compile_time_args())
+            + list(ttnn.TensorAccessorArgs(k_cache).get_compile_time_args())
+            + list(ttnn.TensorAccessorArgs(v_cache).get_compile_time_args())
+            + list(ttnn.TensorAccessorArgs(sinks_t).get_compile_time_args())
+            + list(ttnn.TensorAccessorArgs(cur_pos).get_compile_time_args())
+            + list(ttnn.TensorAccessorArgs(page_table).get_compile_time_args())
+            + [kv_heads, gqa, d_t, sliding_window, splits, has_sinks, t_bytes, blocks]
+        )
+        w_cta = list(ttnn.TensorAccessorArgs(out1).get_compile_time_args()) + [gqa, d_t, splits, split_out]
+        c_cta = [d_t, _bits(scale), split_out]
+
+        r_rta, w_rta = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
+        for i, c in enumerate(coords):
+            r_rta[c.x][c.y] = [q_a, k_a, v_a, s_a, p_a, t_a, i // splits, i % splits]
+            w_rta[c.x][c.y] = [o1_a, i // splits, i % splits]
+
+        utd1 = [ttnn.UnpackToDestMode.Default] * 64
+        for name in ("m0", "l0", "mask", "m_cur", "m_a", "m_b", "alpha", "l_a", "l_b"):
+            utd1[S1_CB[name]] = ttnn.UnpackToDestMode.UnpackToDestFp32
+
+        k_r1 = ttnn.KernelDescriptor(
+            kernel_source=_source("sdpa_sink_reader.cpp"),
+            source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+            core_ranges=grid,
+            compile_time_args=r_cta,
+            runtime_args=r_rta,
+            config=ttnn.ReaderConfigDescriptor(),
+        )
+        k_w1 = ttnn.KernelDescriptor(
+            kernel_source=_source("sdpa_sink_writer.cpp"),
+            source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+            core_ranges=grid,
+            compile_time_args=w_cta,
+            runtime_args=w_rta,
+            config=ttnn.WriterConfigDescriptor(),
+        )
+        ccfg1 = ttnn.ComputeConfigDescriptor(
+            math_fidelity=ttnn.MathFidelity.HiFi4,
+            math_approx_mode=False,
+            fp32_dest_acc_en=True,
+        )
+        ccfg1.unpack_to_dest_mode = utd1
+        k_c1 = ttnn.KernelDescriptor(
+            kernel_source=_source("sdpa_sink_compute.cpp"),
+            source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+            core_ranges=grid,
+            compile_time_args=c_cta,
+            config=ccfg1,
+        )
+        prog1 = ttnn.ProgramDescriptor(kernels=[k_r1, k_w1, k_c1], semaphores=[], cbs=_make_cbs(s1_specs, grid))
+        _S1_PROGS[k1] = (prog1, coords)
+    else:
+        prog1, coords = entry1
+        r_rta, w_rta = prog1.kernels[0].runtime_args, prog1.kernels[1].runtime_args
+        for c in coords:
+            ra = r_rta[c.x][c.y]
+            ra[0], ra[1], ra[2], ra[3], ra[4], ra[5] = q_a, k_a, v_a, s_a, p_a, t_a
+            w_rta[c.x][c.y][0] = o1_a
+
+    res1 = ttnn.generic_op(io1, prog1)
     if not split_out:
         return res1
 
     # Stage 2: G cores merge S partial records and write concatenated o [1, 1, 1, H * D]
-    s2_specs = [
-        (S2_CB["m"], splits, ttnn.float32),
-        (S2_CB["l"], 2, ttnn.float32),
-        (S2_CB["acc"], 2 * d_t, ttnn.float32),
-        (S2_CB["M"], 1, ttnn.float32),
-        (S2_CB["w"], 1, ttnn.float32),
-        (S2_CB["l_a"], 1, ttnn.float32),
-        (S2_CB["l_b"], 1, ttnn.float32),
-        (S2_CB["acc_a"], d_t, ttnn.float32),
-        (S2_CB["acc_b"], d_t, ttnn.float32),
-        (S2_CB["out"], d_t, ttnn.bfloat16),
-        (S2_CB["inv_l"], 1, ttnn.float32),
-        (S2_CB["acc_sc"], d_t, ttnn.float32),
-        (S2_CB["wscr"], 2, ttnn.bfloat16),
-    ]
-    s2_bytes = sum(n * (FB if dt == ttnn.float32 else TB) for _, n, dt in s2_specs)
-    if s2_bytes > l1_limit:
-        ttnn.deallocate(res1)
-        raise ValueError(f"sdpa_sink: stage-2 CBs {s2_bytes} B exceed device L1 {l1_limit} B")
-
-    coords2, grid2 = _cores_list(dev, kv_heads)
     out2 = ttnn.allocate_tensor_on_device(
         ttnn.Shape([1, 1, 1, heads * head_dim]),
         ttnn.bfloat16,
@@ -314,50 +308,81 @@ def paged_sdpa_sink_decode(
         mc_out,
     )
     io2 = [res1, out2]
-    r2_cta = list(ttnn.TensorAccessorArgs(res1).get_compile_time_args()) + [d_t, splits]
-    w2_cta = list(ttnn.TensorAccessorArgs(out2).get_compile_time_args()) + [gqa, d_t, 1, 0]
-    c2_cta = [d_t, splits]
     p_a2, o2_a = res1.buffer_address(), out2.buffer_address()
-    r2_rta, w2_rta = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
-    for g, c in enumerate(coords2):
-        r2_rta[c.x][c.y] = [p_a2, g]
-        w2_rta[c.x][c.y] = [o2_a, g, 0]
-    utd2 = [ttnn.UnpackToDestMode.Default] * 64
-    for name in ("m", "l", "M", "l_a", "l_b"):
-        utd2[S2_CB[name]] = ttnn.UnpackToDestMode.UnpackToDestFp32
+    k2 = (dev.id(), kv_heads, gqa, d_t, splits, str(res1.memory_config()), str(out2.memory_config()))
+    entry2 = _S2_PROGS.get(k2)
+    if entry2 is None:
+        s2_specs = [
+            (S2_CB["m"], splits, ttnn.float32),
+            (S2_CB["l"], 2, ttnn.float32),
+            (S2_CB["acc"], 2 * d_t, ttnn.float32),
+            (S2_CB["M"], 1, ttnn.float32),
+            (S2_CB["w"], 1, ttnn.float32),
+            (S2_CB["l_a"], 1, ttnn.float32),
+            (S2_CB["l_b"], 1, ttnn.float32),
+            (S2_CB["acc_a"], d_t, ttnn.float32),
+            (S2_CB["acc_b"], d_t, ttnn.float32),
+            (S2_CB["out"], d_t, ttnn.bfloat16),
+            (S2_CB["inv_l"], 1, ttnn.float32),
+            (S2_CB["acc_sc"], d_t, ttnn.float32),
+            (S2_CB["wscr"], 2, ttnn.bfloat16),
+        ]
+        s2_bytes = sum(n * (FB if dt == ttnn.float32 else TB) for _, n, dt in s2_specs)
+        if l1_limit is not None and s2_bytes > l1_limit:
+            ttnn.deallocate(res1)
+            ttnn.deallocate(out2)
+            raise ValueError(f"sdpa_sink: stage-2 CBs {s2_bytes} B exceed device L1 {l1_limit} B")
 
-    k_r2 = ttnn.KernelDescriptor(
-        kernel_source=_source("sdpa_sink_merge_reader.cpp"),
-        source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
-        core_ranges=grid2,
-        compile_time_args=r2_cta,
-        runtime_args=r2_rta,
-        config=ttnn.ReaderConfigDescriptor(),
-    )
-    k_w2 = ttnn.KernelDescriptor(
-        kernel_source=_source("sdpa_sink_writer.cpp"),
-        source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
-        core_ranges=grid2,
-        compile_time_args=w2_cta,
-        runtime_args=w2_rta,
-        config=ttnn.WriterConfigDescriptor(),
-    )
-    ccfg2 = ttnn.ComputeConfigDescriptor(
-        math_fidelity=ttnn.MathFidelity.HiFi4,
-        math_approx_mode=False,
-        fp32_dest_acc_en=True,
-    )
-    ccfg2.unpack_to_dest_mode = utd2
-    k_c2 = ttnn.KernelDescriptor(
-        kernel_source=_source("sdpa_sink_merge_compute.cpp"),
-        source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
-        core_ranges=grid2,
-        compile_time_args=c2_cta,
-        config=ccfg2,
-    )
-    res2 = ttnn.generic_op(
-        io2,
-        ttnn.ProgramDescriptor(kernels=[k_r2, k_w2, k_c2], semaphores=[], cbs=_make_cbs(s2_specs, grid2)),
-    )
+        coords2, grid2 = _cores_list(dev, kv_heads)
+        r2_cta = list(ttnn.TensorAccessorArgs(res1).get_compile_time_args()) + [d_t, splits]
+        w2_cta = list(ttnn.TensorAccessorArgs(out2).get_compile_time_args()) + [gqa, d_t, 1, 0]
+        c2_cta = [d_t, splits]
+        r2_rta, w2_rta = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
+        for g, c in enumerate(coords2):
+            r2_rta[c.x][c.y] = [p_a2, g]
+            w2_rta[c.x][c.y] = [o2_a, g, 0]
+        utd2 = [ttnn.UnpackToDestMode.Default] * 64
+        for name in ("m", "l", "M", "l_a", "l_b"):
+            utd2[S2_CB[name]] = ttnn.UnpackToDestMode.UnpackToDestFp32
+
+        k_r2 = ttnn.KernelDescriptor(
+            kernel_source=_source("sdpa_sink_merge_reader.cpp"),
+            source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+            core_ranges=grid2,
+            compile_time_args=r2_cta,
+            runtime_args=r2_rta,
+            config=ttnn.ReaderConfigDescriptor(),
+        )
+        k_w2 = ttnn.KernelDescriptor(
+            kernel_source=_source("sdpa_sink_writer.cpp"),
+            source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+            core_ranges=grid2,
+            compile_time_args=w2_cta,
+            runtime_args=w2_rta,
+            config=ttnn.WriterConfigDescriptor(),
+        )
+        ccfg2 = ttnn.ComputeConfigDescriptor(
+            math_fidelity=ttnn.MathFidelity.HiFi4,
+            math_approx_mode=False,
+            fp32_dest_acc_en=True,
+        )
+        ccfg2.unpack_to_dest_mode = utd2
+        k_c2 = ttnn.KernelDescriptor(
+            kernel_source=_source("sdpa_sink_merge_compute.cpp"),
+            source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+            core_ranges=grid2,
+            compile_time_args=c2_cta,
+            config=ccfg2,
+        )
+        prog2 = ttnn.ProgramDescriptor(kernels=[k_r2, k_w2, k_c2], semaphores=[], cbs=_make_cbs(s2_specs, grid2))
+        _S2_PROGS[k2] = (prog2, coords2)
+    else:
+        prog2, coords2 = entry2
+        r2_rta, w2_rta = prog2.kernels[0].runtime_args, prog2.kernels[1].runtime_args
+        for c in coords2:
+            r2_rta[c.x][c.y][0] = p_a2
+            w2_rta[c.x][c.y][0] = o2_a
+
+    res2 = ttnn.generic_op(io2, prog2)
     ttnn.deallocate(res1)
     return res2

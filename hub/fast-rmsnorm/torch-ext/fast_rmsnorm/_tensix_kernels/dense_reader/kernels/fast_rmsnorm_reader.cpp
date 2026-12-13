@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Xylolabs
 //
-// Reader of dense_reader/fast_rmsnorm.py: single-row decode RMSNorm over [1, 1, 1, K] BF16 TILE.
+// Reader of dense_reader/fast_rmsnorm.py: single-row decode RMSNorm over [1, 1, 1, K] BF16/FP32 TILE.
 // Splits KT row-0 reads across BRISC (0..KT0-1, NOC0) and NCRISC (KT0..KT-1, NOC1) with zero
 // non-pow2 bank modulo divisions, packs KT0 slices into c_0 (NP0 dense tiles) and this core's
 // n_own slices into c_1 (optional NOUT=1..3 gamma weights in c_2, optional residual in c_8).
@@ -39,12 +39,6 @@ inline uint64_t next_x_addr(uint32_t x_addr, uint32_t& bank, uint32_t& boff) {
     return a;
 }
 
-inline uint32_t f32x2_to_bf16x2(uint32_t a, uint32_t b) {
-    const uint32_t ra = ((a & 0x7F800000u) == 0x7F800000u) ? (a >> 16) : ((a + 0x7FFFu + ((a >> 16) & 1u)) >> 16);
-    const uint32_t rb = ((b & 0x7F800000u) == 0x7F800000u) ? (b >> 16) : ((b + 0x7FFFu + ((b >> 16) & 1u)) >> 16);
-    return (ra & 0xFFFFu) | (rb << 16);
-}
-
 }  // namespace frms
 
 void kernel_main() {
@@ -65,8 +59,9 @@ void kernel_main() {
     constexpr auto w2_args = TensorAccessorArgs<w1_args.next_compile_time_args_offset()>();
 
     constexpr uint32_t cb_pack0 = 0, cb_xown = 1, cb_w = 2, cb_scr = 3, cb_one = 4, cb_res = 8;
-    constexpr uint32_t STRIDE = (!X_FP32 && ONE_READ) ? 576u : 128u;
-    constexpr uint32_t R_OFF = (!X_FP32 && ONE_READ) ? 512u : 64u;
+    constexpr uint32_t STRIDE = X_FP32 ? (ONE_READ ? 1152u : 128u) : (ONE_READ ? 576u : 128u);
+    constexpr uint32_t R_OFF = X_FP32 ? (ONE_READ ? 1024u : 64u) : (ONE_READ ? 512u : 64u);
+    constexpr uint32_t X_CB_TILE = X_FP32 ? frms::FP32_TILE : frms::BF_TILE;
 
     uint32_t a = 0;
     const uint32_t x_addr = get_arg_val<uint32_t>(a++);
@@ -88,7 +83,9 @@ void kernel_main() {
     uint32_t bank = 0, boff = 0;
     for (uint32_t t = 0; t < KT0; ++t) {
         const uint64_t xa = frms::next_x_addr<X_DRAM, X_FP32>(x_addr, bank, boff);
-        if constexpr (X_FP32) {
+        if constexpr (X_FP32 && ONE_READ) {
+            noc_async_read(xa, lscr + t * STRIDE, 1088);
+        } else if constexpr (X_FP32) {
             noc_async_read(xa, lscr + t * STRIDE, 64);
             noc_async_read(xa + 1024u, lscr + t * STRIDE + 64u, 64);
         } else if constexpr (ONE_READ) {
@@ -99,12 +96,14 @@ void kernel_main() {
         }
     }
     if (extra_own > 0) {
-        const auto x_acc = TensorAccessor(x_args, x_addr, X_FP32 ? frms::FP32_TILE : frms::BF_TILE);
+        const auto x_acc = TensorAccessor(x_args, x_addr, X_CB_TILE);
         for (uint32_t i = 0; i < n_own; ++i) {
             const uint32_t t = t0 + i;
             if (t >= KT0) {
                 const uint64_t xa = x_acc.get_noc_addr(t);
-                if constexpr (X_FP32) {
+                if constexpr (X_FP32 && ONE_READ) {
+                    noc_async_read(xa, lxown_scr + i * STRIDE, 1088);
+                } else if constexpr (X_FP32) {
                     noc_async_read(xa, lxown_scr + i * STRIDE, 64);
                     noc_async_read(xa + 1024u, lxown_scr + i * STRIDE + 64u, 64);
                 } else if constexpr (ONE_READ) {
@@ -160,11 +159,11 @@ void kernel_main() {
     const uint64_t z = get_noc_addr(MEM_ZEROS_BASE);
     cb_reserve_back(cb_pack0, NP0);
     const uint32_t lp = get_write_ptr(cb_pack0);
-    frms::zero_bytes(z, lp, NP0 * frms::BF_TILE);
+    frms::zero_bytes(z, lp, NP0 * X_CB_TILE);
 
     cb_reserve_back(cb_xown, nd);
     const uint32_t lx = get_write_ptr(cb_xown);
-    frms::zero_bytes(z, lx, nd * frms::BF_TILE);
+    frms::zero_bytes(z, lx, nd * X_CB_TILE);
 
     uint32_t lw = 0;
     if constexpr (HAS_W) {
@@ -175,10 +174,10 @@ void kernel_main() {
 
     uint32_t lres = 0;
     if constexpr (HAS_RES) {
-        constexpr uint32_t rt = RES_FP32 ? frms::FP32_TILE : frms::BF_TILE;
+        constexpr uint32_t rtb = RES_FP32 ? frms::FP32_TILE : frms::BF_TILE;
         cb_reserve_back(cb_res, nd);
         lres = get_write_ptr(cb_res);
-        frms::zero_bytes(z, lres, nd * rt);
+        frms::zero_bytes(z, lres, nd * rtb);
     }
 
     noc_async_read_barrier();
@@ -189,19 +188,23 @@ void kernel_main() {
         const uint32_t r = t & 31u;
         const uint32_t fl = (r < 16u) ? 0u : 2u;
         const uint32_t fr = r & 15u;
-        const uint32_t off_l = pt * frms::BF_TILE + fl * 512u + fr * 32u;
-        const uint32_t off_r = pt * frms::BF_TILE + (fl + 1u) * 512u + fr * 32u;
         const tt_l1_ptr uint32_t* sl = reinterpret_cast<const tt_l1_ptr uint32_t*>(lscr + t * STRIDE);
         const tt_l1_ptr uint32_t* sr = reinterpret_cast<const tt_l1_ptr uint32_t*>(lscr + t * STRIDE + R_OFF);
-        tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(lp + off_l);
-        tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(lp + off_r);
         if constexpr (X_FP32) {
+            const uint32_t off_l = pt * frms::FP32_TILE + fl * 1024u + fr * 64u;
+            const uint32_t off_r = pt * frms::FP32_TILE + (fl + 1u) * 1024u + fr * 64u;
+            tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(lp + off_l);
+            tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(lp + off_r);
 #pragma GCC unroll 8
-            for (uint32_t q = 0; q < 8; ++q) {
-                dl[q] = frms::f32x2_to_bf16x2(sl[2 * q], sl[2 * q + 1]);
-                dr[q] = frms::f32x2_to_bf16x2(sr[2 * q], sr[2 * q + 1]);
+            for (uint32_t q = 0; q < 16; ++q) {
+                dl[q] = sl[q];
+                dr[q] = sr[q];
             }
         } else {
+            const uint32_t off_l = pt * frms::BF_TILE + fl * 512u + fr * 32u;
+            const uint32_t off_r = pt * frms::BF_TILE + (fl + 1u) * 512u + fr * 32u;
+            tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(lp + off_l);
+            tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(lp + off_r);
 #pragma GCC unroll 8
             for (uint32_t q = 0; q < 8; ++q) {
                 dl[q] = sl[q];
@@ -218,20 +221,24 @@ void kernel_main() {
         const uint32_t r = i & 31u;
         const uint32_t fl = (r < 16u) ? 0u : 2u;
         const uint32_t fr = r & 15u;
-        const uint32_t off_l = dt * frms::BF_TILE + fl * 512u + fr * 32u;
-        const uint32_t off_r = dt * frms::BF_TILE + (fl + 1u) * 512u + fr * 32u;
         const uint32_t src_base = (t < KT0) ? (lscr + t * STRIDE) : (lxown_scr + i * STRIDE);
         const tt_l1_ptr uint32_t* sl = reinterpret_cast<const tt_l1_ptr uint32_t*>(src_base);
         const tt_l1_ptr uint32_t* sr = reinterpret_cast<const tt_l1_ptr uint32_t*>(src_base + R_OFF);
-        tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(lx + off_l);
-        tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(lx + off_r);
         if constexpr (X_FP32) {
+            const uint32_t off_l = dt * frms::FP32_TILE + fl * 1024u + fr * 64u;
+            const uint32_t off_r = dt * frms::FP32_TILE + (fl + 1u) * 1024u + fr * 64u;
+            tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(lx + off_l);
+            tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(lx + off_r);
 #pragma GCC unroll 8
-            for (uint32_t q = 0; q < 8; ++q) {
-                dl[q] = frms::f32x2_to_bf16x2(sl[2 * q], sl[2 * q + 1]);
-                dr[q] = frms::f32x2_to_bf16x2(sr[2 * q], sr[2 * q + 1]);
+            for (uint32_t q = 0; q < 16; ++q) {
+                dl[q] = sl[q];
+                dr[q] = sr[q];
             }
         } else {
+            const uint32_t off_l = dt * frms::BF_TILE + fl * 512u + fr * 32u;
+            const uint32_t off_r = dt * frms::BF_TILE + (fl + 1u) * 512u + fr * 32u;
+            tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(lx + off_l);
+            tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(lx + off_r);
 #pragma GCC unroll 8
             for (uint32_t q = 0; q < 8; ++q) {
                 dl[q] = sl[q];

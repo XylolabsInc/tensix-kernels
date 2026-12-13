@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include "moe_sigmoid_q30.h"
 
 namespace moe_rf {
 
@@ -83,6 +84,40 @@ inline uint64_t recip_q30(uint64_t y) {
         r = (r * e) >> 30;
     }
     return static_cast<uint64_t>(r);
+}
+
+
+// Signed 64-bit saturating add.
+inline int64_t saturating_add(int64_t a, int64_t b) {
+    if (b > 0 && a > INT64_MAX - b) {
+        return INT64_MAX;
+    }
+    if (b < 0 && a < INT64_MIN - b) {
+        return INT64_MIN;
+    }
+    return a + b;
+}
+
+// Tight linear-interpolation bounds of sigmoid(x), x in Q32.32: (lower, upper) in Q2.30.
+inline void sigmoid_bounds(int64_t x, uint32_t& lo, uint32_t& hi) {
+    const int64_t i = (x >> 28) + 256;
+    if (i < 0) {
+        lo = 0;
+        hi = SIG_Q30[0] + 64u;
+    } else if (i >= 512) {
+        lo = SIG_Q30[512] > 64u ? SIG_Q30[512] - 64u : 0u;
+        hi = (1u << 30) + 64u;
+    } else {
+        const uint32_t s0 = SIG_Q30[i];
+        const uint32_t s1 = SIG_Q30[i + 1];
+        const uint32_t frac = static_cast<uint32_t>((static_cast<uint64_t>(x) >> 16) & 0xFFFu);
+        const uint32_t mid = s0 + static_cast<uint32_t>((static_cast<uint64_t>(s1 - s0) * frac) >> 12);
+        constexpr uint32_t MARGIN = 56000u;
+        lo = mid > MARGIN ? (mid - MARGIN) : 0u;
+        hi = mid + MARGIN;
+        if (lo < s0) lo = s0 > 64u ? s0 - 64u : 0u;
+        if (hi > s1 + 64u) hi = s1 + 64u;
+    }
 }
 
 // sigmoid(x) for x in Q32.32 -> Q2.30.
