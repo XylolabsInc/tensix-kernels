@@ -539,7 +539,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/strata-moe/torch-ext/strata_moe/_tensix_kernels/strata/strata_moe.py` | ours |  | 716 | 45 | copy of strata/strata_moe.py (hub/sync.py) |
 | `hub/strata-moe/torch-ext/strata_moe/_tensix_kernels/strata/strata_moe_prefill.py` | ours |  | 285 | 23 | copy of strata/strata_moe_prefill.py (hub/sync.py) |
 | `hub/sync.py` | ours |  | 113 | 3 | writes the Hub projects' copies of the packages |
-| `hub/upload.py` | ours |  | 109 | 6 | bytecode-safe Hugging Face Kernel Hub build and upload helper |
+| `hub/upload.py` | ours |  | 111 | 6 | bytecode-safe Hugging Face Kernel Hub build and upload helper |
 | `int4/README.md` | ours |  | 15 | 0 | documentation |
 | `int4/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
 | `int4/kernels/w4a16_compute.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp` | 68 | 6 | the matmul loop follows tt-metal's `bmm_large_block_zm_fused_bias_activation.cpp` |

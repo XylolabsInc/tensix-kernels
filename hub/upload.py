@@ -207,7 +207,14 @@ def build_project(name: str, out_root: Path, commit: str, org: str = "Xylolabs")
         "kernel-depends": [],
         "backend": {"type": "cpu"},
         "digest": {"algorithm": "sha256", "files": files_digest},
-        "provenance": {"kernel": {"commit": commit, "dirty": False}},
+        "provenance": {
+            "kernel-builder": {
+                "version": "0.20.0-dev0",
+                "commit": "95535fdd47c0fcf0e47a043710864c90ec12d751",
+                "dirty": False,
+            },
+            "kernel": {"commit": commit, "dirty": False},
+        },
     }
     (variant / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 
@@ -216,6 +223,14 @@ def build_project(name: str, out_root: Path, commit: str, org: str = "Xylolabs")
         card.replace("{{ repo_id }}", repo_id).replace("{{ version }}", "1"), encoding="utf-8"
     )
     (dst / ".gitattributes").write_text(GITATTRIBUTES, encoding="utf-8")
+    prune_bytecode(dst)
+    assert_no_bytecode(dst)
+    try:
+        import kernels as _kernels
+
+        _kernels.get_local_kernel(dst / "build", backend="cpu", trust_remote_code=True)
+    except ImportError:
+        pass
     prune_bytecode(dst)
     assert_no_bytecode(dst)
     return dst
