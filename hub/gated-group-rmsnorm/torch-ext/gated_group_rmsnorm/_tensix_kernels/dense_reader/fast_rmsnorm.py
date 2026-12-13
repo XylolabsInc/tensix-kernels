@@ -18,7 +18,7 @@ import ttnn
 from ..common import device as dev_mod  # noqa: E402
 from ..common import source as src_mod  # noqa: E402
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 TILE = dev_mod.TILE
 BF_TILE = 2048
 FP32_TILE = 4096
@@ -44,7 +44,7 @@ def _cb(cores, index, dtype, page_size, pages):
     )
 
 
-def rms_norm(x, weight, eps, *, memory_config=None, out=None, cores=16, residual=None, scalar=1.0, out_dtype=None):
+def rms_norm(x, weight, eps, *, memory_config=None, out=None, cores=None, residual=None, scalar=1.0, out_dtype=None, split_read=True, one_read=None):
     """Single-row decode RMSNorm on [..., 1, K] BF16 TILE interleaved x, optional [1, 1, KT, 32]
     BF16 ROW_MAJOR weight sticks (ops.norm_weight format). Returns BF16 TILE tensor in memory_config."""
     device = x.device()
@@ -59,7 +59,14 @@ def rms_norm(x, weight, eps, *, memory_config=None, out=None, cores=16, residual
         raise ValueError(f"fast_rmsnorm: requires 1 logical row and K % 32 == 0, got {shape}")
 
     kt = k_dim // TILE
-    np_tiles = math.ceil(kt / TILE)
+    use_split = bool(split_read and kt >= 2)
+    kt0 = (kt // 2) if use_split else kt
+    kt1 = kt - kt0
+    np0 = math.ceil(kt0 / TILE)
+    np1 = math.ceil(kt1 / TILE) if kt1 > 0 else 0
+    np_tot = np0 + np1
+    x_dram = x.memory_config().buffer_type == ttnn.BufferType.DRAM
+    use_one_read = (k_dim <= 3072) if one_read is None else bool(one_read)
     has_w = weight is not None
     if has_w:
         if weight.dtype != ttnn.bfloat16 or weight.layout != ttnn.ROW_MAJOR_LAYOUT:
@@ -95,7 +102,8 @@ def rms_norm(x, weight, eps, *, memory_config=None, out=None, cores=16, residual
         )
 
     g = device.compute_with_storage_grid_size()
-    nc = max(1, min(int(cores), kt, g.x * g.y))
+    use_cores = (8 if k_dim <= 3072 else 16) if cores is None else int(cores)
+    nc = max(1, min(use_cores, kt, g.x * g.y))
     coords = [ttnn.CoreCoord(i % g.x, i // g.x) for i in range(nc)]
     base, rem = divmod(kt, nc)
     max_own = base + (1 if rem else 0)
@@ -114,7 +122,10 @@ def rms_norm(x, weight, eps, *, memory_config=None, out=None, cores=16, residual
     key = (
         dev_mod.cache_device_id(device),
         kt,
-        np_tiles,
+        kt0,
+        kt1,
+        int(x_dram),
+        int(use_one_read),
         int(has_w),
         int(has_res),
         int(res_fp32),
@@ -130,37 +141,42 @@ def rms_norm(x, weight, eps, *, memory_config=None, out=None, cores=16, residual
     if prog is None:
         crs = ttnn.CoreRangeSet([ttnn.CoreRange(c, c) for c in coords])
         nd_max = math.ceil(max_own / TILE)
-        scr_bytes = -(-(kt * 128 + (max_own * 64 if has_w else 0) + (max_own * 128 if has_res else 0)) // 64) * 64
+        stride = 576 if use_one_read else 128
+        scr_bytes = -(-((kt0 + max_own) * stride + (max_own * 64 if has_w else 0) + (max_own * 128 if has_res else 0)) // 64) * 64
         cbs = [
-            _cb(crs, 0, ttnn.bfloat16, BF_TILE, np_tiles),
+            _cb(crs, 0, ttnn.bfloat16, BF_TILE, np0),
             _cb(crs, 1, ttnn.bfloat16, BF_TILE, nd_max),
             _cb(crs, 3, ttnn.uint32, scr_bytes, 1),
             _cb(crs, 4, ttnn.bfloat16, BF_TILE, 1),
-            _cb(crs, 5, ttnn.float32, FP32_TILE, np_tiles),
+            _cb(crs, 5, ttnn.float32, FP32_TILE, np_tot),
             _cb(crs, 6, ttnn.float32, FP32_TILE, 1),
             _cb(crs, 7, ttnn.float32, FP32_TILE, 1),
             _cb(crs, 16, out_dtype, out_tb, nd_max),
             _cb(crs, 17, out_dtype, out_tb, max_own),
         ]
+        if kt1 > 0:
+            scr1_bytes = -(-(kt1 * stride) // 64) * 64
+            cbs.append(_cb(crs, 9, ttnn.bfloat16, BF_TILE, np1))
+            cbs.append(_cb(crs, 10, ttnn.uint32, scr1_bytes, 1))
         if has_w:
             cbs.append(_cb(crs, 2, ttnn.bfloat16, BF_TILE, nd_max))
         if has_res:
             cbs.append(_cb(crs, 8, residual.dtype, FP32_TILE if res_fp32 else BF_TILE, nd_max))
 
         ct_r = (
-            [kt, np_tiles, int(has_w), int(has_res), int(res_fp32)]
+            [kt, kt0, np0, int(has_w), int(has_res), int(res_fp32), int(x_dram), int(use_one_read)]
             + list(ttnn.TensorAccessorArgs(x).get_compile_time_args())
             + list(ttnn.TensorAccessorArgs(w_t).get_compile_time_args())
             + list(ttnn.TensorAccessorArgs(res_t).get_compile_time_args())
         )
-        ct_c = [np_tiles, int(has_w), int(has_res), int(has_scalar), int(out_fp32)]
-        ct_w = [int(out_fp32)] + list(ttnn.TensorAccessorArgs(y).get_compile_time_args())
+        ct_c = [np0, np1, int(has_w), int(has_res), int(has_scalar), int(out_fp32)]
+        ct_w = [int(out_fp32), kt0, kt1, np1, int(x_dram), int(use_one_read)] + list(ttnn.TensorAccessorArgs(y).get_compile_time_args())
 
         rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
         for c, (t0, n_own) in zip(coords, splits):
             rd[c.x][c.y] = [x_addr, w_addr, res_addr, t0, n_own]
             cp[c.x][c.y] = [n_own, eps_b, inv_k_b, scalar_b]
-            wr[c.x][c.y] = [y_addr, t0, n_own]
+            wr[c.x][c.y] = [y_addr, t0, n_own, x_addr]
 
         ccfg = ttnn.ComputeConfigDescriptor(
             math_fidelity=ttnn.MathFidelity.HiFi4,
@@ -214,6 +230,7 @@ def rms_norm(x, weight, eps, *, memory_config=None, out=None, cores=16, residual
             rd[c.x][c.y][1] = w_addr
             rd[c.x][c.y][2] = res_addr
             wr[c.x][c.y][0] = y_addr
+            wr[c.x][c.y][3] = x_addr
             cp[c.x][c.y][1] = eps_b
             cp[c.x][c.y][2] = inv_k_b
             cp[c.x][c.y][3] = scalar_b

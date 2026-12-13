@@ -30,7 +30,7 @@ from dense_reader import linear  # noqa: E402
 from lm_head_topk import head_pick, lmhead  # noqa: E402
 from moe import moe8  # noqa: E402
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 TILE = dev_mod.TILE
 BFP4_TILE = 576
 BFP8_TILE = 1088
@@ -42,6 +42,11 @@ TILE_BYTES = {
 }
 
 _PROGRAMS = {}
+
+
+def _num_chips(device):
+    fn = getattr(device, "get_num_devices", None)
+    return int(fn()) if callable(fn) else 1
 
 
 def _source(name):
@@ -128,9 +133,15 @@ def pack_lmhead_subblock(
     if cpb_lcm < 1:
         raise ValueError(f"pack_lmhead_subblock: cpb_lcm must be >= 1, got {cpb_lcm!r}")
 
+    n_chips = _num_chips(device)
+    if n_chips > 1 and vocab % (n_chips * TILE) != 0:
+        raise ValueError(
+            f"pack_lmhead_subblock: vocab={vocab} must be a multiple of n_chips*32={n_chips * TILE} on mesh"
+        )
+    shard_vocab = vocab // n_chips
     banks = dev_mod.resolve_banks(device, banks, max_banks)
     kt = dim // TILE
-    nt_real = math.ceil(vocab / TILE)
+    nt_real = math.ceil(shard_vocab / TILE)
     bank_nt_min = math.ceil(nt_real / banks)
     bank_nsb = math.ceil(math.ceil(bank_nt_min / sbw) / cpb_lcm) * cpb_lcm
     bank_nt = bank_nsb * sbw
@@ -143,19 +154,20 @@ def pack_lmhead_subblock(
 
     bank_t0 = [b * bank_nt for b in range(banks)]
     bank_valid = [max(0, min(bank_nt, nt_real - t0)) for t0 in bank_t0]
-    cpath = Path(cache_path) if cache_path else None
-    data = None
-    if cpath is not None and cpath.is_file() and cpath.stat().st_size == banks * shard_bytes:
-        data = np.fromfile(cpath, dtype=np.uint8).reshape(banks, shard_bytes)
-    if data is None:
-        data = np.zeros((banks, shard_bytes), dtype=np.uint8)
+    rows = shard_bytes // 64
+    grid = dev_mod.bank_grid(banks)
+    spec = ttnn.ShardSpec(grid, (rows, 64), ttnn.ShardOrientation.ROW_MAJOR)
+    mc = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, spec)
+
+    def _pack_one_shard(v_off):
+        arr = np.zeros((banks, shard_bytes), dtype=np.uint8)
         for b in range(banks):
             t0 = bank_t0[b]
             nv = bank_valid[b]
             if nv == 0:
                 continue
-            r0 = t0 * TILE
-            r1 = min(vocab, (t0 + nv) * TILE)
+            r0 = v_off + t0 * TILE
+            r1 = min(v_off + shard_vocab, v_off + (t0 + nv) * TILE)
             sub = torch.zeros((bank_nt * TILE, dim), dtype=torch.bfloat16)
             src = weight_vh[r0:r1] if weight_vh is not None else rows_fn(r0, r1)
             sub[: r1 - r0] = src.to(torch.bfloat16)
@@ -166,28 +178,55 @@ def pack_lmhead_subblock(
                 from dense_reader import fast_linear as _fl
                 tiles = _fl._pack_tiles_nk(sub, dtype).numpy()
             sb_tiles = tiles.reshape(kt, bank_nsb, sbw, tb).transpose(1, 0, 2, 3)
-            data[b] = np.ascontiguousarray(sb_tiles).reshape(-1)
+            arr[b] = np.ascontiguousarray(sb_tiles).reshape(-1)
             del sub, tiles, sb_tiles
-        if cpath is not None:
-            cpath.parent.mkdir(parents=True, exist_ok=True)
-            tmp_p = cpath.with_suffix(cpath.suffix + ".tmp")
-            data.tofile(tmp_p)
-            tmp_p.replace(cpath)
+        return arr
 
-    rows = shard_bytes // 64
-    t = torch.from_numpy(
-        np.ascontiguousarray(data.reshape(banks, rows, 64).transpose(1, 0, 2))
-    ).reshape(rows, banks * 64)
-    grid = dev_mod.bank_grid(banks)
-    spec = ttnn.ShardSpec(grid, (rows, 64), ttnn.ShardOrientation.ROW_MAJOR)
-    mc = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, spec)
-    w_dev = ttnn.from_torch(
-        t.contiguous(), dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=mc
-    )
-    del data, t
+    if n_chips == 1:
+        cpath = Path(cache_path) if cache_path else None
+        data = None
+        if cpath is not None and cpath.is_file() and cpath.stat().st_size == banks * shard_bytes:
+            data = np.fromfile(cpath, dtype=np.uint8).reshape(banks, shard_bytes)
+        if data is None:
+            data = _pack_one_shard(0)
+            if cpath is not None:
+                cpath.parent.mkdir(parents=True, exist_ok=True)
+                tmp_p = cpath.with_suffix(cpath.suffix + ".tmp")
+                data.tofile(tmp_p)
+                tmp_p.replace(cpath)
+        t = torch.from_numpy(
+            np.ascontiguousarray(data.reshape(banks, rows, 64).transpose(1, 0, 2))
+        ).reshape(rows, banks * 64)
+        w_dev = ttnn.from_torch(
+            t.contiguous(), dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=mc
+        )
+        del data, t
+    else:
+        parts = []
+        for rank in range(n_chips):
+            arr = _pack_one_shard(rank * shard_vocab)
+            parts.append(
+                torch.from_numpy(
+                    np.ascontiguousarray(arr.reshape(banks, rows, 64).transpose(1, 0, 2))
+                ).reshape(rows, banks * 64)
+            )
+            del arr
+        stacked = torch.cat(parts, dim=0).contiguous()
+        del parts
+        w_dev = ttnn.from_torch(
+            stacked,
+            dtype=ttnn.uint8,
+            layout=ttnn.ROW_MAJOR_LAYOUT,
+            device=device,
+            memory_config=mc,
+            mesh_mapper=ttnn.ShardTensorToMesh(device, dim=0),
+        )
+        del stacked
     return {
         "w": w_dev,
         "vocab": vocab,
+        "shard_vocab": shard_vocab,
+        "n_chips": n_chips,
         "dim": dim,
         "kt": kt,
         "sbw": sbw,
@@ -417,6 +456,8 @@ class FastDeviceHead:
         self.device = device
         self.packed = packed
         self.vocab = packed["vocab"]
+        self.n_chips = int(packed.get("n_chips", 1))
+        self.shard_vocab = int(packed.get("shard_vocab", self.vocab))
         self.dim = packed["dim"]
         self.k = k
         self.top = top
@@ -437,10 +478,14 @@ class FastDeviceHead:
                 if not 1 <= top <= 32:
                     raise ValueError(f"FastDeviceHead: device_pick requires 1 <= top <= 32, got {top!r}")
                 if rows is not None:
-                    head_pick.check_rows(rows, self.dim, self.vocab)
+                    head_pick.check_rows(rows, self.dim, self.shard_vocab)
                     self.rows_t = rows
                 elif weight is not None:
-                    self.rows_t = head_pick.head_rows(device, weight)
+                    self.rows_t = (
+                        head_pick.head_rows_mesh(device, weight, self.n_chips)
+                        if self.n_chips > 1
+                        else head_pick.head_rows(device, weight)
+                    )
                     self.own_rows = True
                 else:
                     raise ValueError("FastDeviceHead: device_pick=True with rescore=True requires rows or weight")
@@ -470,7 +515,7 @@ class FastDeviceHead:
                     top=self.top,
                     logits=self.logits,
                     out=self.picks.get(1),
-                    valid=self.vocab,
+                    valid=self.shard_vocab,
                     ids_out=ids_out,
                 )
             else:
@@ -478,7 +523,7 @@ class FastDeviceHead:
                     r,
                     1,
                     self.k,
-                    self.vocab,
+                    self.shard_vocab,
                     out=self.picks.get(1),
                     ids_out=ids_out,
                 )
@@ -490,7 +535,11 @@ class FastDeviceHead:
         if rows != 1:
             raise ValueError(f"FastDeviceHead supports rows=1 only, got {rows}")
         if self.device_pick:
-            tok, best, _ = head_pick.tokens(self.picks[1], 1)
+            tok, best, _ = (
+                head_pick.mesh_tokens(self.picks[1], 1, self.shard_vocab)
+                if self.n_chips > 1
+                else head_pick.tokens(self.picks[1], 1)
+            )
             self.miss += int((best != tok).sum())
             return tok
         n_cores = self.packed["banks"] * self.opts["cpb"]
@@ -514,6 +563,13 @@ class FastDeviceHead:
         best = cand_ids[:1]
         self.miss += int((best != tok).sum())
         return tok
+
+    def read_pick(self, pick_t, rows=1):
+        if self.n_chips > 1:
+            tok, _, _ = head_pick.mesh_tokens(pick_t, rows, self.shard_vocab)
+        else:
+            tok, _, _ = head_pick.tokens(pick_t, rows)
+        return [int(t) for t in tok]
 
     def __call__(self, x, rows=1):
         self.logits_topk(x, rows)

@@ -25,12 +25,17 @@ kernels/head_pick_reader.cpp, head_pick_compute.cpp, head_pick_writer.cpp; pick_
 import sys
 from pathlib import Path
 
+import sys
+from pathlib import Path
+
 import torch
 import ttnn
 
+from ..common import device as dev_mod  # noqa: E402
+
 from ..common import source as src  # noqa: E402
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 TILE = 32
 _PROGRAMS = {}
 
@@ -145,6 +150,7 @@ def pick(records, x, rows_t, nrows, k, top=16, logits="bf16", out=None, valid=No
         check_ids_out(ids_out)
     dt_ = ids_out if ids_out is not None else out  # (no ids_out: out's accessor stands in, never written)
     key = (
+        dev_mod.cache_device_id(device),
         ids_out is not None,
         str(dt_.memory_config()),
         nrec,
@@ -290,6 +296,7 @@ def pick_records(records, nrows, k, vocab, tmap=None, out=None, ids_out=None):
     dt_ = ids_out if ids_out is not None else out  # (no ids_out: out's accessor stands in, never written)
     key = (
         "records",
+        dev_mod.cache_device_id(device),
         ids_out is not None,
         str(dt_.memory_config()),
         nrec,
@@ -349,3 +356,70 @@ def tokens(out, nrows):
     """The host's read of pick's output: (tokens [nrows], the device's own best [nrows], valid counts [nrows])."""
     t = ttnn.to_torch(out).reshape(32, 32)[:nrows].to(torch.int64) & 0xFFFFFFFF
     return t[:, 0], t[:, 1], t[:, 2]
+
+
+def tokens_and_keys(out, nrows):
+    """Read (tokens, device_best, valid_counts, order_keys) from one pick output tensor."""
+    t = ttnn.to_torch(out).reshape(32, 32)[:nrows].to(torch.int64) & 0xFFFFFFFF
+    return t[:, 0], t[:, 1], t[:, 2], t[:, 3]
+
+
+def merge_shard_picks(shard_rows, shard_vocab):
+    """Merge per-shard (tokens, best, counts, keys) tuples into global (tokens, best, counts).
+
+    Each shard owns `[r * shard_vocab, (r + 1) * shard_vocab)`. Exact ties select the lowest
+    global token id, matching head_pick_writer.cpp.
+    """
+    n_shards = len(shard_rows)
+    nrows = int(shard_rows[0][0].numel())
+    out_tok = torch.zeros(nrows, dtype=torch.int64)
+    out_best = torch.full((nrows,), 0xFFFFFFFF, dtype=torch.int64)
+    out_cnt = torch.zeros(nrows, dtype=torch.int64)
+    for r_idx in range(nrows):
+        best_key = -1
+        best_gid = 0
+        best_cand = 0xFFFFFFFF
+        total_cnt = 0
+        any_valid = False
+        for rank in range(n_shards):
+            tok_s, cand_s, cnt_s, key_s = shard_rows[rank]
+            cnt = int(cnt_s[r_idx].item())
+            total_cnt += cnt
+            if cnt <= 0:
+                continue
+            k = int(key_s[r_idx].item())
+            gid = rank * shard_vocab + int(tok_s[r_idx].item())
+            cid = rank * shard_vocab + int(cand_s[r_idx].item())
+            if (not any_valid) or (k > best_key) or (k == best_key and gid < best_gid):
+                best_key = k
+                best_gid = gid
+                best_cand = cid
+                any_valid = True
+        out_tok[r_idx] = best_gid if any_valid else 0
+        out_best[r_idx] = best_cand if any_valid else 0xFFFFFFFF
+        out_cnt[r_idx] = total_cnt
+    return out_tok, out_best, out_cnt
+
+
+def mesh_tokens(out, nrows, shard_vocab):
+    """Read and merge a multi-chip pick output tensor across all mesh shards."""
+    shards = ttnn.get_device_tensors(out)
+    rows = [tokens_and_keys(s, nrows) for s in shards]
+    return merge_shard_picks(rows, shard_vocab)
+
+
+def head_rows_mesh(device, weight, n_chips):
+    """Shard [vocab, dim] BF16 head weight across n_chips in DRAM row-major layout."""
+    vocab, dim = int(weight.shape[0]), int(weight.shape[1])
+    if vocab % (n_chips * TILE):
+        raise ValueError(f"head_rows_mesh: vocab={vocab} must be a multiple of {n_chips * TILE}")
+    shard_v = vocab // n_chips
+    w_bf16 = weight.to(torch.bfloat16).contiguous()
+    return ttnn.from_torch(
+        w_bf16,
+        dtype=ttnn.bfloat16,
+        layout=ttnn.ROW_MAJOR_LAYOUT,
+        device=device,
+        memory_config=ttnn.DRAM_MEMORY_CONFIG,
+        mesh_mapper=ttnn.ShardTensorToMesh(device, dim=0),
+    )

@@ -26,7 +26,7 @@ import ttnn
 from ..common import device as dev_mod  # noqa: E402
 from ..common import source as src_mod  # noqa: E402
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 TILE = dev_mod.TILE
 FACE = 16
 BF_TILE = 2048
@@ -335,7 +335,7 @@ def _choose_config(device, packed, m_rows, has_res, out32, cpb, kw, ring, share)
         mt = 1
         if cpb is None:
             cap = min(MAX_DECODE_CPB, max_cpb_hw, bank_nsb)
-            if bank_nsb >= 12 and 4 <= cap and bank_nsb % 4 == 0:
+            if glu and bank_nsb >= 12 and 4 <= cap:
                 cpb = 4
             else:
                 div = [c for c in range(cap, 0, -1) if bank_nsb % c == 0]
@@ -814,7 +814,7 @@ def matmul(
     cpb=None,
     kw=None,
     ring=3,
-    share=0.60,
+    share=0.50,
     max_req=16384,
     xrows=None,
     scale_tensor=None,

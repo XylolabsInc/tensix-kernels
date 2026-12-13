@@ -81,6 +81,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `dense_reader/linear.py` | ours |  | 518 | 9 |  |
 | `dense_reader/tests/test_dense_reader.py` | ours |  | 190 | 8 |  |
 | `dense_reader/tests/test_fast_linear_host.py` | ours |  | 104 | 4 | host-only unit tests for `fast_linear.py` |
+| `dense_reader/tests/test_wave5_host.py` | Original (Xylolabs, Apache-2.0) | Host unit tests for folded GDN head-split planning and multi-chip `FastDeviceHead` sharding. |
 | `dense_reader/tests/test_fast_rmsnorm_host.py` | ours |  | 9 | 1 | host-only unit tests for `fast_rmsnorm.py` |
 | `examples/attention_example.py` | ours |  | 62 | 8 | a runnable example |
 | `examples/dense_reader_example.py` | ours |  | 16 | 3 | a runnable example |
@@ -420,6 +421,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_dnr2_writer.cpp` | ours |  | 57 | 5 | a copy of `moe/kernels/moe_dnr2_writer.cpp` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_dnr_reader.cpp` | ours |  | 57 | 5 | a copy of `moe/kernels/moe_dnr_reader.cpp` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_fast_dn_reader.cpp` | ours |  | 91 | 5 | a copy of `moe/kernels/moe_fast_dn_reader.cpp` (`hub/sync.py`) |
+| `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_fast_dn_compute.cpp` | Original (Xylolabs, Apache-2.0) | Synced from `moe/kernels/moe_fast_dn_compute.cpp` by `hub/sync.py`. |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_fast_dn_writer.cpp` | ours |  | 74 | 6 | a copy of `moe/kernels/moe_fast_dn_writer.cpp` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_fast_gu_compute.cpp` | ours |  | 49 | 7 | a copy of `moe/kernels/moe_fast_gu_compute.cpp` (`hub/sync.py`) |
 | `hub/moe/torch-ext/moe/_tensix_kernels/moe/kernels/moe_fast_gu_reader.cpp` | ours |  | 188 | 13 | a copy of `moe/kernels/moe_fast_gu_reader.cpp` (`hub/sync.py`) |
@@ -589,6 +591,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `moe/kernels/moe_dnr2_writer.cpp` | ours |  | 57 | 5 |  |
 | `moe/kernels/moe_dnr_reader.cpp` | ours |  | 57 | 5 |  |
 | `moe/kernels/moe_fast_dn_reader.cpp` | ours |  | 91 | 5 | TRID-ring + XROWS MoE down projection reader kernel |
+| `moe/kernels/moe_fast_dn_compute.cpp` | Original (Xylolabs, Apache-2.0) | Dedicated `down_fast` compute kernel with optional FP32 residual preload and weighted `down_bias` matmul. |
 | `moe/kernels/moe_fast_dn_writer.cpp` | ours |  | 74 | 6 | TRID-ring MoE down projection writer kernel |
 | `moe/kernels/moe_fast_gu_compute.cpp` | ours |  | 49 | 7 | compact exact-width SiLU SwiGLU MoE gate/up compute kernel |
 | `moe/kernels/moe_fast_gu_reader.cpp` | ours |  | 188 | 13 | TRID-ring + XROWS + compact/split_last MoE gate/up reader kernel |

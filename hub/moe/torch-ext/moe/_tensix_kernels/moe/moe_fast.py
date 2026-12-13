@@ -17,7 +17,7 @@ from ..common import device as dev_mod  # noqa: E402
 from ..common import source as src_mod  # noqa: E402
 from ..moe import moe8  # noqa: E402
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 TILE = dev_mod.TILE
 TB = 576
 BF_TILE = 2048
@@ -297,6 +297,9 @@ def down_fast(
     memory_config=None,
     swap_noc=False,
     compact=False,
+    residual=None,
+    down_bias=None,
+    scores=None,
 ):
     """Bit-exact TRID-ring + XROWS decode down projection consuming P = moe8.pack(...)."""
     device = h.device()
@@ -328,6 +331,28 @@ def down_fast(
     )
     work = moe8._work(device, P)
     use_compact = bool(compact)
+    has_res = residual is not None
+    has_bias = down_bias is not None
+    if has_bias:
+        if scores is None:
+            raise ValueError("down_fast: down_bias requires scores")
+        if down_bias.dtype != ttnn.bfloat16 or down_bias.layout != ttnn.TILE_LAYOUT:
+            raise ValueError(f"down_fast: down_bias must be bf16 TILE, got {down_bias.dtype} {down_bias.layout}")
+        if scores.dtype != ttnn.bfloat16 or scores.layout != ttnn.TILE_LAYOUT:
+            raise ValueError(f"down_fast: scores must be bf16 TILE, got {scores.dtype} {scores.layout}")
+        e_dim = int(down_bias.shape[-2])
+        if e_dim <= 0 or e_dim % TILE != 0:
+            raise ValueError(f"down_fast: down_bias E={e_dim} must be a positive multiple of {TILE}")
+        et = e_dim // TILE
+    else:
+        et = 0
+    if has_res:
+        if residual.dtype != ttnn.bfloat16 or residual.layout != ttnn.TILE_LAYOUT:
+            raise ValueError(f"down_fast: residual must be bf16 TILE, got {residual.dtype} {residual.layout}")
+    nt = H // TILE
+    res_t = residual if has_res else y
+    db_t = down_bias if has_bias else y
+    sc_t = scores if has_bias else ids
 
     key = (
         "dn_fast",
@@ -353,6 +378,12 @@ def down_fast(
         str(h.memory_config()),
         str(ids.memory_config()),
         str(mc),
+        int(has_res),
+        str(residual.memory_config()) if has_res else "",
+        int(has_bias),
+        et,
+        str(down_bias.memory_config()) if has_bias else "",
+        str(scores.memory_config()) if has_bias else "",
     )
     entry = _PROGRAMS.get(key)
     if entry is None:
@@ -381,14 +412,19 @@ def down_fast(
                 if sa != 0:
                     cbs.append(_cb(gcores, 4, w_dtype, tb, wch * kw * nc_grp))
                     cbs.append(_cb(gcores, 10, ttnn.bfloat16, BF_TILE, 1))
-                ct_r = [k, it, kw, nc_grp, int(ids32), int(contig), sa, ring, wch, x_pages, max_req, xrows, tb]
-                for t in (h, ids):
+                if has_res:
+                    cbs.append(_cb(gcores, 8, ttnn.bfloat16, BF_TILE, nc_grp))
+                if has_bias:
+                    cbs.append(_cb(gcores, 6, ttnn.bfloat16, BF_TILE, et))
+                    cbs.append(_cb(gcores, 7, ttnn.bfloat16, BF_TILE, et * nc_grp))
+                ct_r = [k, it, kw, nc_grp, int(ids32), int(contig), sa, ring, wch, x_pages, max_req, xrows, tb, int(has_bias), et]
+                for t in (h, ids, sc_t):
                     ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
-                ct_w = [nc_grp, sa, k, it, kw, int(contig), int(ids32), ring, wch, max_req, tb]
-                for t in (y, ids):
+                ct_w = [nc_grp, sa, k, it, kw, int(contig), int(ids32), ring, wch, max_req, tb, int(has_res), int(has_bias), et, nt]
+                for t in (y, ids, res_t, db_t):
                     ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
                 full = nc_grp > 4
-                ct_c = [k * it, kw, nc_grp, 0, sa, int(full), int(is_kblock)]
+                ct_c = [k * it, kw, nc_grp, 0, sa, int(full), int(is_kblock), int(has_res), int(has_bias), et]
                 rd, wr = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
                 for c, b, j, vc in gitems:
                     b0 = P["dn_cols"][b][0]
@@ -397,11 +433,11 @@ def down_fast(
                     rd[c.x][c.y] = [
                         h.buffer_address(), P["dn"].buffer_address(), ids.buffer_address(),
                         b, coff, ncols, estride, vc,
-                    ]
+                    ] + ([scores.buffer_address()] if has_bias else [])
                     wr[c.x][c.y] = [
                         y.buffer_address(), b0 + c0, ncols, P["dn"].buffer_address(),
                         ids.buffer_address(), b, coff, estride, vc,
-                    ]
+                    ] + ([residual.buffer_address()] if has_res else []) + ([down_bias.buffer_address()] if has_bias else [])
                 r_idx = len(kernels)
                 w_idx = r_idx + 1
                 kernels.extend(
@@ -423,7 +459,7 @@ def down_fast(
                             config=ttnn.ReaderConfigDescriptor() if swap_noc else ttnn.WriterConfigDescriptor(),
                         ),
                         ttnn.KernelDescriptor(
-                            kernel_source=moe8.source("moe_dn_compute.cpp"),
+                            kernel_source=_source("moe_fast_dn_compute.cpp"),
                             source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
                             core_ranges=gcores,
                             compile_time_args=ct_c,
@@ -451,15 +487,20 @@ def down_fast(
             if sa != 0:
                 cbs.append(_cb(cores, 4, w_dtype, tb, wch * kw * ncmax))
                 cbs.append(_cb(cores, 10, ttnn.bfloat16, BF_TILE, 1))
+            if has_res:
+                cbs.append(_cb(cores, 8, ttnn.bfloat16, BF_TILE, ncmax))
+            if has_bias:
+                cbs.append(_cb(cores, 6, ttnn.bfloat16, BF_TILE, et))
+                cbs.append(_cb(cores, 7, ttnn.bfloat16, BF_TILE, et * ncmax))
 
-            ct_r = [k, it, kw, ncmax, int(ids32), int(contig), sa, ring, wch, x_pages, max_req, xrows, tb]
-            for t in (h, ids):
+            ct_r = [k, it, kw, ncmax, int(ids32), int(contig), sa, ring, wch, x_pages, max_req, xrows, tb, int(has_bias), et]
+            for t in (h, ids, sc_t):
                 ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
-            ct_w = [ncmax, sa, k, it, kw, int(contig), int(ids32), ring, wch, max_req, tb]
-            for t in (y, ids):
+            ct_w = [ncmax, sa, k, it, kw, int(contig), int(ids32), ring, wch, max_req, tb, int(has_res), int(has_bias), et, nt]
+            for t in (y, ids, res_t, db_t):
                 ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
             full = ncmax > 4
-            ct_c = [k * it, kw, ncmax, 0, sa, int(full), int(is_kblock)]
+            ct_c = [k * it, kw, ncmax, 0, sa, int(full), int(is_kblock), int(has_res), int(has_bias), et]
 
             rd, wr = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
             for (c, b, j), vc in zip(work, vcs):
@@ -469,11 +510,11 @@ def down_fast(
                 rd[c.x][c.y] = [
                     h.buffer_address(), P["dn"].buffer_address(), ids.buffer_address(),
                     b, coff, ncols, estride, vc,
-                ]
+                ] + ([scores.buffer_address()] if has_bias else [])
                 wr[c.x][c.y] = [
                     y.buffer_address(), b0 + c0, ncols, P["dn"].buffer_address(),
                     ids.buffer_address(), b, coff, estride, vc,
-                ]
+                ] + ([residual.buffer_address()] if has_res else []) + ([down_bias.buffer_address()] if has_bias else [])
 
             pdesc = ttnn.ProgramDescriptor(
                 kernels=[
@@ -494,7 +535,7 @@ def down_fast(
                         config=ttnn.ReaderConfigDescriptor() if swap_noc else ttnn.WriterConfigDescriptor(),
                     ),
                     ttnn.KernelDescriptor(
-                        kernel_source=moe8.source("moe_dn_compute.cpp"),
+                        kernel_source=_source("moe_fast_dn_compute.cpp"),
                         source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
                         core_ranges=cores,
                         compile_time_args=ct_c,
@@ -518,6 +559,9 @@ def down_fast(
         dn_addr = P["dn"].buffer_address()
         ids_addr = ids.buffer_address()
         y_addr = y.buffer_address()
+        res_addr = residual.buffer_address() if has_res else 0
+        db_addr = down_bias.buffer_address() if has_bias else 0
+        sc_addr = scores.buffer_address() if has_bias else 0
         for r_idx, w_idx, gcoords in grp_meta:
             rd, wr = pdesc.kernels[r_idx].runtime_args, pdesc.kernels[w_idx].runtime_args
             for c in gcoords:
@@ -525,10 +569,24 @@ def down_fast(
                 r_args[0] = h_addr
                 r_args[1] = dn_addr
                 r_args[2] = ids_addr
+                if has_bias:
+                    r_args[8] = sc_addr
                 w_args = wr[c.x][c.y]
                 w_args[0] = y_addr
                 w_args[3] = dn_addr
                 w_args[4] = ids_addr
+                wi = 9
+                if has_res:
+                    w_args[wi] = res_addr
+                    wi += 1
+                if has_bias:
+                    w_args[wi] = db_addr
 
-    ttnn.generic_op([h, P["dn"], ids, y], entry[0])
+    ios = [h, P["dn"], ids, y]
+    if has_res:
+        ios.append(residual)
+    if has_bias:
+        ios.append(down_bias)
+        ios.append(scores)
+    ttnn.generic_op(ios, entry[0])
     return y

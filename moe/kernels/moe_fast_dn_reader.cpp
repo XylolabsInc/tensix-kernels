@@ -3,7 +3,8 @@
 //
 // Reader of moe/moe_fast.py's TRID-ring down_fast kernel: streams h activations (with optional
 // XROWS=1 row-0-only reads into a pre-zeroed ring buffer) alongside a continuous TRID-ring
-// stream of moe8.pack() BFP4_b down weights across all k chosen experts.
+// stream of moe8.pack() down weights across all k chosen experts. Optional HAS_BIAS packs the
+// k expert scores into ET sparse BF16 row-0 tiles (cb_bscale) for fused weighted down_bias.
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
@@ -55,8 +56,11 @@ void kernel_main() {
     constexpr uint32_t MAX_REQ = get_compile_time_arg_val(10);
     constexpr uint32_t XROWS = get_compile_time_arg_val(11);
     constexpr uint32_t TB = get_compile_time_arg_val(12);
-    constexpr auto h_args = TensorAccessorArgs<13>();
+    constexpr bool HAS_BIAS = get_compile_time_arg_val(13) != 0;
+    constexpr uint32_t ET = get_compile_time_arg_val(14);
+    constexpr auto h_args = TensorAccessorArgs<15>();
     constexpr auto i_args = TensorAccessorArgs<h_args.next_compile_time_args_offset()>();
+    constexpr auto s_args = TensorAccessorArgs<i_args.next_compile_time_args_offset()>();
 
     constexpr uint32_t CH_PER_E = IT / KW;
     constexpr uint32_t G_TOT = K * CH_PER_E;
@@ -67,7 +71,7 @@ void kernel_main() {
     constexpr uint32_t TID0 = 1;
     static_assert(IT % KW == 0 && K <= 16 && RING >= 1 && RING <= 4 && WCH >= RING + 1, "moe_fast_dn reader");
 
-    constexpr uint32_t cb_x = 0, cb_w = 1, cb_scr = 9;
+    constexpr uint32_t cb_x = 0, cb_w = 1, cb_bscale = 6, cb_scr = 9;
 
     uint32_t a = 0;
     const uint32_t h_addr = get_arg_val<uint32_t>(a++);
@@ -78,6 +82,7 @@ void kernel_main() {
     const uint32_t ncols = get_arg_val<uint32_t>(a++);
     const uint32_t estride = get_arg_val<uint32_t>(a++);
     const uint32_t vc = get_arg_val<uint32_t>(a++);
+    const uint32_t scores_addr = HAS_BIAS ? get_arg_val<uint32_t>(a++) : 0;
 
     const auto h_acc = TensorAccessor(h_args, h_addr, mfast::BF_TILE);
     const auto i_acc = TensorAccessor(i_args, ids_addr, 64);
@@ -86,14 +91,36 @@ void kernel_main() {
     cb_reserve_back(cb_scr, 1);
     const uint32_t scr = get_write_ptr(cb_scr);
     noc_async_read(i_acc.get_noc_addr(0), scr, 64);
+    uint32_t lbsc = 0;
+    if constexpr (HAS_BIAS) {
+        const auto s_acc = TensorAccessor(s_args, scores_addr, 64);
+        noc_async_read(s_acc.get_noc_addr(0), scr + 64, 64);
+        cb_reserve_back(cb_bscale, ET);
+        lbsc = get_write_ptr(cb_bscale);
+        mfast::zero_bytes(z, lbsc, ET * mfast::BF_TILE);
+    }
     const uint32_t x_base = get_write_ptr(cb_x);
     if constexpr (XROWS > 0) {
         mfast::zero_bytes(z, x_base, X_BYTES);
     }
     noc_async_read_barrier();
+    invalidate_l1_cache();
 
     volatile tt_l1_ptr uint16_t* ids16 = reinterpret_cast<volatile tt_l1_ptr uint16_t*>(scr);
     volatile tt_l1_ptr uint32_t* ids32 = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(scr);
+
+    if constexpr (HAS_BIAS) {
+        volatile tt_l1_ptr uint16_t* sc16 = reinterpret_cast<volatile tt_l1_ptr uint16_t*>(scr + 64);
+        for (uint32_t s = 0; s < K; ++s) {
+            const uint32_t e = IDS32 ? ids32[s] : ids16[s];
+            const uint32_t et = e >> 5;
+            const uint32_t col = e & 31u;
+            const uint32_t off = ((col >= 16u) ? 512u : 0u) + (col & 15u) * 2u;
+            *reinterpret_cast<tt_l1_ptr uint16_t*>(lbsc + et * mfast::BF_TILE + off) = sc16[s];
+        }
+        asm volatile("fence" ::: "memory");
+        cb_push_back(cb_bscale, ET);
+    }
 
     const uint32_t w_base = get_write_ptr(cb_w);
     uint32_t ring_n = 0;

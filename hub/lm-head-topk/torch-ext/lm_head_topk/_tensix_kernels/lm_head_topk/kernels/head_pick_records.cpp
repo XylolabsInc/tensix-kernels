@@ -110,6 +110,7 @@ void kernel_main() {
         o[0] = tok;
         o[1] = best;
         o[2] = n;
+        o[3] = n > 0 ? best_rank : 0;
         noc_async_write(stg + r * 128, oa.get_noc_addr(r), 128);
     }
     noc_async_write_barrier();
@@ -118,6 +119,7 @@ void kernel_main() {
         volatile tt_l1_ptr uint32_t* o = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(stg);
         o[1] = 0;
         o[2] = 0;
+        o[3] = 0;
         noc_async_write(stg, da.get_noc_addr(0), 32);
         noc_async_write_barrier();
     }

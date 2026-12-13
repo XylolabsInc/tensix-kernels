@@ -106,7 +106,8 @@ void kernel_main() {
     zero(get_write_ptr(cb_v), Vt * tx);
     zero(stage, Vt * to);
 #ifdef GDN_FOLD
-    const uint32_t G = HV / H, f_nk = nh / G, f_nc = f_nk * 2 * Kt + nh * Vt;
+    const uint32_t G = HV / H, f_nk = (nh >= G) ? (nh / G) : 1, f_nc = f_nk * 2 * Kt + nh * Vt;
+    const bool write_qk = (nh >= G) || (((h0 % HV) % G) == 0);
     constexpr uint32_t sx = SPAN * 2;  // the conv's tensors are bf16
     auto page_of = [&](uint32_t c) -> uint32_t {
         uint32_t b, col;
@@ -174,17 +175,23 @@ void kernel_main() {
         }
         noc_async_read_barrier();
         for (uint32_t c = 0; c < f_nc; c++) {
+            if (!write_qk && c < f_nk * 2 * Kt) {
+                continue;
+            }
             noc_async_write_page(page_of(c), wb_acc, rb + o_win + c * 2048);
         }
     }
 #endif
     for (uint32_t c = 0; c < f_nc; c++) {
+        if (!write_qk && c < f_nk * 2 * Kt) {
+            continue;
+        }
         // rows 0..2 <- window rows R .. R + 2 (the conv state's rows R.., then x's rows), in increasing order, in place
-        volatile tt_l1_ptr uint32_t* s = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(rb + o_cs + c * sx);
-        volatile tt_l1_ptr uint32_t* x = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(rb + o_x + c * sx);
+        uint32_t* s = reinterpret_cast<uint32_t*>(rb + o_cs + c * sx);
+        uint32_t* x = reinterpret_cast<uint32_t*>(rb + o_x + c * sx);
         for (uint32_t r = 0; r < 3; r++) {
             const uint32_t w = R + r;
-            volatile tt_l1_ptr uint32_t* from = (w < 3) ? s : x;
+            uint32_t* from = (w < 3) ? s : x;
             const uint32_t fr = (w < 3) ? w : w - 3;
             for (uint32_t k = 0; k < 8; k++) {
                 s[at(r, 0) / 2 + k] = from[at(fr, 0) / 2 + k];

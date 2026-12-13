@@ -136,8 +136,25 @@ fast_fallbacks = 0
 SPAN = 320  # elements of a tile the fast path reads: face 0 and rows 0..3 of face 1 (rows 0..3 in their places)
 
 
-def _plan(device, BH, G, fold):
-    return _fold_cores(device, BH, G) if fold else head_cores(device, BH)
+def _fold_split_enabled():
+    return os.environ.get("GDN_FOLD_SPLIT", "1") != "0"
+
+
+def _fold_cores_split(device, BH):
+    """Assign one value head per core in row-major order across the compute grid."""
+    g = device.compute_with_storage_grid_size()
+    return [(ttnn.CoreCoord(i % g.x, i // g.x), i, 1) for i in range(BH)]
+
+
+def _can_split_fold(device, BH, G, kt, vt):
+    g = device.compute_with_storage_grid_size()
+    return _fold_split_enabled() and G > 1 and BH <= g.x * g.y and (2 * kt + vt) <= TILE
+
+
+def _plan(device, BH, G, fold, split_fold=False):
+    if fold:
+        return _fold_cores_split(device, BH) if split_fold else _fold_cores(device, BH, G)
+    return head_cores(device, BH)
 
 
 def fast_takes(device, B, R, H, HV, K, V, state_dtype, mode="gdn", conv=False):
@@ -269,16 +286,22 @@ def _fold_chans(plan, H, HV, kt, vt, cols):
     G = HV // H
     out = []
     for _, h0, nh in plan:
-        if h0 % G or nh % G:
-            raise ValueError(
-                f"gdn_verify conv fold: heads {h0}..{h0 + nh - 1} split a key head ({G} value heads)"
-            )
-        ch = []
-        for ik in range(nh // G):
-            hk = ((h0 + ik * G) % HV) // G
-            ch += [cols[0] + hk * kt + t for t in range(kt)] + [
+        if nh == 1 and G > 1:
+            hk = (h0 % HV) // G
+            ch = [cols[0] + hk * kt + t for t in range(kt)] + [
                 cols[1] + hk * kt + t for t in range(kt)
             ]
+        else:
+            if h0 % G or nh % G:
+                raise ValueError(
+                    f"gdn_verify conv fold: heads {h0}..{h0 + nh - 1} split a key head ({G} value heads)"
+                )
+            ch = []
+            for ik in range(nh // G):
+                hk = ((h0 + ik * G) % HV) // G
+                ch += [cols[0] + hk * kt + t for t in range(kt)] + [
+                    cols[1] + hk * kt + t for t in range(kt)
+                ]
         for hl in range(nh):
             hv = (h0 + hl) % HV
             ch += [cols[2] + hv * vt + t for t in range(vt)]
@@ -621,19 +644,22 @@ def gated_delta_verify(
         )
     if gnorm:  # the reader lands the weight's tiles in rbuf together, before the gather
         assert vt * tile_bytes(norm_weight.dtype) <= rbuf, "gdn_verify: rbuf too small for w"
+    fast_plan = None
     if take:
         fold = conv is not None
-        plan = _plan(device, BH, HV // H, fold)
+        split_fold = fold and _can_split_fold(device, BH, HV // H, kt, vt)
+        fast_plan = _plan(device, BH, HV // H, fold, split_fold=split_fold)
+        eff_ring = min(state_ring, max(n for _, _, n in fast_plan))
         align = int(ttnn.get_dram_alignment())
         assert (SPAN * 2) % align == 0 and align & (align - 1) == 0, f"gdn_verify: DRAM alignment {align}"
         esz = {ttnn.bfloat16: 2, ttnn.float32: 4}
         fast_off, fast_rbuf = _fast_layout(
-            plan, H, HV, kt, vt, R, a_col, b_col, _pitch(a), _pitch(b), fold, fold and conv[3] is not None, gnorm,
+            fast_plan, H, HV, kt, vt, R, a_col, b_col, _pitch(a), _pitch(b), fold, fold and conv[3] is not None, gnorm,
             esz[x.dtype], esz[a.dtype], esz[b.dtype], esz[fmt["gg"]], esz[norm_weight.dtype] if gnorm else 2,
             esz[out_dtype], align,
         )
         ftiles, ffmt = dict(tiles), dict(fmt)
-        ftiles["S0"] = state_ring * kv
+        ftiles["S0"] = eff_ring * kv
         ftiles["rbuf"] = -(-fast_rbuf // tile_bytes(ttnn.float32))
         if fold:
             ftiles["qg"] = max(kt, -(-(3 + R) // kt) * kt)
@@ -654,7 +680,11 @@ def gated_delta_verify(
     )
     ones = _ones(device)
     fold = conv is not None
-    plan = _fold_cores(device, BH, HV // H) if fold else head_cores(device, BH)
+    if take and fast_plan is not None:
+        plan = fast_plan
+        state_ring = eff_ring
+    else:
+        plan = _fold_cores(device, BH, HV // H) if fold else head_cores(device, BH)
     if fold:
         fx = _fold_plan(
             x, conv, plan, H, HV, kt, vt, R, cols, ssm, tiles, fmt, rbuf, out_dtype, gnorm

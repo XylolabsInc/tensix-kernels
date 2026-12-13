@@ -2,9 +2,9 @@
 // Copyright 2026 Xylolabs
 //
 // Reader of dense_reader/fast_rmsnorm.py: single-row decode RMSNorm over [1, 1, 1, K] BF16 TILE.
-// Issues 64-byte-aligned row-0 reads first so NOC latency overlaps CB setup, packs all KT row-0
-// slices into NP = ceil(KT / 32) dense tiles in c_0, and packs this core's n_own rows into
-// ND = ceil(n_own / 32) dense tiles in c_1 (optional gamma in c_2, optional residual in c_8).
+// Splits KT row-0 reads across BRISC (0..KT0-1, NOC0) and NCRISC (KT0..KT-1, NOC1) with zero
+// non-pow2 bank modulo divisions, packs KT0 slices into c_0 (NP0 dense tiles) and this core's
+// n_own slices into c_1 (optional gamma in c_2, optional residual in c_8).
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
@@ -21,19 +21,41 @@ inline void zero_bytes(uint64_t z, uint32_t dst, uint32_t bytes) {
     }
 }
 
+template <bool X_DRAM>
+inline uint64_t next_x_addr(uint32_t x_addr, uint32_t& bank, uint32_t& boff) {
+    const uint64_t a = get_noc_addr_from_bank_id<X_DRAM>(bank, x_addr + boff);
+    if constexpr (X_DRAM) {
+        if (++bank == NUM_DRAM_BANKS) {
+            bank = 0;
+            boff += BF_TILE;
+        }
+    } else {
+        if (++bank == NUM_L1_BANKS) {
+            bank = 0;
+            boff += BF_TILE;
+        }
+    }
+    return a;
+}
+
 }  // namespace frms
 
 void kernel_main() {
     constexpr uint32_t KT = get_compile_time_arg_val(0);
-    constexpr uint32_t NP = get_compile_time_arg_val(1);
-    constexpr bool HAS_W = get_compile_time_arg_val(2) != 0;
-    constexpr bool HAS_RES = get_compile_time_arg_val(3) != 0;
-    constexpr bool RES_FP32 = get_compile_time_arg_val(4) != 0;
-    constexpr auto x_args = TensorAccessorArgs<5>();
+    constexpr uint32_t KT0 = get_compile_time_arg_val(1);
+    constexpr uint32_t NP0 = get_compile_time_arg_val(2);
+    constexpr bool HAS_W = get_compile_time_arg_val(3) != 0;
+    constexpr bool HAS_RES = get_compile_time_arg_val(4) != 0;
+    constexpr bool RES_FP32 = get_compile_time_arg_val(5) != 0;
+    constexpr bool X_DRAM = get_compile_time_arg_val(6) != 0;
+    constexpr bool ONE_READ = get_compile_time_arg_val(7) != 0;
+    constexpr auto x_args = TensorAccessorArgs<8>();
     constexpr auto w_args = TensorAccessorArgs<x_args.next_compile_time_args_offset()>();
     constexpr auto res_args = TensorAccessorArgs<w_args.next_compile_time_args_offset()>();
 
-    constexpr uint32_t cb_pack = 0, cb_xown = 1, cb_w = 2, cb_scr = 3, cb_one = 4, cb_res = 8;
+    constexpr uint32_t cb_pack0 = 0, cb_xown = 1, cb_w = 2, cb_scr = 3, cb_one = 4, cb_res = 8;
+    constexpr uint32_t STRIDE = ONE_READ ? 576u : 128u;
+    constexpr uint32_t R_OFF = ONE_READ ? 512u : 64u;
 
     uint32_t a = 0;
     const uint32_t x_addr = get_arg_val<uint32_t>(a++);
@@ -43,17 +65,37 @@ void kernel_main() {
     const uint32_t n_own = get_arg_val<uint32_t>(a++);
     const uint32_t nd = (n_own + 31u) >> 5;
 
-    // 1. Issue all input reads into c_3 immediately so NOC traffic overlaps CB zeroing & ones fill.
     cb_reserve_back(cb_scr, 1);
     const uint32_t lscr = get_write_ptr(cb_scr);
-    const uint32_t lwscr = lscr + KT * 128u;
+    const uint32_t lxown_scr = lscr + KT0 * STRIDE;
+    const uint32_t extra_own = (t0 + n_own > KT0) ? n_own : 0u;
+    const uint32_t lwscr = lxown_scr + extra_own * STRIDE;
     const uint32_t lrscr = lwscr + (HAS_W ? n_own * 64u : 0u);
 
-    const auto x_acc = TensorAccessor(x_args, x_addr, frms::BF_TILE);
-    for (uint32_t t = 0; t < KT; ++t) {
-        const uint64_t xa = x_acc.get_noc_addr(t);
-        noc_async_read(xa, lscr + t * 128u, 32);
-        noc_async_read(xa + 512u, lscr + t * 128u + 64u, 32);
+    uint32_t bank = 0, boff = 0;
+    for (uint32_t t = 0; t < KT0; ++t) {
+        const uint64_t xa = frms::next_x_addr<X_DRAM>(x_addr, bank, boff);
+        if constexpr (ONE_READ) {
+            noc_async_read(xa, lscr + t * STRIDE, 544);
+        } else {
+            noc_async_read(xa, lscr + t * STRIDE, 32);
+            noc_async_read(xa + 512u, lscr + t * STRIDE + 64u, 32);
+        }
+    }
+    if (extra_own > 0) {
+        const auto x_acc = TensorAccessor(x_args, x_addr, frms::BF_TILE);
+        for (uint32_t i = 0; i < n_own; ++i) {
+            const uint32_t t = t0 + i;
+            if (t >= KT0) {
+                const uint64_t xa = x_acc.get_noc_addr(t);
+                if constexpr (ONE_READ) {
+                    noc_async_read(xa, lxown_scr + i * STRIDE, 544);
+                } else {
+                    noc_async_read(xa, lxown_scr + i * STRIDE, 32);
+                    noc_async_read(xa + 512u, lxown_scr + i * STRIDE + 64u, 32);
+                }
+            }
+        }
     }
     if constexpr (HAS_W) {
         const auto w_acc = TensorAccessor(w_args, w_addr, 64);
@@ -73,18 +115,19 @@ void kernel_main() {
         }
     }
 
-    // 2. While reads are in flight, build ones tile in c_4 and zero the compact dense CBs.
+    // Build ones tile and zero compact CBs while NOC reads are in flight.
     cb_reserve_back(cb_one, 1);
-    volatile tt_l1_ptr uint32_t* op = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(get_write_ptr(cb_one));
+    tt_l1_ptr uint32_t* op = reinterpret_cast<tt_l1_ptr uint32_t*>(get_write_ptr(cb_one));
     for (uint32_t i = 0; i < 512; ++i) {
         op[i] = 0x3F803F80u;
     }
+    asm volatile("fence" ::: "memory");
     cb_push_back(cb_one, 1);
 
     const uint64_t z = get_noc_addr(MEM_ZEROS_BASE);
-    cb_reserve_back(cb_pack, NP);
-    const uint32_t lp = get_write_ptr(cb_pack);
-    frms::zero_bytes(z, lp, NP * frms::BF_TILE);
+    cb_reserve_back(cb_pack0, NP0);
+    const uint32_t lp = get_write_ptr(cb_pack0);
+    frms::zero_bytes(z, lp, NP0 * frms::BF_TILE);
 
     cb_reserve_back(cb_xown, nd);
     const uint32_t lx = get_write_ptr(cb_xown);
@@ -108,16 +151,15 @@ void kernel_main() {
     noc_async_read_barrier();
     invalidate_l1_cache();
 
-    // 3. Pack KT row-0 slices into c_0 (NP dense tiles) for reduction.
-    for (uint32_t t = 0; t < KT; ++t) {
+    for (uint32_t t = 0; t < KT0; ++t) {
         const uint32_t pt = t >> 5;
         const uint32_t r = t & 31u;
         const uint32_t fl = (r < 16u) ? 0u : 2u;
         const uint32_t fr = r & 15u;
         const uint32_t off_l = pt * frms::BF_TILE + fl * 512u + fr * 32u;
         const uint32_t off_r = pt * frms::BF_TILE + (fl + 1u) * 512u + fr * 32u;
-        const tt_l1_ptr uint32_t* sl = reinterpret_cast<const tt_l1_ptr uint32_t*>(lscr + t * 128u);
-        const tt_l1_ptr uint32_t* sr = reinterpret_cast<const tt_l1_ptr uint32_t*>(lscr + t * 128u + 64u);
+        const tt_l1_ptr uint32_t* sl = reinterpret_cast<const tt_l1_ptr uint32_t*>(lscr + t * STRIDE);
+        const tt_l1_ptr uint32_t* sr = reinterpret_cast<const tt_l1_ptr uint32_t*>(lscr + t * STRIDE + R_OFF);
         tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(lp + off_l);
         tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(lp + off_r);
 #pragma GCC unroll 8
@@ -127,9 +169,8 @@ void kernel_main() {
         }
     }
     asm volatile("fence" ::: "memory");
-    cb_push_back(cb_pack, NP);
+    cb_push_back(cb_pack0, NP0);
 
-    // 4. Pack this core's n_own rows into ND dense tiles in c_1 (and c_2 / c_8).
     for (uint32_t i = 0; i < n_own; ++i) {
         const uint32_t t = t0 + i;
         const uint32_t dt = i >> 5;
@@ -138,8 +179,9 @@ void kernel_main() {
         const uint32_t fr = r & 15u;
         const uint32_t off_l = dt * frms::BF_TILE + fl * 512u + fr * 32u;
         const uint32_t off_r = dt * frms::BF_TILE + (fl + 1u) * 512u + fr * 32u;
-        const tt_l1_ptr uint32_t* sl = reinterpret_cast<const tt_l1_ptr uint32_t*>(lscr + t * 128u);
-        const tt_l1_ptr uint32_t* sr = reinterpret_cast<const tt_l1_ptr uint32_t*>(lscr + t * 128u + 64u);
+        const uint32_t src_base = (t < KT0) ? (lscr + t * STRIDE) : (lxown_scr + i * STRIDE);
+        const tt_l1_ptr uint32_t* sl = reinterpret_cast<const tt_l1_ptr uint32_t*>(src_base);
+        const tt_l1_ptr uint32_t* sr = reinterpret_cast<const tt_l1_ptr uint32_t*>(src_base + R_OFF);
         tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(lx + off_l);
         tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(lx + off_r);
 #pragma GCC unroll 8

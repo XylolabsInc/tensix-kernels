@@ -218,7 +218,7 @@ void kernel_main() {
 
     // ---- batch 2: x's spans (FOLD: the fused projection's channel tiles and the packed taps) ------------------------
 #ifdef GDN_FOLD
-    const uint32_t f_nk = nh / G;                 // key heads on this core (all their value heads are here)
+    const uint32_t f_nk = (nh >= G) ? (nh / G) : 1;  // key heads on this core (1 when split to one value head a core)
     const uint32_t f_nc = f_nk * 2 * Kt + nh * Vt;  // channel tiles: per key head q's Kt then k's Kt; then v's
     auto chan = [&](uint32_t c, uint32_t& b, uint32_t& col) {
         if (c < f_nk * 2 * Kt) {

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Xylolabs
 //
-// Writer of dense_reader/fast_rmsnorm.py: zeroes staging tiles in c_17 while compute runs,
-// then unpacks this core's n_own rows from ND dense output tiles in c_16 and writes to y.
+// Writer of dense_reader/fast_rmsnorm.py: when KT1 > 0, reads the second half [KT0..KT-1] of x
+// on NOC1 in parallel with the reader (NOC0) and packs it into c_9 (NP1 dense tiles), zeroes
+// staging tiles in c_17 while compute runs, then unpacks and writes this core's n_own tiles to y.
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
@@ -19,25 +20,92 @@ inline void zero_bytes(uint64_t z, uint32_t dst, uint32_t bytes) {
     }
 }
 
+template <bool X_DRAM>
+inline uint64_t next_x_addr(uint32_t x_addr, uint32_t& bank, uint32_t& boff) {
+    const uint64_t a = get_noc_addr_from_bank_id<X_DRAM>(bank, x_addr + boff);
+    if constexpr (X_DRAM) {
+        if (++bank == NUM_DRAM_BANKS) {
+            bank = 0;
+            boff += BF_TILE;
+        }
+    } else {
+        if (++bank == NUM_L1_BANKS) {
+            bank = 0;
+            boff += BF_TILE;
+        }
+    }
+    return a;
+}
+
 }  // namespace frms_w
 
 void kernel_main() {
     constexpr bool OUT_FP32 = get_compile_time_arg_val(0) != 0;
-    constexpr auto y_args = TensorAccessorArgs<1>();
-    constexpr uint32_t cb_out = 16, cb_wscr = 17;
+    constexpr uint32_t KT0 = get_compile_time_arg_val(1);
+    constexpr uint32_t KT1 = get_compile_time_arg_val(2);
+    constexpr uint32_t NP1 = get_compile_time_arg_val(3);
+    constexpr bool X_DRAM = get_compile_time_arg_val(4) != 0;
+    constexpr bool ONE_READ = get_compile_time_arg_val(5) != 0;
+    constexpr auto y_args = TensorAccessorArgs<6>();
+    constexpr uint32_t cb_pack1 = 9, cb_wscr1 = 10, cb_out = 16, cb_wscr = 17;
+    constexpr uint32_t STRIDE = ONE_READ ? 576u : 128u;
+    constexpr uint32_t R_OFF = ONE_READ ? 512u : 64u;
 
     const uint32_t y_addr = get_arg_val<uint32_t>(0);
     const uint32_t t0 = get_arg_val<uint32_t>(1);
     const uint32_t n_own = get_arg_val<uint32_t>(2);
+    const uint32_t x_addr = get_arg_val<uint32_t>(3);
     const uint32_t nd = (n_own + 31u) >> 5;
 
     constexpr uint32_t ty = OUT_FP32 ? frms_w::FP32_TILE : frms_w::BF_TILE;
     const auto y_acc = TensorAccessor(y_args, y_addr, ty);
+    const uint64_t z = get_noc_addr(MEM_ZEROS_BASE);
 
-    // Zero staging buffer while reader & compute are running.
+    if constexpr (KT1 > 0) {
+        cb_reserve_back(cb_wscr1, 1);
+        const uint32_t lscr1 = get_write_ptr(cb_wscr1);
+        uint32_t bank = X_DRAM ? (KT0 % NUM_DRAM_BANKS) : (KT0 % NUM_L1_BANKS);
+        uint32_t boff = (X_DRAM ? (KT0 / NUM_DRAM_BANKS) : (KT0 / NUM_L1_BANKS)) * frms_w::BF_TILE;
+        for (uint32_t j = 0; j < KT1; ++j) {
+            const uint64_t xa = frms_w::next_x_addr<X_DRAM>(x_addr, bank, boff);
+            if constexpr (ONE_READ) {
+                noc_async_read(xa, lscr1 + j * STRIDE, 544);
+            } else {
+                noc_async_read(xa, lscr1 + j * STRIDE, 32);
+                noc_async_read(xa + 512u, lscr1 + j * STRIDE + 64u, 32);
+            }
+        }
+        cb_reserve_back(cb_pack1, NP1);
+        const uint32_t lp1 = get_write_ptr(cb_pack1);
+        frms_w::zero_bytes(z, lp1, NP1 * frms_w::BF_TILE);
+        noc_async_read_barrier();
+        invalidate_l1_cache();
+
+        for (uint32_t j = 0; j < KT1; ++j) {
+            const uint32_t pt = j >> 5;
+            const uint32_t r = j & 31u;
+            const uint32_t fl = (r < 16u) ? 0u : 2u;
+            const uint32_t fr = r & 15u;
+            const uint32_t off_l = pt * frms_w::BF_TILE + fl * 512u + fr * 32u;
+            const uint32_t off_r = pt * frms_w::BF_TILE + (fl + 1u) * 512u + fr * 32u;
+            const tt_l1_ptr uint32_t* sl = reinterpret_cast<const tt_l1_ptr uint32_t*>(lscr1 + j * STRIDE);
+            const tt_l1_ptr uint32_t* sr = reinterpret_cast<const tt_l1_ptr uint32_t*>(lscr1 + j * STRIDE + R_OFF);
+            tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(lp1 + off_l);
+            tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(lp1 + off_r);
+#pragma GCC unroll 8
+            for (uint32_t q = 0; q < 8; ++q) {
+                dl[q] = sl[q];
+                dr[q] = sr[q];
+            }
+        }
+        asm volatile("fence" ::: "memory");
+        cb_push_back(cb_pack1, NP1);
+    }
+
+    // Zero staging buffer while compute finishes reduction & scaling.
     cb_reserve_back(cb_wscr, n_own);
     const uint32_t lscr = get_write_ptr(cb_wscr);
-    frms_w::zero_bytes(get_noc_addr(MEM_ZEROS_BASE), lscr, n_own * ty);
+    frms_w::zero_bytes(z, lscr, n_own * ty);
     noc_async_read_barrier();
 
     cb_wait_front(cb_out, nd);
