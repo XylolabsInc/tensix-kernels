@@ -4,7 +4,8 @@
 // Reader of dense_reader/fast_rmsnorm.py: single-row decode RMSNorm over [1, 1, 1, K] BF16/FP32 TILE.
 // Splits KT row-0 reads across BRISC (0..KT0-1, NOC0) and NCRISC (KT0..KT-1, NOC1) with zero
 // non-pow2 bank modulo divisions. Uses direct-to-CB NOC reads whenever source alignment allows
-// (L1 inputs or FP32 64B rows), avoiding intermediate scratch copies.
+// (L1 inputs or FP32 64B rows), avoiding intermediate scratch copies. Supports PRE_ADD fused
+// residual addition (x + add_in) before RMSNorm.
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
@@ -73,15 +74,18 @@ void kernel_main() {
     constexpr uint32_t NOUT = get_compile_time_arg_val(8);
     constexpr bool X_FP32 = get_compile_time_arg_val(9) != 0;
     constexpr bool RES_DRAM = get_compile_time_arg_val(10) != 0;
-    constexpr auto x_args = TensorAccessorArgs<11>();
+    constexpr bool PRE_ADD = get_compile_time_arg_val(11) != 0;
+    constexpr auto x_args = TensorAccessorArgs<12>();
     constexpr auto w_args = TensorAccessorArgs<x_args.next_compile_time_args_offset()>();
     constexpr auto res_args = TensorAccessorArgs<w_args.next_compile_time_args_offset()>();
     constexpr auto w1_args = TensorAccessorArgs<res_args.next_compile_time_args_offset()>();
     constexpr auto w2_args = TensorAccessorArgs<w1_args.next_compile_time_args_offset()>();
 
-    constexpr uint32_t cb_pack0 = 0, cb_xown = 1, cb_w = 2, cb_scr = 3, cb_one = 4, cb_res = 8;
+    constexpr uint32_t cb_pack0 = 0, cb_xown = 1, cb_w = 2, cb_scr = 3, cb_one = 4, cb_res = 8, cb_add0 = 12;
+    constexpr uint32_t NW = PRE_ADD ? 1u : NOUT;
     constexpr bool X_DIRECT = (!ONE_READ) && (!X_DRAM || X_FP32);
     constexpr bool RES_DIRECT = (!RES_DRAM || RES_FP32);
+    constexpr bool ADD_DIRECT = (!RES_DRAM);
     constexpr uint32_t STRIDE = X_FP32 ? (ONE_READ ? 1152u : 128u) : (ONE_READ ? 576u : 128u);
     constexpr uint32_t R_OFF = X_FP32 ? (ONE_READ ? 1024u : 64u) : (ONE_READ ? 512u : 64u);
     constexpr uint32_t X_CB_TILE = X_FP32 ? frms::FP32_TILE : frms::BF_TILE;
@@ -104,7 +108,8 @@ void kernel_main() {
     const uint32_t extra_own = (t0 + n_own > KT0) ? n_own : 0u;
     const uint32_t lxown_scr = lscr + (X_DIRECT ? 0u : KT0 * STRIDE);
     const uint32_t lwscr = lxown_scr + (X_DIRECT ? 0u : extra_own * STRIDE);
-    const uint32_t lres_scr = lwscr + (HAS_W ? NOUT * n_own * 64u : 0u);
+    const uint32_t lres_scr = lwscr + (HAS_W ? (NW * n_own * 64u) : 0u);
+    const uint32_t ladd_scr = lres_scr + ((HAS_RES && !RES_DIRECT) ? (n_own * 128u) : 0u);
 
     cb_reserve_back(cb_pack0, NP0);
     const uint32_t lp = get_write_ptr(cb_pack0);
@@ -179,19 +184,46 @@ void kernel_main() {
         }
     }
 
+    uint32_t ladd0 = 0;
+    if constexpr (PRE_ADD) {
+        cb_reserve_back(cb_add0, NP0);
+        ladd0 = get_write_ptr(cb_add0);
+        uint32_t bank = 0, boff = 0;
+        if constexpr (ADD_DIRECT) {
+            for (uint32_t t = 0; t < KT0; ++t) {
+                const uint64_t ra = frms::next_x_addr<RES_DRAM, false>(res_addr, bank, boff);
+                const uint32_t pt = t >> 5;
+                const uint32_t r = t & 31u;
+                const uint32_t fl = (r < 16u) ? 0u : 2u;
+                const uint32_t fr = r & 15u;
+                const uint32_t off_l = pt * frms::BF_TILE + fl * 512u + fr * 32u;
+                noc_async_read(ra, ladd0 + off_l, 32u);
+                noc_async_read(ra + 512u, ladd0 + off_l + 512u, 32u);
+            }
+            frms::zero_tail_rows<frms::BF_TILE, 512u, 32u>(z, ladd0, KT0, NP0);
+        } else {
+            for (uint32_t t = 0; t < KT0; ++t) {
+                const uint64_t ra = frms::next_x_addr<RES_DRAM, false>(res_addr, bank, boff);
+                noc_async_read(ra, ladd_scr + t * 128u, 32u);
+                noc_async_read(ra + 512u, ladd_scr + t * 128u + 64u, 32u);
+            }
+            frms::zero_tail_rows<frms::BF_TILE, 512u, 32u>(z, ladd0, KT0, NP0);
+        }
+    }
+
     if constexpr (HAS_W) {
         const auto w_acc = TensorAccessor(w_args, w_addr, 64);
         for (uint32_t i = 0; i < n_own; ++i) {
             noc_async_read(w_acc.get_noc_addr(t0 + i), lwscr + i * 64u, 64);
         }
-        if constexpr (NOUT >= 2) {
+        if constexpr (NW >= 2) {
             const auto w1_acc = TensorAccessor(w1_args, w1_addr, 64);
             const uint32_t base1 = lwscr + n_own * 64u;
             for (uint32_t i = 0; i < n_own; ++i) {
                 noc_async_read(w1_acc.get_noc_addr(t0 + i), base1 + i * 64u, 64);
             }
         }
-        if constexpr (NOUT >= 3) {
+        if constexpr (NW >= 3) {
             const auto w2_acc = TensorAccessor(w2_args, w2_addr, 64);
             const uint32_t base2 = lwscr + 2u * n_own * 64u;
             for (uint32_t i = 0; i < n_own; ++i) {
@@ -247,20 +279,20 @@ void kernel_main() {
 
     uint32_t lw = 0;
     if constexpr (HAS_W) {
-        cb_reserve_back(cb_w, NOUT * nd);
+        cb_reserve_back(cb_w, NW * nd);
         lw = get_write_ptr(cb_w);
         frms::zero_tail_rows<frms::BF_TILE, 512u, 32u>(z, lw, n_own, nd);
-        if constexpr (NOUT >= 2) {
+        if constexpr (NW >= 2) {
             frms::zero_tail_rows<frms::BF_TILE, 512u, 32u>(z, lw + nd * frms::BF_TILE, n_own, nd);
         }
-        if constexpr (NOUT >= 3) {
+        if constexpr (NW >= 3) {
             frms::zero_tail_rows<frms::BF_TILE, 512u, 32u>(z, lw + 2u * nd * frms::BF_TILE, n_own, nd);
         }
     }
 
     noc_async_read_barrier();
 
-    constexpr bool NEED_INV = (!X_DIRECT) || HAS_W || (HAS_RES && !RES_DIRECT);
+    constexpr bool NEED_INV = (!X_DIRECT) || HAS_W || (HAS_RES && !RES_DIRECT) || (PRE_ADD && !ADD_DIRECT);
     if constexpr (NEED_INV) {
         invalidate_l1_cache();
     }
@@ -336,6 +368,30 @@ void kernel_main() {
         cb_push_back(cb_xown, nd);
     }
 
+    if constexpr (PRE_ADD) {
+        if constexpr (!ADD_DIRECT) {
+            for (uint32_t t = 0; t < KT0; ++t) {
+                const uint32_t pt = t >> 5;
+                const uint32_t r = t & 31u;
+                const uint32_t fl = (r < 16u) ? 0u : 2u;
+                const uint32_t fr = r & 15u;
+                const uint32_t off_l = pt * frms::BF_TILE + fl * 512u + fr * 32u;
+                const uint32_t off_r = off_l + 512u;
+                const tt_l1_ptr uint32_t* sl = reinterpret_cast<const tt_l1_ptr uint32_t*>(ladd_scr + t * 128u);
+                const tt_l1_ptr uint32_t* sr = reinterpret_cast<const tt_l1_ptr uint32_t*>(ladd_scr + t * 128u + 64u);
+                tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(ladd0 + off_l);
+                tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(ladd0 + off_r);
+#pragma GCC unroll 8
+                for (uint32_t q = 0; q < 8; ++q) {
+                    dl[q] = sl[q];
+                    dr[q] = sr[q];
+                }
+            }
+            asm volatile("fence" ::: "memory");
+        }
+        cb_push_back(cb_add0, NP0);
+    }
+
     if constexpr (HAS_RES) {
         if constexpr (!RES_DIRECT) {
             for (uint32_t i = 0; i < n_own; ++i) {
@@ -361,7 +417,7 @@ void kernel_main() {
     }
 
     if constexpr (HAS_W) {
-        for (uint32_t o = 0; o < NOUT; ++o) {
+        for (uint32_t o = 0; o < NW; ++o) {
             const uint32_t lw_o = lw + o * nd * frms::BF_TILE;
             const uint32_t lws_o = lwscr + o * n_own * 64u;
             for (uint32_t i = 0; i < n_own; ++i) {
@@ -382,6 +438,6 @@ void kernel_main() {
             }
         }
         asm volatile("fence" ::: "memory");
-        cb_push_back(cb_w, NOUT * nd);
+        cb_push_back(cb_w, NW * nd);
     }
 }

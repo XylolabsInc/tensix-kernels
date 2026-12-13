@@ -1042,8 +1042,29 @@ def matmul(
                 + list(ttnn.TensorAccessorArgs(x4).get_compile_time_args())
                 + list(ttnn.TensorAccessorArgs(sc_t).get_compile_time_args())
             )
+            y_ilv = y.memory_config().memory_layout == ttnn.TensorMemoryLayout.INTERLEAVED
+            y_mode = (2 if y.memory_config().buffer_type == ttnn.BufferType.DRAM else 1) if y_ilv else 0
+            res_dram = int(res_t.memory_config().buffer_type == ttnn.BufferType.DRAM)
+            res2_dram = int(res2_t.memory_config().buffer_type == ttnn.BufferType.DRAM)
             ct_w = (
-                [kt, use_kw, sbw, mt, tb, sa, use_ring, wch, max_req, int(glu), int(residual is not None), int(has_res2)]
+                [
+                    kt,
+                    use_kw,
+                    sbw,
+                    mt,
+                    tb,
+                    sa,
+                    use_ring,
+                    wch,
+                    max_req,
+                    int(glu),
+                    int(residual is not None),
+                    int(has_res2),
+                    y_mode,
+                    res_dram,
+                    res2_dram,
+                    int(out32),
+                ]
                 + list(ttnn.TensorAccessorArgs(y).get_compile_time_args())
                 + list(ttnn.TensorAccessorArgs(res_t).get_compile_time_args())
                 + list(ttnn.TensorAccessorArgs(res2_t).get_compile_time_args())

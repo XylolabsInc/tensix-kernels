@@ -59,6 +59,7 @@ def _rms_norm_impl(
     out_dtype=None,
     split_read=True,
     one_read=None,
+    pre_add=False,
 ):
     device = x.device()
     if x.dtype not in (ttnn.bfloat16, ttnn.float32) or x.layout != ttnn.TILE_LAYOUT:
@@ -72,11 +73,18 @@ def _rms_norm_impl(
     if rows != 1 or k_dim <= 0 or k_dim % TILE:
         raise ValueError(f"fast_rmsnorm: requires 1 logical row and K % 32 == 0, got {shape}")
 
-    nout = len(weights)
-    if nout < 1 or nout > 3:
-        raise ValueError(f"fast_rmsnorm: nout must be 1..3, got {nout}")
-    if len(scalars) != nout:
-        raise ValueError(f"fast_rmsnorm: scalars length {len(scalars)} != nout {nout}")
+    pre_add = bool(pre_add)
+    nout = 2 if pre_add else len(weights)
+    if pre_add:
+        if len(weights) != 1 or len(scalars) != 1:
+            raise ValueError("fast_rmsnorm: pre_add expects 1 weight and 1 scalar")
+        if x_fp32:
+            raise ValueError("fast_rmsnorm: pre_add requires BF16 x")
+    else:
+        if nout < 1 or nout > 3:
+            raise ValueError(f"fast_rmsnorm: nout must be 1..3, got {nout}")
+        if len(scalars) != nout:
+            raise ValueError(f"fast_rmsnorm: scalars length {len(scalars)} != nout {nout}")
 
     kt = k_dim // TILE
     use_split = bool(split_read and kt >= 2)
@@ -88,7 +96,7 @@ def _rms_norm_impl(
     x_dram = x.memory_config().buffer_type == ttnn.BufferType.DRAM
 
     has_w = weights[0] is not None
-    if nout > 1 and any(w is None for w in weights):
+    if (not pre_add and nout > 1) and any(w is None for w in weights):
         raise ValueError("fast_rmsnorm: rms_norm_multi requires all weights to be non-None")
     if has_w:
         for idx, w in enumerate(weights):
@@ -102,7 +110,10 @@ def _rms_norm_impl(
                 )
 
     has_res = residual is not None
-    if has_res and nout > 1:
+    if pre_add:
+        if not has_res or residual.dtype != ttnn.bfloat16:
+            raise ValueError("fast_rmsnorm: pre_add requires BF16 residual/add_in")
+    elif has_res and nout > 1:
         raise ValueError("fast_rmsnorm: residual is only supported for single output")
     res_fp32 = False
     res_dram = False
@@ -137,7 +148,7 @@ def _rms_norm_impl(
             raise ValueError(f"fast_rmsnorm: outs length {len(ys)} != nout {nout}")
 
     g = device.compute_with_storage_grid_size()
-    use_cores = (8 if k_dim <= 3072 else 16) if cores is None else int(cores)
+    use_cores = 32 if cores is None else int(cores)
     nc = max(1, min(use_cores, kt, g.x * g.y))
     coords = [ttnn.CoreCoord(i % g.x, i // g.x) for i in range(nc)]
     base, rem = divmod(kt, nc)
@@ -150,20 +161,26 @@ def _rms_norm_impl(
     free = dev_mod.l1_free(device)
 
     res_direct = (not res_dram) or res_fp32
+    add_direct = not res_dram
+    nw = 1 if pre_add else nout
+    out_dram = mc.buffer_type == ttnn.BufferType.DRAM
 
     def _l1_calc(one_r):
         x_direct = (not one_r) and ((not x_dram) or x_fp32)
         st = (1152 if x_fp32 else 576) if one_r else 128
         sb = (
             (0 if x_direct else (kt0 + max_own) * st)
-            + (nout * max_own * 64 if has_w else 0)
+            + (nw * max_own * 64 if has_w else 0)
             + (max_own * 128 if (has_res and not res_direct) else 0)
+            + (kt0 * 128 if (pre_add and not add_direct) else 0)
         )
         sb = max(64, -(-sb // 64) * 64)
-        sb1 = 0 if (x_direct or kt1 == 0) else -(-(kt1 * st) // 64) * 64
+        sb1_raw = (0 if x_direct else kt1 * st) + (kt1 * 128 if (pre_add and not add_direct) else 0)
+        sb1 = 0 if (kt1 == 0 or sb1_raw == 0) else -(-sb1_raw // 64) * 64
         need = (
             (np0 + np1 + nd_max) * x_cb_tb
-            + (1 + (nout * nd_max if has_w else 0)) * BF_TILE
+            + ((np0 + np1) * BF_TILE if pre_add else 0)
+            + (1 + (nw * nd_max if has_w else 0)) * BF_TILE
             + (np_tot + 2) * FP32_TILE
             + (nd_max * (FP32_TILE if res_fp32 else BF_TILE) if has_res else 0)
             + nout * (nd_max + max_own) * out_tb
@@ -183,26 +200,28 @@ def _rms_norm_impl(
     eps_b = _bits(eps)
     inv_k_b = _bits(1.0 / k_dim)
     sc0_b = _bits(sc_f[0])
-    sc1_b = _bits(sc_f[1]) if nout >= 2 else _bits(1.0)
-    sc2_b = _bits(sc_f[2]) if nout >= 3 else _bits(1.0)
+    sc1_b = _bits(sc_f[1]) if (not pre_add and nout >= 2) else _bits(1.0)
+    sc2_b = _bits(sc_f[2]) if (not pre_add and nout >= 3) else _bits(1.0)
     x_addr = x.buffer_address()
     w0_addr = weights[0].buffer_address() if has_w else 0
-    w1_addr = weights[1].buffer_address() if (has_w and nout >= 2) else 0
-    w2_addr = weights[2].buffer_address() if (has_w and nout >= 3) else 0
+    w1_addr = weights[1].buffer_address() if (has_w and nw >= 2) else 0
+    w2_addr = weights[2].buffer_address() if (has_w and nw >= 3) else 0
     res_addr = residual.buffer_address() if has_res else 0
     y0_addr = ys[0].buffer_address()
     y1_addr = ys[1].buffer_address() if nout >= 2 else 0
     y2_addr = ys[2].buffer_address() if nout >= 3 else 0
 
     w0_t = weights[0] if has_w else x
-    w1_t = weights[1] if (has_w and nout >= 2) else w0_t
-    w2_t = weights[2] if (has_w and nout >= 3) else w0_t
+    w1_t = weights[1] if (has_w and nw >= 2) else w0_t
+    w2_t = weights[2] if (has_w and nw >= 3) else w0_t
     res_t = residual if has_res else x
     y1_t = ys[1] if nout >= 2 else ys[0]
     y2_t = ys[2] if nout >= 3 else ys[0]
 
     key = (
-        "fast_rmsnorm_v3",
+        "fast_rmsnorm_v4",
+        pre_add,
+        out_dram,
         dev_mod.cache_device_id(device),
         kt,
         kt0,
@@ -240,12 +259,16 @@ def _rms_norm_impl(
             if scr1_bytes > 0:
                 cbs.append(_cb(crs, 10, ttnn.uint32, scr1_bytes, 1))
         if has_w:
-            cbs.append(_cb(crs, 2, ttnn.bfloat16, BF_TILE, nout * nd_max))
+            cbs.append(_cb(crs, 2, ttnn.bfloat16, BF_TILE, nw * nd_max))
+        if pre_add:
+            cbs.append(_cb(crs, 12, ttnn.bfloat16, BF_TILE, np0))
+            if kt1 > 0:
+                cbs.append(_cb(crs, 13, ttnn.bfloat16, BF_TILE, np1))
         if has_res:
             cbs.append(_cb(crs, 8, residual.dtype, FP32_TILE if res_fp32 else BF_TILE, nd_max))
 
         ct_r = (
-            [kt, kt0, np0, int(has_w), int(has_res), int(res_fp32), int(x_dram), int(use_one_read), nout, int(x_fp32), int(res_dram)]
+            [kt, kt0, np0, int(has_w), int(has_res), int(res_fp32), int(x_dram), int(use_one_read), nout, int(x_fp32), int(res_dram), int(pre_add)]
             + list(ttnn.TensorAccessorArgs(x).get_compile_time_args())
             + list(ttnn.TensorAccessorArgs(w0_t).get_compile_time_args())
             + list(ttnn.TensorAccessorArgs(res_t).get_compile_time_args())
@@ -260,21 +283,17 @@ def _rms_norm_impl(
             int(has_sc[0]),
             int(out_fp32),
             nout,
-            int(has_sc[1]) if nout >= 2 else 0,
-            int(has_sc[2]) if nout >= 3 else 0,
+            int(has_sc[1]) if (not pre_add and nout >= 2) else 0,
+            int(has_sc[2]) if (not pre_add and nout >= 3) else 0,
+            int(pre_add),
         ]
-        ct_w = (
-            [int(out_fp32), kt0, kt1, np1, int(x_dram), int(use_one_read), nout, int(x_fp32)]
-            + list(ttnn.TensorAccessorArgs(ys[0]).get_compile_time_args())
-            + list(ttnn.TensorAccessorArgs(y1_t).get_compile_time_args())
-            + list(ttnn.TensorAccessorArgs(y2_t).get_compile_time_args())
-        )
+        ct_w = [int(out_fp32), kt0, kt1, np1, int(x_dram), int(use_one_read), nout, int(x_fp32), int(pre_add), int(res_dram), int(out_dram)]
 
         rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
         for c, (t0, n_own) in zip(coords, splits):
             rd[c.x][c.y] = [x_addr, w0_addr, res_addr, t0, n_own, w1_addr, w2_addr]
             cp[c.x][c.y] = [n_own, eps_b, inv_k_b, sc0_b, sc1_b, sc2_b]
-            wr[c.x][c.y] = [y0_addr, t0, n_own, x_addr, y1_addr, y2_addr]
+            wr[c.x][c.y] = [y0_addr, t0, n_own, x_addr, y1_addr, y2_addr, res_addr]
 
         ccfg = ttnn.ComputeConfigDescriptor(
             math_fidelity=ttnn.MathFidelity.HiFi4,
@@ -335,6 +354,7 @@ def _rms_norm_impl(
             wr[c.x][c.y][3] = x_addr
             wr[c.x][c.y][4] = y1_addr
             wr[c.x][c.y][5] = y2_addr
+            wr[c.x][c.y][6] = res_addr
             cp[c.x][c.y][1] = eps_b
             cp[c.x][c.y][2] = inv_k_b
             cp[c.x][c.y][3] = sc0_b
@@ -376,6 +396,41 @@ def rms_norm(
         split_read=split_read,
         one_read=one_read,
     )[0]
+
+
+
+
+def add_rms_norm(
+    x,
+    add_in,
+    weight,
+    eps,
+    *,
+    memory_config=None,
+    out=None,
+    out_sum=None,
+    cores=None,
+    scalar=1.0,
+    split_read=True,
+    one_read=None,
+):
+    """Fused decode residual-add + RMSNorm: returns (rmsnorm(bf16(x + add_in), weight, eps), bf16(x + add_in))."""
+    outs = [out, out_sum] if (out is not None and out_sum is not None) else None
+    ys = _rms_norm_impl(
+        x,
+        [weight],
+        eps,
+        [scalar],
+        memory_config=memory_config,
+        outs=outs,
+        cores=cores,
+        residual=add_in,
+        out_dtype=ttnn.bfloat16,
+        split_read=split_read,
+        one_read=one_read,
+        pre_add=True,
+    )
+    return ys[0], ys[1]
 
 
 def rms_norm_multi(
