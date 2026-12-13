@@ -171,3 +171,20 @@ def test_strata_hub_packages_lazy_import_without_ttnn(monkeypatch, hub_dir, mod_
     if mod_name == "gdn_gates_sfpu":
         meta = mod.pack_meta_host([1, 2, 3], list(range(16)), list(range(16)))
         assert meta.shape == (1, 80)
+
+
+def test_hub_sync_and_upload_exclude_bytecode(tmp_path):
+    sys.path.insert(0, str(ROOT / "hub"))
+    import sync as hub_sync
+    import upload as hub_upload
+
+    assert "**/__pycache__" in hub_sync.IGNORE_PATTERNS
+    assert "**/__pycache__/**" in hub_sync.IGNORE_PATTERNS
+    assert "*.pyc" in hub_sync.IGNORE_PATTERNS
+    assert hub_upload.IGNORE_PATTERNS == hub_sync.IGNORE_PATTERNS
+    assert sys.dont_write_bytecode is True
+
+    # Ensure build_project stages zero bytecode artifacts even after symbol inspection
+    staged = hub_upload.build_project("strata-moe", tmp_path, "46b0adeec98bfb231b4d215c223f987210795b1c")
+    hub_upload.assert_no_bytecode(staged)
+    assert not any(hub_upload.is_bytecode(p) for p in staged.rglob("*"))

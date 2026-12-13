@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+### Fixed
+- `hub/sync.py`, `hub/upload.py`: disabled bytecode emission (`PYTHONDONTWRITEBYTECODE=1`), excluded and pruned `__pycache__` / `*.pyc` artifacts during sync and staging, and enforced `ignore_patterns` plus remote tree checks on Hub uploads.
 ### Added
 - `strata/`: added zero-semaphore Strata v1.2 mixed-precision MoE decode and batched prefill kernels (`strata_format.py`, `strata_moe.py`, `strata_moe_prefill.py`, `strata_fwht128.cpp`, `strata_moe_{gu,dn}*.cpp`, `bh_moe_{bucket,scatter}.cpp`), 4-stream Sinkhorn-Knopp mHC kernels (`bh_sinkhorn_mhc.py`, `bh_sinkhorn_mhc*.cpp`, `bh_glm53_mhc_{collapse,inject}.cpp`, `bh_sinkhorn_reduce_4x4.cpp`, `bh_mhc_*`), SFPU/BRISC GDN gates, KDA f-scale concat, group/softmax top-k routers (`bh_fast_aux.py`, `bh_group_router.py`), and 160-dim INT4/INT2 PLE gather (`ple_gather_160.py`).
 - `hub/` projects (`hub/sync.py`): added Hugging Face Kernel Hub projects for `strata-moe`, `sinkhorn-mhc`, and `gdn-gates-sfpu`.

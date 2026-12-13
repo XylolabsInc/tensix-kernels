@@ -26,7 +26,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 |---|---|---|---|---|---|
 | `.gitignore` | ours |  | 0 | 0 | ignore patterns |
 | `AGENTS.md` | ours |  | 124 | 0 | instructions for coding agents |
-| `CHANGELOG.md` | ours |  | 127 | 0 | release notes |
+| `CHANGELOG.md` | ours |  | 128 | 0 | release notes |
 | `CLAUDE.md` | ours |  | 0 | 0 | symbolic link to AGENTS.md |
 | `README.md` | ours |  | 62 | 1 | documentation |
 | `RUNNING.md` | ours |  | 55 | 0 | documentation |
@@ -536,7 +536,8 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/strata-moe/torch-ext/strata_moe/_tensix_kernels/strata/strata_format.py` | ours |  | 105 | 5 | copy of strata/strata_format.py (hub/sync.py) |
 | `hub/strata-moe/torch-ext/strata_moe/_tensix_kernels/strata/strata_moe.py` | ours |  | 716 | 45 | copy of strata/strata_moe.py (hub/sync.py) |
 | `hub/strata-moe/torch-ext/strata_moe/_tensix_kernels/strata/strata_moe_prefill.py` | ours |  | 285 | 23 | copy of strata/strata_moe_prefill.py (hub/sync.py) |
-| `hub/sync.py` | ours |  | 106 | 2 | writes the Hub projects' copies of the packages |
+| `hub/sync.py` | ours |  | 113 | 3 | writes the Hub projects' copies of the packages |
+| `hub/upload.py` | ours |  | 109 | 6 | bytecode-safe Hugging Face Kernel Hub build and upload helper |
 | `int4/README.md` | ours |  | 15 | 0 | documentation |
 | `int4/__init__.py` | ours |  | 1 | 1 | package marker (license header only) |
 | `int4/kernels/w4a16_compute.cpp` | ours, follows tt-metal | `ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp` | 68 | 6 | the matmul loop follows tt-metal's `bmm_large_block_zm_fused_bias_activation.cpp` |
@@ -706,7 +707,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `ternary_matmul/tests/test_ternary.py` | ours |  | 127 | 8 |  |
 | `tests/test_host_guards.py` | ours |  | 654 | 7 | argument and cache guards run on the host with a stand-in ttnn |
 | `tests/test_origins.py` | ours |  | 23 | 4 | every tracked file is listed in ORIGINS.md exactly once |
-| `tests/test_strata_host.py` | ours |  | 97 | 5 | host tests for strata package and Hub projects |
+| `tests/test_strata_host.py` | ours |  | 108 | 5 | host tests for strata package and Hub projects |
 | `tests/test_wave4_host.py` | ours |  | 91 | 4 | host-only unit tests for BFP8 MoE, ReLU-squared grouped MoE, and mesh fast_linear packing |
 
 ## Third-party model code and configs

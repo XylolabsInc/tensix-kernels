@@ -12,12 +12,22 @@ only from itself: the line that puts the repository on sys.path is dropped, and 
 packages are made relative. The kernel sources and headers are copied as they are.
 """
 
+import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+
 ROOT = Path(__file__).resolve().parents[1]
 HUB = ROOT / "hub"
+IGNORE_PATTERNS = ["**/__pycache__", "**/__pycache__/**", "*.pyc", "*.pyo"]
+
+
+def _is_bytecode(path: Path) -> bool:
+    return "__pycache__" in path.parts or path.suffix in (".pyc", ".pyo")
 
 COMMON = [
     "common/__init__.py",
@@ -196,6 +206,8 @@ def files(kernel):
     for entry in PROJECTS[kernel]:
         src = ROOT / entry
         for p in sorted(src.iterdir()) if src.is_dir() else [src]:
+            if p.is_dir() or _is_bytecode(p):
+                continue
             rel = p.relative_to(ROOT).as_posix()
             if rel.startswith("gated_delta/"):
                 has_gdn = True
@@ -222,10 +234,18 @@ def main(check):
         base = HUB / kernel / "torch-ext" / module
         want = files(kernel)
         tk_dir = base / "_tensix_kernels"
-        have = {p.relative_to(base).as_posix() for p in tk_dir.rglob("*") if p.is_file()} if tk_dir.exists() else set()
+        have = {p.relative_to(base).as_posix() for p in tk_dir.rglob("*") if p.is_file() and not _is_bytecode(p)} if tk_dir.exists() else set()
         if base.exists():
             have |= {p.name for p in base.iterdir() if p.is_file() and p.name.startswith(("LICENSE", "NOTICE"))}
-        have = {p for p in have if "__pycache__" not in p}
+            for bad in sorted(p for p in base.rglob("*") if _is_bytecode(p)):
+                if not bad.exists():
+                    continue
+                stale.append(f"{kernel}: {bad.relative_to(base).as_posix()} (bytecode artifact)")
+                if not check:
+                    if bad.is_dir():
+                        shutil.rmtree(bad)
+                    else:
+                        bad.unlink()
         for rel in sorted(have - set(want)):
             stale.append(f"{kernel}: {rel} (not a copy)")
             if not check:
