@@ -560,6 +560,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `hub/ple/torch-ext/ple/_tensix_kernels/ple/kernels/ple_gather_int2.cpp` | ours |  | 149 | 7 | a copy of `ple/kernels/ple_gather_int2.cpp` (`hub/sync.py`) |
 | `hub/ple/torch-ext/ple/_tensix_kernels/ple/kernels/ple_sfpu.h` | ours |  | 88 | 18 | a copy of `ple/kernels/ple_sfpu.h` (`hub/sync.py`) |
 | `hub/ple/torch-ext/ple/_tensix_kernels/ple/kernels/tok_advance_ring.cpp` | ours |  | 48 | 4 | a copy of `ple/kernels/tok_advance_ring.cpp` (`hub/sync.py`) |
+| `hub/ple/torch-ext/ple/_tensix_kernels/ple/kernels/tok_merge_advance.cpp` | ours |  | 48 | 4 | a copy of `ple/kernels/tok_merge_advance.cpp` (`hub/sync.py`) |
 | `hub/ple/torch-ext/ple/_tensix_kernels/ple/tok_ring.py` | ours |  | 49 | 4 | a copy of `ple/tok_ring.py` (`hub/sync.py`) |
 | `hub/sinkhorn-mhc/CARD.md` | ours |  | 31 | 0 | Hugging Face Kernel Hub card |
 | `hub/sinkhorn-mhc/build.toml` | ours |  | 3 | 0 | kernel-builder configuration |
@@ -741,6 +742,7 @@ included; "Lines in tt-metal" counts those also found in the tt-metal tree descr
 | `ple/kernels/ple_gather_int2.cpp` | ours |  | 149 | 7 | INT2-b32 symmetric 128-dim PLE gather and RNE BF16 unpack kernel |
 | `ple/kernels/ple_sfpu.h` | ours |  | 88 | 18 | SFPU helpers for fused PLE decode kernels |
 | `ple/kernels/tok_advance_ring.cpp` | ours |  | 48 | 4 | single-core device token-ring advance kernel |
+| `ple/kernels/tok_merge_advance.cpp` | ours |  | 48 | 4 | single-core multi-shard pick merge and token-ring advance kernel |
 | `ple/tests/test_ple.py` | ours |  | 175 | 11 | device tests for INT2-b32 PLE gather, fused gate/conv ring, and token ring |
 | `ple/tok_ring.py` | ours |  | 50 | 4 | device-side token-ring advance launcher |
 | `prefill_glu/README.md` | ours |  | 31 | 0 | documentation |

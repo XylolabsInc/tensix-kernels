@@ -12,13 +12,14 @@ from .gather import (
     pack_ple_int2_pages,
     ple_gather_int2,
 )
-from .tok_ring import advance, history
+from .tok_ring import advance, history, merge_advance
 
 __all__ = [
     "PleTable",
     "advance",
     "dequant_ple_int2_b32_sym",
     "history",
+    "merge_advance",
     "ngram_row_ids",
     "pack_ple_int2_b32_sym",
     "pack_ple_int2_pages",
