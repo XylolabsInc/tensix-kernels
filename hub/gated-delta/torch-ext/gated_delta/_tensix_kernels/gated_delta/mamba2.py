@@ -10,7 +10,7 @@ Each call processes T tokens for one user with this directory's kernels:
   4096-10303; one matmul's output would put dt_raw at element column 10240, the same kernels either way);
 - gdn_conv.gated_conv_step: the causal conv over x, B and C (4 taps, the bias, SiLU), its state in place;
 - gdn_verify.gated_delta_verify's SSM mode: the recurrence with dt = softplus(dt_raw + dt_bias) (floored at
-  time_step_min), exp(A dt), D x, the state [HV, N, P] in float32 in place;
+  time_step_limit[0] if > 0), exp(A dt), D x, the state [HV, N, P] in float32 in place;
 - the gated RMSNorm as the checkpoint's mixer (norm_before_gate=False): g = y silu(z), then each group of 512
   channels divided by its RMS (eps 1e-5) and times the weight. The group means come from one matmul with a
   [4096, 32] matrix of 1/512 (group c // 512), and rsqrt(mean + eps) goes back to the channels, times the
@@ -51,6 +51,20 @@ COLS = ((INTER + H * N) // TILE, INTER // TILE, 0)  # C, B, x by tile column in 
 MAX_T = TILE - 3  # gdn_conv: 29 tokens a call
 
 
+def _dt_floor(cfg, floor):
+    """Resolve the lower dt clamp: explicit floor, else time_step_limit[0] (default 0.0).
+
+    HF NemotronH/Mamba2 clamps dt to time_step_limit (default (0.0, inf)) and uses
+    time_step_min only for dt_bias initialization.
+    """
+    if floor is not None:
+        return float(floor)
+    limit = cfg.get("time_step_limit")
+    if limit is None:
+        return 0.0
+    return float(limit[0])
+
+
 def hifi4():
     return ttnn.WormholeComputeKernelConfig(
         math_fidelity=ttnn.MathFidelity.HiFi4,
@@ -78,7 +92,7 @@ class Mamba2Mixer:
         assert cfg["n_groups"] == H, cfg
         self.device, self.mc, self.sd, self.od = device, memory_config, state_dtype, out_dtype
         self.eps = float(cfg["eps"])
-        self.floor = cfg["time_step_min"] if floor is None else floor
+        self.floor = _dt_floor(cfg, floor)
         self.cfg = hifi4()
         win = w["mixer.in_proj.weight"].float()
         assert list(win.shape) == [INTER + XD, HIDDEN], win.shape
@@ -155,10 +169,10 @@ class Mamba2Mixer:
             out_dtype=self.od,
             memory_config=self.mc,
             ssm_d=self.D,
-            ssm_floor=self.floor or None,
+            ssm_floor=self.floor if self.floor > 0 else None,
         )
         sz = ttnn.silu(z, memory_config=self.mc)
-        yz = ttnn.multiply(y, sz, dtype=ttnn.bfloat16, memory_config=self.mc)
+        yz = ttnn.multiply(y, sz, dtype=ttnn.float32, memory_config=self.mc)
         sq = ttnn.multiply(yz, yz, dtype=ttnn.float32, memory_config=self.mc)
         ms = ttnn.matmul(
             sq, self.gmean, dtype=ttnn.float32, **mm

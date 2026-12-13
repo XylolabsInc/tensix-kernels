@@ -1180,3 +1180,30 @@ def test_mhc_mega_guards_and_cold_os(load):
     assert gv.cold_os_enabled(1, 6) is True
     assert gv.cold_os_enabled(1, 2) is (gv.VF_COLD_OS or False)
     assert ttnn.generic_op.call_count == 0
+
+
+def test_gated_delta_and_mamba2_invariants(load):
+    sys.path.insert(0, str(ROOT / "gated_delta"))
+    gs = load("gdn_scan")
+    m2 = load("mamba2")
+
+    # cb_h must hold at least 2 tiles so block_inverse never deadlocks at Ct=1.
+    assert gs.cb_tiles(1, 4, 4)["h"] >= 2
+    assert gs.cb_tiles(2, 4, 4)["h"] == 4
+
+    # gdn_ops.h must branch on GATE_SIGMOID just like gdn_compute.cpp.
+    ops_h = (ROOT / "gated_delta/kernels/gdn_ops.h").read_text()
+    assert "#if GATE_SIGMOID" in ops_h and "sigmoid_tile_init();" in ops_h
+
+    # Mamba2 dt floor follows time_step_limit[0], not time_step_min.
+    assert m2._dt_floor({"eps": 1e-5, "n_groups": 8, "time_step_min": 1e-3}, None) == 0.0
+    assert m2._dt_floor({"eps": 1e-5, "n_groups": 8, "time_step_limit": (0.0, float("inf"))}, None) == 0.0
+    assert m2._dt_floor({"eps": 1e-5, "n_groups": 8, "time_step_limit": [1e-3, 1.0]}, None) == 1e-3
+    assert m2._dt_floor({"eps": 1e-5, "n_groups": 8, "time_step_limit": None}, None) == 0.0
+    assert m2._dt_floor({"eps": 1e-5, "n_groups": 8, "time_step_limit": [1e-3, 1.0]}, 0.0) == 0.0
+    assert m2._dt_floor({"eps": 1e-5, "n_groups": 8}, 2e-3) == 2e-3
+
+    # RMSNormGated keeps y * silu(z) in float32 before variance & weight scale.
+    m2_src = (ROOT / "gated_delta/mamba2.py").read_text()
+    assert "yz = ttnn.multiply(y, sz, dtype=ttnn.float32" in m2_src
+

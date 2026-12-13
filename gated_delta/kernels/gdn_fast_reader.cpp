@@ -22,6 +22,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "api/debug/assert.h"
 
 constexpr uint32_t cb_qg = 0, cb_kg = 1, cb_v = 2, cb_gab = 3, cb_gg = 5, cb_ones = 7, cb_q = 8, cb_k = 9;
 constexpr uint32_t cb_gd = 24, cb_gn = 25, cb_rbuf = 26, cb_qn = 27, cb_co = 28, cb_kn = 30;
@@ -139,6 +140,7 @@ void kernel_main() {
 
     const uint32_t G = HV / H;
     const uint32_t items = nh * R;
+    ASSERT(nh <= MAXH && items <= 32);
     const uint32_t tx = get_tile_size(cb_qg), tg = get_tile_size(cb_gab), tgt = get_tile_size(cb_gg);
     const uint32_t tf = get_tile_size(cb_ones), tq = get_tile_size(cb_q);
     const uint32_t sx = SPAN * EX, sa = SPAN * EA, sb = SPAN * EB, sg = SPAN * EG, sw = SPAN * EW;

@@ -67,7 +67,7 @@ constexpr uint32_t cb_lmask = 16, cb_tinv = 17, cb_vbeta = 18, cb_kbeta = 19;
 constexpr uint32_t cb_u = 20, cb_w = 21, cb_qdec = 22, cb_intra = 23;
 constexpr uint32_t cb_vnew = 24, cb_kdect = 25, cb_out = 26, cb_final = 27;
 constexpr uint32_t cb_s1 = 28, cb_s2 = 29, cb_s3 = 30;
-constexpr uint32_t cb_h = 31;  // the Horner step's product, always Ct x Ct
+constexpr uint32_t cb_h = 31;  // the Horner step's product, max(Ct x Ct, 2) tiles (block_inverse needs a 2-deep FIFO)
 
 constexpr int ADD = 0, SUB = 1, MUL = 2;
 

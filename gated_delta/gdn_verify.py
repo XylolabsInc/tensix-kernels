@@ -853,6 +853,14 @@ def gated_delta_verify(
     if take:
         # The fast path: the same compute kernel and arguments; its own reader and writer, the state ring in cb_S0,
         # their scratch in cb_rbuf, two semaphores (the writer's slots zeroed; the reader's reads done).
+        assert nh_max <= TILE and nh_max * R <= TILE, f"gdn_verify fast path: {nh_max} heads x {R} rows > {TILE}"
+        assert ftiles["q"] == kt and ftiles["k"] == kt and ftiles["v"] == vt, (
+            "gdn_verify fast path: item slot CBs must be single-block so writer zeroing covers the full FIFO"
+        )
+        if fold:
+            assert ftiles["qg"] >= kt and ftiles["kg"] >= kt, (
+                "gdn_verify fast path fold: cb_qg and cb_kg capacities must be >= kt and equal WP/WT"
+            )
         esz = {ttnn.bfloat16: 2, ttnn.float32: 4}
 
         def acc(t):
