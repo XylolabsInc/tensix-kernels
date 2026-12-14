@@ -7,7 +7,7 @@
 # ]
 # ///
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """fast-linear: one token through a subblock-major BFP4 matmul on a Tensix device (or ttsim), against torch."""
 
 import torch

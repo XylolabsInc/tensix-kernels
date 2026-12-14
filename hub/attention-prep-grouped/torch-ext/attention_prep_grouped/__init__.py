@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """attention-prep-grouped: decode attention head preparation, KV cache write and gated join for Tenstorrent Tensix.
 
 Wraps the `attention` package of tensix-kernels:

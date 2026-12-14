@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Reader for K-chunked M-blocked prefill of fast_linear: streams X[mt0..mt0+M_BLK-1, c*KW..(c+1)*KW-1]
 // into c_0 on NOC0 with per-core (m, k) bank staggering to avoid lockstep DRAM bank contention.

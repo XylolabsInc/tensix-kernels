@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Writer of moe_grouped.experts (moe_grp_compute.cpp; moe_grouped.py): the scatter. Per sub-unit of this core (as
 // moe_grp_reader.cpp takes them) the unit's MB x 32 entries of inv; per down block (moe_grp.h's walk: a slice's

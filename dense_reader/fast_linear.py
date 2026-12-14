@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """fast_linear.py: subblock-major contiguous TRID-ring K-innermost decode & prefill linear op.
 
 Packs [out, in] weights into DRAM width-sharded subblock-major layout [bank_nsb, KT, SBW]

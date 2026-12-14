@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // flung_swiglu_split_writer.cpp: writes fused SwiGLU output tiles from CB 16 to [B, C, sq, H] bfloat16 TILE.
 

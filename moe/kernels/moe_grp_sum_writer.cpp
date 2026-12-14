@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Writer of moe_grouped.combine_sum (moe_grouped.py): the core's output tiles o = core, core + C, ... to y's page o.
 

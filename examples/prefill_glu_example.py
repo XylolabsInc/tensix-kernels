@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """prefill_glu: a SwiGLU MLP's gate and up projections for 128 prompt rows in one call (bfloat8_b weights, exact
 mode), against the stock TT-NN chain (two ttnn.linear calls and ttnn.mul with a SILU pre-activation) word for word and
 against a float64 reference.

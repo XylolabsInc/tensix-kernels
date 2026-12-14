@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Writer (NOC 0) for mhc_down_mid (MODE=0), mhc_up_combine (MODE=1), and fused mhc_down_up (MODE=2):
 // - MODE 0/2 Phase 1a: burst-loads odd W_down subblocks (sb % 2 == 1) into cb_wd1 and scatters FP32 row-0 128 B

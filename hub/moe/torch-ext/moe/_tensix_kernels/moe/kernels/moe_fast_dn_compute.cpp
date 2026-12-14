@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Compute of moe/moe_fast.py's down_fast kernel: accumulates K chosen experts' down projections
 // in FP32 Dst registers with optional fused residual preload (HAS_RES) and fused weighted

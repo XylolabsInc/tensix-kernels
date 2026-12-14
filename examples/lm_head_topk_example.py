@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """lm_head_topk: token ids for two rows from a bfloat4_b device head, rescored and picked on the device, against a
 bf16 head in torch.
 

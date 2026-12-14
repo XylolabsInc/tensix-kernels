@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Reader of the W4 dequantize (w4dq_compute.cpp): the core's int4 weight rows (w4a16_wload.h:
 // one large read per K row into staging, then the 512-byte tiles into BFP4_b pages under the

@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: © 2026 Xylolabs
+# SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 # SPDX-License-Identifier: Apache-2.0
 
 """A Nemotron-H Mamba-2 mixer on the device, mamba2.Mamba2Mixer, with random weights at its dimensions: a prompt from

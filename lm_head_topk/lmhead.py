@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """lmhead.py: an LM head on the device that returns token ids, not logits.
 
 The vocabulary is cut into `chunks` column blocks of the [dim, vocab] weight. Each block runs through the dense

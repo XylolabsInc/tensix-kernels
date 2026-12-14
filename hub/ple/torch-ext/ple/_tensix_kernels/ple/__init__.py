@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """Per-Layer Embedding (PLE) kernels for Tensix: INT2-b32 gather, fused gate and dilated-conv ring decode, and device
 token-ring advance."""
 

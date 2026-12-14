@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Writer (NOC1) of dense_reader/fast_rmsnorm.py::reduce2_unpack.
 // Reads rank-1 dense-packed y1 rows directly into cb_y1 on NOC1, then writes

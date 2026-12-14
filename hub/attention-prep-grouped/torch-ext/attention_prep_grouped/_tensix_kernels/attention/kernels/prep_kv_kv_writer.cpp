@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // KV writer of attention/prep_kv.py: patches row (pos % 32) mantissas and shared exponent byte
 // from BFP8 cb_b8 into the fetched cache tiles in cb_cache, then writes the patched tiles back

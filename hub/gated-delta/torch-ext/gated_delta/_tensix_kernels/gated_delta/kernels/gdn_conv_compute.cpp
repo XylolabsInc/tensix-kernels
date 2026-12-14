@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2026 Xylolabs
+// SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 // SPDX-License-Identifier: Apache-2.0
 //
 // The DeltaNet's causal conv1d (size 4) for T new tokens, on packed tiles (gdn_conv_reader.cpp puts

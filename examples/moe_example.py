@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """moe: one token through a 32-expert, top-4 MoE layer (route, gate_up, down on the device), against a float64
 reference in torch.
 

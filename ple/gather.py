@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """INT2-b32 symmetric per-layer embedding (PLE) packing, n-gram row-ID hashing, and device gather.
 
 Each 128-element embedding row splits into four 32-element blocks quantized to symmetric 2-bit codepoints

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Two-loader writer of moe/moe_relu2.py's up_relu2_rows kernel (R <= 32 rows): overlaps
 // loading unit n's writer chunks into cb_w2 with writing unit n - 1's NC output tiles to h.

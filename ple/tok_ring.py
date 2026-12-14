@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """Device-side token-ring advance on CoreCoord(0, 0) for trace-safe decode loops."""
 
 import sys

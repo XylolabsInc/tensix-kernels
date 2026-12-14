@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // moe8.route (moe8.py): the router's top k and its weights for R rows on one core, from the
 // router's float32 logits [1, 1, R, E] (TILE) into moe8's ids [1, 1, R, k] (uint16, or uint32 with

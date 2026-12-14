@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // flung_swiglu_split_compute.cpp: computes silu(gate) * up in FP32 destination registers for pairs of tiles.
 

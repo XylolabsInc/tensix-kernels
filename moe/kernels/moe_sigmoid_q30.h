@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // sigmoid(x) at x = i / 16 - 16, i = 0 .. 512, in Q2.30 (rounded): the bounds moe_route.cpp's
 // sigmoid kind picks its candidates by (sigmoid is increasing, so x's value lies between its two

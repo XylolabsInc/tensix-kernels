@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Writer of the ternary matmul (t2_compute.cpp). With SPLIT it first loads the odd weight chunks
 // into the second weight CB (c_4; t2_wload.h), a second request stream next to the reader's. Then

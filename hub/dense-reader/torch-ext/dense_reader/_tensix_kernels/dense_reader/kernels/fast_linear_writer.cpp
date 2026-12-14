@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Writer of dense_reader/fast_linear.py: optionally preloads residual tiles into c_8/c_9,
 // streams the writer share of contiguous subblock-major weight chunks through a TRID ring

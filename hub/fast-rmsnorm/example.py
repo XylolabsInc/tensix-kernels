@@ -7,7 +7,7 @@
 # ]
 # ///
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """fast-rmsnorm: single-row decode RMSNorm on a Tensix device (or ttsim), against torch."""
 
 import torch

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Writer for K-chunked M-blocked prefill of fast_linear (v2: L1-acc compatible):
 // Phase 0 (HAS_RES): streams residual tiles into c_8 before K-loop.

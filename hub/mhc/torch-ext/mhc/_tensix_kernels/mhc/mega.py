@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """mega.py: single-dispatch 4-stream manifold Hyper-Connections mega-kernel with optional fused MoE router.
 
 Fuses `[optional residual inject +] 4-stream RMSNorm * gamma + Split-K W_down + SiLU + grouped W_up +

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Writer of the block Hadamard of one token (t2.py hadamard): row a of Y_b becomes row 0 of x''s K
 // tile 32b + a, rows 1-31 zero, written as whole bf16 tiles into x' [1, 1, 1, K] (interleaved, L1

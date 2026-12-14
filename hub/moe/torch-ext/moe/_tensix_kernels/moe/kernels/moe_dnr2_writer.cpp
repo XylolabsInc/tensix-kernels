@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Writer of moe8's down_rows with the second loader (moe8.down_rows(loaders=2); moe_dnr_reader.cpp with SPLIT): it
 // builds the union of the R x k ids (moe8_rows.h) as the reader does, loads the weights of its chunks of the running

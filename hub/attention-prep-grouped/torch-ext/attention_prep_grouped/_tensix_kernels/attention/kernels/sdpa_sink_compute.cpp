@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Compute of paged_sdpa_sink_decode (sdpa_sink.py): online FlashAttention in FP32 Dst over
 // a core's assigned paged KV blocks, initialized from (cb_m0, cb_l0) so per-head attention

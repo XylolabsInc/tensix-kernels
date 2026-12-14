@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """sdpa_sink.py: single-dispatch paged GQA decode attention with optional per-head sinks.
 
   sinks_packed = pack_sinks(device, sinks_1d, kv_heads=G)

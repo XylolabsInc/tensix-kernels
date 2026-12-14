@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: © 2026 Xylolabs
+# SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 # SPDX-License-Identifier: Apache-2.0
 
 """Run causal conv1d with four taps and SiLU for T Gated DeltaNet tokens.

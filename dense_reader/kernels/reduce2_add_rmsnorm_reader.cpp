@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Reader (NOC0) of dense_reader/fast_rmsnorm.py::reduce2_add_rmsnorm.
 // Streams rank-0 partial y0 and optional residual x from L1 interleaved BF16 TILE

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Compute of moe_grouped.combine_sum (moe_grouped.py): per output tile its Q float32 partials (c_0, unpacked to dest
 // as float32: the program sets UnpackToDestFp32 on c_0) into dest 0 .. Q - 1, summed on the SFPU in partial order

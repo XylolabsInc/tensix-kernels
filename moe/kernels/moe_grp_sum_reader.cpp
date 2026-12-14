@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Reader of moe_grouped.combine_sum (moe_grouped.py): output tile o = R x HT + c (row tile R, column tile c of y
 // [1, 1, S, H]) goes to core o mod C. For each of its tiles the Q = k_s x NH float32 partial tiles of yt

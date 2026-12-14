@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: © 2026 Xylolabs
+# SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 # SPDX-License-Identifier: Apache-2.0
 
 """Run R Gated DeltaNet decode steps in order in one device launch.

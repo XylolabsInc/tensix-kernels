@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: © 2026 Xylolabs
+# SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 # SPDX-License-Identifier: Apache-2.0
 
 """The causal depthwise conv in front of a Gated DeltaNet layer's recurrence (4 taps, a bias, SiLU) with its rolling

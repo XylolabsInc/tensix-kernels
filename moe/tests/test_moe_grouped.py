@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """Correctness of the grouped-expert MoE (moe/moe_grouped.py) on a Tensix device or ttsim.
 
   python -s moe/tests/test_moe_grouped.py [test names]     # or, with pytest: pytest -s moe/tests

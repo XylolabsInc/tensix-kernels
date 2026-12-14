@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2026 Xylolabs
+// SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 // SPDX-License-Identifier: Apache-2.0
 //
 // Writer of the DeltaNet's conv kernel (gdn_conv_compute.cpp): per group and token t, row j of the

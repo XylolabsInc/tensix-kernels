@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: © 2026 Xylolabs
+# SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 # SPDX-License-Identifier: Apache-2.0
 
 """Compare Mamba-2 decode and verification with an fp64 SSM recurrence.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // ple_gather_int2.cpp: INT2-b32 symmetric 128-dim per-layer embedding gather and RNE BF16 unpacker.
 // Each row is 40 B (8 uint32 words of 16 little-endian 2-bit codes + 4 BF16 block scales); 16 rows pack into one

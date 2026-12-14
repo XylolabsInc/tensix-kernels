@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Compute of gated_join (prep.py): per output tile, y = o * sigmoid(g) with o and g from the reader (bf16, exact in
 // Dst), the sigmoid and the product on the SFPU in fp32, rounded to bf16 to nearest once (tk::round_full). Rows past

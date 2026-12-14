@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // t2_wload.h: the weight loads of the ternary matmul (t2.py), shared by its reader and (with SPLIT)
 // its writer, which then load alternate chunks into two CBs (two request streams per core). The Python

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """Correctness of moe_router_fused and append_shared_expert on a Tensix device or ttsim.
 
 python -s moe/tests/test_router_fused.py [test names]

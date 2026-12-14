@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // moe_grp.h: the walk that the grouped expert kernels (moe_grp_reader.cpp, moe_grp_compute.cpp, moe_grp_writer.cpp;
 // moe_grouped.py) share, so the three agree on every block without talking.

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """prep.py: an attention layer's decode-step head preparation and gated head join, one ttnn.generic_op dispatch each.
 
   q, k, v, gate = attention_prep(src, cos, sin, q_weight, k_weight, heads=H, kv_heads=G, head_dim=D, ...)

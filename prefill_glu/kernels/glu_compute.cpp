@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: © 2023 Tenstorrent USA, Inc.
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 // Modified by Xylolabs, 2026: the blocked matmul's K loop over a pass's gate and up columns side by side, followed
 // by the GLU epilogue of each mode. Adapted from tenstorrent/tt-metal v0.81.1,
 // ttnn/cpp/ttnn/operations/matmul/device/kernels/compute/bmm_large_block_zm_fused_bias_activation.cpp.

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """Correctness of the ternary group-scale matmul (ternary_matmul/t2.py) against torch, on a Tensix device or ttsim.
 
   python -s ternary_matmul/tests/test_ternary.py [test names]     # or, with pytest: pytest -s ternary_matmul/tests

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Writer of dense_reader/fast_rmsnorm.py (gated_group_rmsnorm): reads gamma weight w on NOC1
 // concurrently with BRISC (directly into cb_pw when w resides in L1), unpacks normalized output

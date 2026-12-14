@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2026 Xylolabs
+// SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 // SPDX-License-Identifier: Apache-2.0
 //
 // The prompt's gates of the DeltaNet, as the stock gate ops compute them (tenstorrent/tt-metal v0.81.1's

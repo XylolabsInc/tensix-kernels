@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Q writer of attention/prep_kv.py: writes the DT normalized and rotated Q tiles directly to q_out.
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """sinkhorn_mhc: Zero-semaphore 4-stream Sinkhorn-Knopp mHC kernels for Tenstorrent Tensix devices.
 
 Wraps `strata.bh_sinkhorn_mhc` and mHC helpers in `strata.bh_fast_aux` from tensix-kernels.

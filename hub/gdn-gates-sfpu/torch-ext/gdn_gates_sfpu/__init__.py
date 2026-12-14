@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """gdn_gates_sfpu: Zero-semaphore GDN/KDA recurrence, MLA pack, router, RAR-v2, and PLE-160 kernels for Tensix.
 
 Wraps `strata.bh_fast_aux`, `strata.bh_kda_fast`, and `strata.ple_gather_160` from tensix-kernels.

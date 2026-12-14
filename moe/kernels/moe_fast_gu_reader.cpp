@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Reader of moe/moe_fast.py gate_up_fast kernel: consumes moe8.pack() tensors (P["gu"],
 // P["gu_table"]), overlaps ids/weights/table startup with incremental KW-tile x loading via

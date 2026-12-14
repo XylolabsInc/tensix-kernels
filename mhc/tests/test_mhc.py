@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """Correctness of the 4-stream manifold Hyper-Connections kernels (mhc/mhc4.py) on a Tensix device or ttsim.
 
 python -s mhc/tests/test_mhc.py [test names]

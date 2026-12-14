@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Compute for mhc_pre (INJECT=0) and mhc_inject_pre (INJECT=1):
 // - INJECT=1 Fused Pass-1: copy_tile(cb_h) + matmul_tiles(cb_inj, cb_b) into the same FP32 Dst slots, packing

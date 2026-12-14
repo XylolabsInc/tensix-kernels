@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """head_pick.py: the top-k LM head's exact rescore and pick on the device.
 
 lmhead.DeviceHead's device part leaves, per row, each block core's top-k candidates in a result tensor (linear.matmul's

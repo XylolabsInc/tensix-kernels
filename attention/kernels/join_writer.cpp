@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Writer of gated_join (prep.py): output tiles c0 .. c1 - 1 of y, from the compute (cb_y) or, with no gate, the
 // reader's joined tiles (cb_o) as they are.

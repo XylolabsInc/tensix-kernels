@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Integer-only Q30 fixed-point routing math shared by moe_router_fused_writer.cpp (exact sign-magnitude FP32 order
 // key, Q32.32 conversion, degree-9 Q30 exp, Newton reciprocal, Q30 sigmoid, 64-bit unsigned division, and RNE BF16

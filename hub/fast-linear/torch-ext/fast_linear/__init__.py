@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """fast-linear: subblock-major TRID-ring linear op for Tenstorrent Tensix devices.
 
 Supports decode (`M == 1`) and K-chunked M-blocked prefill (`M >= 2`) over one packed DRAM layout (`bfloat4_b`,

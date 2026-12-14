@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: © 2026 Tenstorrent USA, Inc.
-// SPDX-FileCopyrightText: © 2026 Xylolabs
+// SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 // SPDX-License-Identifier: Apache-2.0
 //
 // Writer of the multi-row decode kernel (gdn_verify_compute.cpp): per item (one head's row) the

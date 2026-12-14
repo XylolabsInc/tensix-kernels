@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """Shared pieces of the packages' tests.
 
 Each test module's test_* functions take the device as their one argument. Under pytest the root conftest.py provides

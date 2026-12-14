@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """moe_grouped.py: one MoE layer's routed experts for a chunk of S rows (S > 32: a prompt chunk, or a batched decode
 step of more than 32 rows) on Tenstorrent Tensix devices, through ttnn.generic_op, reading each chosen expert's packed
 weights once for all the rows routed to it in the chunk.

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """Kernel sources for ttnn.generic_op: a kernel file with its local headers inlined.
 
 Kernels are passed to ttnn as source text (KernelDescriptor.SourceType.SOURCE_CODE), which has no include path of its

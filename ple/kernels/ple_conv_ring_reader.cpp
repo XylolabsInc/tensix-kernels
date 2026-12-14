@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Reader (NOC 1) for ple_conv_ring_add_fused: loads const (3 FP32 tiles), sig_g (1 BF16 tile with padding zeroed),
 // val_row, gamma_conv, hyper (KA BF16 tiles each), and streams conv_taps[0..3] (4 BF16 tiles per k) into cb_taps.

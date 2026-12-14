@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Compute of the W4 dequantize (w4a16.py dequantize): every int4 weight tile (BFP4_b under the
 // constant exponent, so each value is its code q) times its group scales, s[kt, n] for K tile kt:

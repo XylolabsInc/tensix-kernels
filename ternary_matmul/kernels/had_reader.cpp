@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Reader of the block Hadamard of one token (t2.py hadamard; had_compute.cpp, had_writer.cpp): one
 // block of 1024 inputs per core, block b = the core's runtime argument.

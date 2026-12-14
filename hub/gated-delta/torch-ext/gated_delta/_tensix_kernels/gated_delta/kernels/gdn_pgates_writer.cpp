@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2026 Xylolabs
+// SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 // SPDX-License-Identifier: Apache-2.0
 //
 // Write prompt gates from gdn_pgates_compute.cpp. For each assigned row tile, write

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Reader of moe8's gate_up_rows (moe_gu_compute.cpp with DYN; moe8.py): R rows of x, each with its
 // own k experts. The work is by expert, not by slot: the union of the R x k ids (moe8_rows.h),

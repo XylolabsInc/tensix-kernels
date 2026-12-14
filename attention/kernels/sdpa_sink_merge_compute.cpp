@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Stage-2 compute of paged_sdpa_sink_decode (sdpa_sink.py): merges S split partial records
 // (m_s, l_s, acc_s[0..D_T-1]) in FP32 Dst and emits the BF16 attention output [GQA, D].

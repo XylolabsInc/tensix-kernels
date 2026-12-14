@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // flung_mod_split6_reader.cpp: direct ROW_MAJOR modulation LUT -> 6x [1, 1, 1, D] bfloat16 TILE unpacker.
 //

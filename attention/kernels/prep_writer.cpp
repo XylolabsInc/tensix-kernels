@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Writer of attention_prep (prep.py), one head group of one token: each own tile (cb_out from the compute, or cb_x
 // itself for a pure copy) to its page of the output, page0 + its tile column, rows r0 .. r1 - 1 (the whole page when

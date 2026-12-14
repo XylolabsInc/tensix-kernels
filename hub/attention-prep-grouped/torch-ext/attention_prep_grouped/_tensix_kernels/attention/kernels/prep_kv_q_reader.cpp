@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Q reader of attention/prep_kv.py: gathers HEADS query heads from fused qkv_raw (or qg) into
 // rows 0..HEADS-1 of cb_x (DT bf16 tiles) alongside q_norm weight, cos, sin, and a ones tile.

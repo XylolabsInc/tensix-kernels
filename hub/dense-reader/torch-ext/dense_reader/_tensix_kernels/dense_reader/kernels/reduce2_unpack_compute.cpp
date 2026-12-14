@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Compute of dense_reader/fast_rmsnorm.py::reduce2_unpack.
 // Adds rank-0 and rank-1 tiles with BF16 rounding (matching all_reduce).

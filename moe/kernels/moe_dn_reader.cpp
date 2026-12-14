@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Reader of moe8's down (moe_dn_compute.cpp; moe8.py): core j of bank `bank` holds ncols of H's
 // column tiles. For each of the k slots, expert ids[s]'s rows: in chunks of KW K rows, h's KW

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Compute of the block Hadamard of one token (t2.py hadamard): Y_b = H_32 X_b H_32 for the core's
 // block (Z = X_b H in fp32, then Y = H Z), packed in bf16. Y_b is 32 times the normalized

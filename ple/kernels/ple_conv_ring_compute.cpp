@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Compute for ple_conv_ring_add_fused:
 //   Pass 1: gated = sig_g @ val_row (FP32) -> local sum_sq -> cb_psum.

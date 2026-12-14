@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """gated-group-rmsnorm: zero-semaphore per-group decode gated group RMSNorm for Tenstorrent Tensix devices.
 
 Computes `silu(z) * rms_norm_g(y, eps) * weight` on one row (`[1, 1, 1, K]`, split into `groups` groups where

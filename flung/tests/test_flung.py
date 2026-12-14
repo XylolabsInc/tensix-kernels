@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """Correctness tests for the FLUNG-8B kernels (flung/ops.py) on a Tensix device or ttsim.
 
 python -s flung/tests/test_flung.py [test names]

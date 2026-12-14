@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Writer of moe8's gate_up_rows with the second loader (moe8.gate_up_rows(loaders=2); moe_gur_reader.cpp with SPLIT):
 // per unit n of this core (union index q = j + (n / G) * CPB, moe8_rows.h, group gi = n % G) it loads its chunks of

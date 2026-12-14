@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """prep_kv.py: single-dispatch decode attention prep + direct DRAM Q + direct BFP8 paged KV update.
 
 Fuses Q/K head RMSNorm + partial RoPE + direct DRAM Q output + direct BFP8 paged KV cache row

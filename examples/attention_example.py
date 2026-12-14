@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """attention: one decode step of a Qwen3.5-shaped gated attention layer (16 query heads, 4 KV heads, head size 256,
 rotary width 64, q and gate interleaved in the q projection's columns) from the projection row to the joined, gated
 heads: attention_prep (q / k norms, RoPE, the gate split, k and v written into bf16 caches at the position held on the

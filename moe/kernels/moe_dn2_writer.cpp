@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Writer of moe8's down with two loaders (moe_dn2_reader.cpp). With SPLIT it first loads its chunks of the running
 // chunk index (split.h) into c_4 (the reader loads the others into c_1, and h's tiles of every chunk), a second

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Writer of moe/moe_relu2.py's TRID-ring up_relu2_fast kernel: streams the writer's share of
 // weight chunks into cb_w2 through a TRID ring (SPLIT), then progressively writes each group's

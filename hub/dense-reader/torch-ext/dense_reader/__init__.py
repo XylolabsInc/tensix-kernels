@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """dense-reader: a matmul for decode on Tenstorrent Tensix devices, y = x @ W^T, with bfloat8_b, bfloat4_b or bfloat16
 weights in DRAM, bf16 activations, fp32 accumulation and a bf16 or float32 output, optionally fused with SwiGLU or
 GeGLU.

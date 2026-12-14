@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // ple_sfpu.h: SFPU helpers for the fused PLE decode kernels (ple_gate_fused and ple_conv_ring_add_fused).
 // Uses VectorMode::R with ITER=2 to cover all 32 columns of stream rows 0..3 across faces 0 and 1.

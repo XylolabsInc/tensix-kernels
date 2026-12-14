@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Writer of moe8's gate_up: per slot s of this core the valid products (the expert's pairs held
 // by this bank) to h's tiles s * PAIRS + first pair + p (h [1, k * I], interleaved).

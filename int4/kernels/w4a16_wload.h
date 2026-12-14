@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // w4a16_wload.h: the int4 weight loads of the W4A16 matmul, shared by its reader and (with
 // SPLIT) its writer, which load alternate chunks into two CBs (one request stream per RISC and NoC). A chunk is KW K rows of SBW tiles:

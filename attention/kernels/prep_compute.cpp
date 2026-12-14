@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Compute of attention_prep (prep.py), one head group of one token (heads in rows of cb_x's NT tiles):
 // - NORM: the squares of every tile (bf16 times bf16, exact in fp32) into cb_sq; their row sums, tile 0 first,

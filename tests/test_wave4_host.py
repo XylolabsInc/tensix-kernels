@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """Host-only unit tests for Wave 4 kernel features:
 - moe8 BFP8_b tile packing/unpacking, cache metadata, and repack_down
 - moe_fast cache key separation between BFP4_b and BFP8_b

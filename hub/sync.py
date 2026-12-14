@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """Copy the repository's packages into the Hugging Face kernel projects under hub/.
 
   python hub/sync.py           # write the copies
@@ -270,12 +270,12 @@ def files(kernel):
             text = p.read_text()
             out[f"_tensix_kernels/{rel}"] = relative(text, rel) if p.suffix == ".py" else text
     out["_tensix_kernels/__init__.py"] = (
-        "# SPDX-License-Identifier: Apache-2.0\n# Copyright 2026 Xylolabs\n"
+        "# SPDX-License-Identifier: Apache-2.0\n# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)\n"
         '"""A copy of the tensix-kernels packages this kernel runs (written by hub/sync.py)."""\n'
     )
     if has_gdn:
         out["_tensix_kernels/gated_delta/__init__.py"] = (
-            "# SPDX-License-Identifier: Apache-2.0\n# Copyright 2026 Xylolabs\n"
+            "# SPDX-License-Identifier: Apache-2.0\n# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)\n"
             '"""Package marker for gated_delta inside _tensix_kernels (written by hub/sync.py)."""\n'
         )
     for name, copy in TOP.items():

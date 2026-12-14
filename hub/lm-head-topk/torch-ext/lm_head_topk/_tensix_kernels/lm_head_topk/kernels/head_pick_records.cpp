@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // head_pick's records-only pick (head_pick.py: pick_records), one core for every row. Per row, the top-k result's best
 // candidate by the device's own logit, with no rescore, then its token from a map. It serves a draft head: a sub-head of

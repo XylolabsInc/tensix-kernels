@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """Argument and cache guards that need no device: the packages are imported against a stand-in ttnn and called with
 stand-in tensors, so the checks that run before any device call can be tested on the host (a device, when ttnn has one,
 is not opened). Run with `pytest -s -p no:cacheprovider tests/test_host_guards.py`."""

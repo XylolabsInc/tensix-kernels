@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // flung_kv_write_writer.cpp: writes active-block [B, H, sq, D] bfloat16 TILE K and V tiles into rows
 // [past_len : past_len + sq] of persistent [B, H, sk, D] buffers without modifying committed prefix rows.

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: © 2023 Tenstorrent USA, Inc.
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 // Modified by Xylolabs, 2026: the matmul_block loop rewritten for the grouped experts' MB row tiles of gathered rows,
 // the GLU and the routing coefficients in dest, then the down projection of the unit's h. Adapted from
 // tenstorrent/tt-metal v0.81.1,

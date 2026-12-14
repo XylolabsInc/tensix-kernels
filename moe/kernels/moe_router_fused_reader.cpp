@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Reader for moe_router_fused (router_fused.py): loads this core's nk tiles of x [1, 1, 1, H] (DRAM or L1 via
 // TensorAccessor) into cb_x and streams even subblocks (sb % 2 == 0) of the Split-K DRAM-sharded router weight

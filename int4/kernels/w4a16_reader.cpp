@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Reader of the W4A16 group-scale matmul (w4a16_compute.cpp), one token:
 //   - ones: a bf16 tile with 1.0 in row 0 (the column sum's operand);

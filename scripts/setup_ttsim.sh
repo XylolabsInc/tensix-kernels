@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 #
 # setup_ttsim.sh DIR: everything the checks need without a Tenstorrent card, in DIR (made if absent):
 #   DIR/venv   a Python venv with ttnn 0.83.0 and torch 2.15.0 from PyPI

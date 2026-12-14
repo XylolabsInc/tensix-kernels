@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Reader of attention_prep (prep.py), one head group of one token on this core: heads h0 .. h1 - 1 of one role (q, k or
 // v), each a D-vector at source tile column base + h * stride (D / 32 tiles). The source row of token `tok` is row tok

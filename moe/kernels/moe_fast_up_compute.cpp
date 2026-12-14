@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Compact compute of moe/moe_relu2.py up_relu2_fast kernel: reads each unit tile count gcnt
 // (<= 4) and routing weight scalar bits from cb_meta, accumulates exact-width matmul_block into

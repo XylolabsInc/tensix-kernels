@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // dense_wload.h: the weight loads of the dense reader, shared by its reader and (with SPLIT) its writer, which then
 // load their chunks into two CBs (two request streams per core, one per data-movement RISC and NoC). The Python side

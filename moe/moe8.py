@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """moe8.py: a mixture-of-experts layer that reads only the chosen experts, on Tenstorrent Tensix devices, through
 ttnn.generic_op. The expert ids are read on the device, so every op is traceable and nothing goes to the host.
 

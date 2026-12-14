@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Xylolabs
+# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 """t2.py: a ternary-weight matmul with group scales along K (trits -1, 0, +1 and one scale per output channel and G
 inputs), launched through ttnn.generic_op: one token (t2_linear), many rows (t2m_linear), and linear() choosing by
 rows.

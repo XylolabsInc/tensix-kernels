@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Compute of dense_reader/fast_linear.py: K-innermost matmul_block accumulation directly in
 // FP32 Dst registers across subblocks of MT x SBW output tiles with zero L1 accumulator traffic.

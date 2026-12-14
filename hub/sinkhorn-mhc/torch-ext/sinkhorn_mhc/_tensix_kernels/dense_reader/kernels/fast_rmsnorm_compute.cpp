@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // Compute of dense_reader/fast_rmsnorm.py: squares NP0+NP1 packed tiles from reader/writer
 // in FP32 (with optional PRE_ADD fused x + add_in rounded to BF16 before squaring), reduces

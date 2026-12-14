@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Xylolabs
+// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
 //
 // flung_kv_write_reader.cpp: streams active-block [B, H, sq, D] bfloat16 TILE K and V tiles into CB 0.
 
