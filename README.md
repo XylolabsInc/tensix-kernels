@@ -1,15 +1,29 @@
-<div align="center">
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/XylolabsInc/dx-open-runtime/main/assets/xylolabs-lockup-dark.svg">
+    <img src="https://raw.githubusercontent.com/XylolabsInc/dx-open-runtime/main/assets/xylolabs-lockup.svg" alt="Xylolabs" width="360">
+  </picture>
+</p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/XylolabsInc/tensix-bfp-gptq/main/assets/xylolabs-lockup-dark.svg">
-  <img src="https://raw.githubusercontent.com/XylolabsInc/tensix-bfp-gptq/main/assets/xylolabs-lockup.svg" alt="Xylolabs" height="40">
-</picture>
+<h1 align="center">tensix-kernels</h1>
 
-# tensix-kernels
+<p align="center"><b>Decode, MoE and attention kernels for Tenstorrent chips on stock ttnn</b></p>
 
-[License](LICENSE) · [ttnn 0.83.0](https://github.com/tenstorrent/tt-metal/releases/tag/v0.83.0) · [Hugging Face](https://huggingface.co/Xylolabs)
+<p align="center">
+  <img alt="Decode matmul: BFP4 / BFP8 / BF16" src="https://img.shields.io/badge/decode%20matmul-BFP4%20%2F%20BFP8%20%2F%20BF16-41B9B9">
+  <img alt="MoE: supported" src="https://img.shields.io/badge/MoE-supported-41B9B9">
+  <img alt="Linear attention: supported" src="https://img.shields.io/badge/linear%20attention-supported-41B9B9">
+  <img alt="ttsim: supported" src="https://img.shields.io/badge/ttsim-supported-41B9B9">
+  <img alt="Kernel Hub: 13 projects" src="https://img.shields.io/badge/Kernel%20Hub-13%20projects-41B9B9">
+  <br>
+  <img alt="Tenstorrent Tensix" src="https://img.shields.io/badge/Tenstorrent-Tensix-6C3BAA">
+  <img alt="Python 3.10 / 3.12" src="https://img.shields.io/badge/Python-3.10%20%2F%203.12-3776AB?logo=python&amp;logoColor=white">
+  <img alt="C++ device kernels" src="https://img.shields.io/badge/C%2B%2B-device%20kernels-00599C?logo=cplusplus&amp;logoColor=white">
+  <img alt="ttnn 0.83.0" src="https://img.shields.io/badge/ttnn-0.83.0-6C3BAA">
+  <img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-555555">
+</p>
 
-</div>
+[Hugging Face](https://huggingface.co/Xylolabs)
 
 Device kernels for LLM inference on Tenstorrent Tensix devices, launched from Python through `ttnn.generic_op` on stock
 tt-metal and ttnn.
