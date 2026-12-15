@@ -47,16 +47,13 @@ when `trust_remote_code` names it, as above.
 |---|---|---|---|
 | `open_device(device_id=0)` | int | ttnn device | Open a Tensix device or ttsim |
 | `close_device(device)` | ttnn device | None | Close a device from `open_device` |
-| `pack(device, gate_up, down, *, gu_bias=None, dtype="bfloat4_b", kblock=False)` | gate_up: float [E, H, 2I] as [up \| gate]; down: float [E, I, H]; gu_bias: float [E, 2I]; dtype `bfloat4_b` or `bfloat8_b` | experts (dict) | Pack one layer's gated experts on the device |
-| `pack_relu2(device, up, down, *, cores_per_bank=3, banks=None)` | up: float [E, H, I]; down: float [E, I, H] | experts (dict) | Pack one layer's non-gated ReLU-squared experts as BFP4_b |
-| `moe(x, experts, logits, k, *, act="silu", fidelity="hifi2", kind="softmax", bias=None, scale=1.0, norm=True, groups=None, fast=False)` | x: float [R, H] or ttnn bf16 TILE; logits: float [R, E] or ttnn float32 TILE; act `silu`, `gelu_tanh`, `swiglu_oai` or `relu2` | y: bf16 [R, H] | Route each row and run its top k experts |
-| `route(logits, k, *, device=None, kind="softmax", bias=None, scale=1.0, norm=True, groups=None)` | logits: float [R, E]; kind `softmax` or `sigmoid`; bias: float [E]; groups: (n_group, topk_group) | ids int64 [R, k], weights bf16 [R, k] | The router's top k on the device |
-| `reference(x, gate_up, down, ids, weights, *, act="silu", gu_bias=None)` | x: float [R, H]; gate_up, down as `pack`; ids, weights [R, k] | float64 [R, H] | The float64 reference of gated `moe` for given routing |
-| `reference_relu2(x, up, down, ids, weights)` | x: float [R, H]; up, down as `pack_relu2`; ids, weights [R, k] | float64 [R, H] | The float64 reference of ReLU-squared `moe` for given routing |
-| `route_reference(logits, k, *, kind="softmax", bias=None, scale=1.0, norm=True, groups=None)` | as `route` | ids int64 [R, k], weights float64 [R, k] | The float64 reference of `route` |
-| `bfp4_round(w)` | w: float [..., K, N], K and N multiples of 32 | float32 [..., K, N] | w's values on the BFP4_b grid |
-| `bfp8_round(w)` | w: float [..., K, N], K and N multiples of 32 | float32 [..., K, N] | w's values on the BFP8_b grid |
-| `deallocate(experts)` | experts (dict) | None | Free the packed experts' device tensors |
+| `pack(device, gate_up, down, *, gu_bias=None, dtype="bfloat4_b", kblock=False)` | `gate_up [E,H,2I]`, `down [E,I,H]`, optional bias | experts dict | Pack gated experts (`bfloat4_b` / `bfloat8_b`) |
+| `pack_relu2(device, up, down, *, cores_per_bank=3, banks=None)` | `up [E,H,I]`, `down [E,I,H]` | experts dict | Pack ReLU-squared experts as BFP4_b |
+| `moe(x, experts, logits, k, *, act="silu", fidelity="hifi2", kind="softmax", bias=None, scale=1.0, norm=True, groups=None, fast=False)` | `x [R,H]`, `logits [R,E]`, `act` (`silu`/`gelu_tanh`/`swiglu_oai`/`relu2`) | bf16 `[R,H]` | Route rows and run top-k experts |
+| `route(logits, k, *, device=None, kind="softmax", bias=None, scale=1.0, norm=True, groups=None)` | `logits [R,E]`, `softmax` or `sigmoid` | `ids [R,k]`, `weights [R,k]` | On-device top-k router |
+| `reference(...)`, `reference_relu2(...)`, `route_reference(...)` | host float tensors | float64 | Float64 reference implementations |
+| `bfp4_round(w)`, `bfp8_round(w)` | float `[...,K,N]` (multiples of 32) | float32 | Round to BFP4_b / BFP8_b grid |
+| `deallocate(experts)` | experts dict | None | Free packed device tensors |
 
 ## Supported dtypes
 
@@ -67,3 +64,7 @@ when `trust_remote_code` names it, as above.
 ## License
 
 Apache License 2.0, with tt-metal's attribution in `NOTICE.txt`.
+
+## Trademarks
+
+Independent community project; not affiliated with, endorsed by, or sponsored by Tenstorrent Inc. Tenstorrent, Tensix, Blackhole, and Wormhole are trademarks or registered trademarks of Tenstorrent Inc.

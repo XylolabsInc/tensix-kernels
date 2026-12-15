@@ -57,3 +57,7 @@ when `trust_remote_code` names it, as above.
 ## License
 
 Apache License 2.0, with tt-metal's attribution in `NOTICE.txt`.
+
+## Trademarks
+
+Independent community project; not affiliated with, endorsed by, or sponsored by Tenstorrent Inc. Tenstorrent, Tensix, Blackhole, and Wormhole are trademarks or registered trademarks of Tenstorrent Inc.

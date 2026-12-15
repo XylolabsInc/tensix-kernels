@@ -10,8 +10,7 @@ tags:
 # attention-prep-grouped
 
 Decode attention head preparation, RoPE, paged KV cache update, gated output join, and paged GQA decode SDPA with
-optional attention sinks for Tenstorrent Tensix devices (`attention_prep`, `attention_prep_grouped`,
-`gated_join_grouped`, `attn_prep_kv`, `pack_sinks`, `paged_sdpa_sink_decode`), from the `attention` package of
+optional attention sinks for Tenstorrent Tensix devices, from the `attention` package of
 [tensix-kernels](https://github.com/XylolabsInc/tensix-kernels).
 
 ## Requirements
@@ -65,3 +64,7 @@ when `trust_remote_code` names it, as above.
 ## License
 
 Apache License 2.0, with tt-metal's attribution in `NOTICE.txt`.
+
+## Trademarks
+
+Independent community project; not affiliated with, endorsed by, or sponsored by Tenstorrent Inc. Tenstorrent, Tensix, Blackhole, and Wormhole are trademarks or registered trademarks of Tenstorrent Inc.

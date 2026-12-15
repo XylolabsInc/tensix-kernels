@@ -114,3 +114,7 @@ gated_delta/run_tests.sh          # gated_delta's checks and its four examples (
 
 Apache License, Version 2.0 ([LICENSE](LICENSE)). Files that follow tt-metal files are credited in [NOTICE](NOTICE)
 and [ORIGINS.md](ORIGINS.md).
+
+## Trademarks
+
+Independent community project; not affiliated with, endorsed by, or sponsored by Tenstorrent Inc. Tenstorrent, Tensix, Blackhole, and Wormhole are trademarks or registered trademarks of Tenstorrent Inc.

@@ -9,14 +9,9 @@ tags:
 
 # strata-moe
 
-Zero-semaphore mixed-precision Strata MoE decode and batched prefill kernels for Tenstorrent Tensix devices:
-FWHT-128 transforms (`fwht128`, `fwht128_sxd`), Strata v1.2 format packing (`BFP4_R`, `S1.5`, `S2_K`, `S3_K`),
-EP1/EP2/EP4 decode with optional fused shared-expert paths (`gate_up`, `down`, `moe_layer`, `moe_layer_ep`),
-batched prefill (`bucket_local_experts`, `moe_prefill_bfp4_ep`, `moe_prefill_mckp_ep`), mesh reduction and
-RMSNorm helpers (`reduce_add_mesh`, `reduce_add_rmsnorm_mesh`, `reduce4`, `reduce_add_rmsnorm_v2`),
-clamped SwiGLU and gated residual add (`clamped_swiglu`, `gated_add`), and group-limited routing
-(`sigmoid_group_router_fused`, `sigmoid_group_router_batched`, `sigmoid_group_router_from_logits`), from the
-`strata` package of [tensix-kernels](https://github.com/XylolabsInc/tensix-kernels).
+Mixed-precision Strata MoE decode and batched prefill kernels (EP1/EP2/EP4), FWHT-128 transforms, group-limited
+routing, and multi-chip reduction helpers for Tenstorrent Tensix devices, from the `strata` package of
+[tensix-kernels](https://github.com/XylolabsInc/tensix-kernels).
 
 ## Requirements
 
@@ -52,7 +47,7 @@ when `trust_remote_code` names it, as above.
 | `close_device(device)` | ttnn device | None | Close a device from `open_device` |
 | `fwht128_cpu(x)`, `quantize_to_strata_codes(...)`, `dequantize_strata_codes(...)`, `strata_moe_layer_ref(...)` | host torch tensors | host torch tensors | CPU Strata v1.2 transform, quantization, and reference MoE |
 | `pack_layer(...)`, `pack_layer_from_bfp4_store(...)`, `pack_layer_from_mixed_store(...)` | device and expert weights/stores | packed layer dict | Pack Strata mixed-precision or BFP4_R weights into DRAM banks |
-| `fwht128(x, ...)`, `fwht128_sxd(x, ...)`, `fwht128_matrix(device)` | ttnn TILE tensors | ttnn TILE tensors | On-device 128-point Walsh-Hadamard transform |
+| `fwht128(x, ...)`, `fwht128_sxd(x, ...)`, `fwht128_matrix(device)` | ttnn TILE tensors | ttnn TILE tensors | On-device 128-point FWHT transform |
 | `gate_up(...)`, `down(...)`, `moe_layer(...)`, `moe_layer_ep(...)`, `moe_layer_ep2(...)` | activation, router ids/weights, packed layer | ttnn bf16 TILE | Zero-semaphore mixed-precision MoE decode (EP1/EP2/EP4) |
 | `bucket_local_experts(...)`, `moe_prefill_bfp4_ep(...)`, `moe_prefill_mckp_ep(...)` | batched prefill activations and packed layer | ttnn bf16 TILE | Batched expert-grouped MoE prefill reusing decode DRAM weights |
 | `sigmoid_group_router_fused(...)`, `sigmoid_group_router_batched(...)`, `sigmoid_group_router_from_logits(...)` | FP32 logits and choice bias | `(ids_u16, w_bf16)` | Group-limited top-k sigmoid router on device |
@@ -67,3 +62,7 @@ when `trust_remote_code` names it, as above.
 ## License
 
 Apache License 2.0, with tt-metal's attribution in `NOTICE.txt`.
+
+## Trademarks
+
+Independent community project; not affiliated with, endorsed by, or sponsored by Tenstorrent Inc. Tenstorrent, Tensix, Blackhole, and Wormhole are trademarks or registered trademarks of Tenstorrent Inc.
