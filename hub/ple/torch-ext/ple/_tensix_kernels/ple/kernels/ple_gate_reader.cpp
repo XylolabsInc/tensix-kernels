@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Reader (NOC 1) for ple_gate_fused: loads the 3 FP32 reduction constant tiles (ones, 1/H, 1/sqrt(H)),
 // hyper [1, 1, 4, H], unflattens key_flat [1, 1, 1, 4*H] into [4, H], and loads gamma_key / gamma_query

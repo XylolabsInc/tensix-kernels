@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Gate mover of attention/prep_kv.py: copies a slice [a0, a1) of gate tiles from fused qkv_raw
 // (or interleaved qg) directly into gate_out.

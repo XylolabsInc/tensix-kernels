@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: © 2025 Tenstorrent USA, Inc.
 // SPDX-FileCopyrightText: © 2023 Tenstorrent USA, Inc.
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 // Modified by Xylolabs, 2026: the in0 sender and receiver of the 2-D multicast matmul in one kernel, for the GLU
 // program's row blocks and passes. Adapted from tenstorrent/tt-metal v0.81.1,
 // ttnn/cpp/ttnn/operations/matmul/device/kernels/dataflow/reader_bmm_tile_layout_in0_sender_padding.cpp and

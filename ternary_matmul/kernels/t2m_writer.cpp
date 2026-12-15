@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Writer of the multi-row ternary matmul (t2m_compute.cpp). With SPLIT it first loads the odd
 // weight chunks into the second weight CB (c_4; t2_wload.h). Then the core's output tiles, tile

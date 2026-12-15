@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Writer of dense_reader/fast_rmsnorm.py: when KT1 > 0, assists BRISC on NOC1 by reading the
 // second half of KT row-0 slices into c_9 (and optional PRE_ADD add_in into c_13) with zero

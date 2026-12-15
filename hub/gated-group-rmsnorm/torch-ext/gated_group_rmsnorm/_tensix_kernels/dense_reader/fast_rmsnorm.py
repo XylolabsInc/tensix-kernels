@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """fast_rmsnorm.py: single-dispatch multi-core decode RMSNorm for [1, 1, 1, K] BF16 TILE tensors.
 
 Multi-core single-row decode RMSNorm without inter-core synchronization: each core packs row 0 of

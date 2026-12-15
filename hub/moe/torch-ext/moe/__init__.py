@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """moe: a mixture-of-experts layer on Tenstorrent Tensix devices that reads only the chosen experts' weights.
 
 The experts are packed once per layer as BFP4_b or BFP8_b tiles in DRAM (`pack` for gated SwiGLU/GeGLU/swiglu_oai

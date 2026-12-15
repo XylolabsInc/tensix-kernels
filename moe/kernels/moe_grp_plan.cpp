@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // The plan of moe_grouped.plan (moe_grouped.py) on one core, integer arithmetic only: the S x KS (row, slot) pairs of
 // ids [1, 1, S, KS] (uint16 TILE) and w (bf16 TILE) grouped by expert in increasing expert id and, within an expert,

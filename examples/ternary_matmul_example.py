@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """ternary_matmul: one token through a ternary-weight matmul (trits -1, 0, +1 with a scale per 128 inputs), against
 torch.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Writer of mhc/mega.py: prefetches W_down[sb=1], W_up writer tiles, and optional W_router[sb=1],
 // streams h_out and mixed (with optional LIVE_OUT partial writes), participates in PACK128 /

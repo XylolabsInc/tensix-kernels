@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """Correctness of the MoE ops (moe/moe8.py) against torch, on a Tensix device or ttsim.
 
   python -s moe/tests/test_moe.py [test names]     # or, with pytest: pytest -s moe/tests

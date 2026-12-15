@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """Fused Per-Layer Embedding (PLE) gate and dilated-conv ring decode kernels.
 
 Both kernels pick a dynamic rectangular compute grid ``G <= min(H // 32, grid.x * grid.y, 32)`` dividing

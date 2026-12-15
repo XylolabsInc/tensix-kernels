@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // flung_swiglu_split_reader.cpp: reads paired gate [0..NT-1] and up [NT..2*NT-1] tiles of [B, C, sq, 2*H]
 // bfloat16 TILE inputs into CB 0 (gate) and CB 1 (up).

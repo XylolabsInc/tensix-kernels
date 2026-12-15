@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """lm-head-topk: an LM head on Tenstorrent Tensix devices that returns token ids, not logits.
 
 Supports both chunked dense-reader top-k (`prepare_head` / `LMHead`) and single-dispatch subblock-major TRID-ring

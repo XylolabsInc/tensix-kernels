@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """Tests for paged_sdpa_sink_decode (sdpa_sink.py) across single-tile and multi-tile contexts."""
 
 import math

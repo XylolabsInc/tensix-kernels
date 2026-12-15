@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Q/K compute of attention/prep_kv.py: HiFi4 FP32-accumulated head RMSNorm + partial RoPE
 // (tiles 0..RT-1 rotated, RT..DT-1 passed through) -> cb_out (bf16), plus optional BFP8_b pack

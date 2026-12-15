@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """strata_moe: Zero-semaphore mixed-precision Strata MoE decode, prefill, and group router for Tensix.
 
 Wraps `strata.strata_format`, `strata.strata_moe`, `strata.strata_moe_prefill`, and `strata.bh_group_router`

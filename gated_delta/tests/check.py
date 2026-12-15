@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 # SPDX-License-Identifier: Apache-2.0
 
 """Compare chunked gated delta-rule prefill with an fp64 recurrence on ttsim or a device.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Reader of paged_sdpa_sink_decode Split-K Stage 2 merge: reads on-device cur_pos to compute
 // the active split count n_active <= S, pushes n_active to cb_meta, and reads only active partial

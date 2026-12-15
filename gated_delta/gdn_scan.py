@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: © 2026 Tenstorrent USA, Inc.
-# SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 # Modified by Xylolabs, 2026: the program layout (which cores take which heads, the circular buffers and the
 # kernel arguments of each kernel) reimplemented in Python. Adapted from tenstorrent/tt-metal v0.81.1,
 # ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/chunk_gdn_mono_program_factory.cpp.

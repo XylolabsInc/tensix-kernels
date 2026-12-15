@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Writer of paged_sdpa_sink_decode (sdpa_sink.py): either packs rows 0..GQA-1 of cb_out
 // directly into the concatenated decode output o [1, 1, 1, H * D] (SPLIT_OUT=0), or

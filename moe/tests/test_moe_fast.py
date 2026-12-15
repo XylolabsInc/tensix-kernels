@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """Device parity tests for moe/moe_fast.py against moe/moe8.py on Wormhole / Blackhole (or ttsim)."""
 
 import sys

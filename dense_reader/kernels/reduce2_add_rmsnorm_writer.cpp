@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Writer (NOC1) of dense_reader/fast_rmsnorm.py::reduce2_add_rmsnorm.
 // Streams rank-1 partial y1 (sparse or dense-packed) on NOC1 alongside owned

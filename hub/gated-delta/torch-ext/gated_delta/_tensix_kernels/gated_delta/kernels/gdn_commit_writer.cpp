@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
 // Write committed pages from gdn_commit_reader.cpp to their destinations in batches.

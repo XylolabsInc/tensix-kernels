@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Writer of head_pick (head_pick.py). From the reader the TOP candidates (c_3: the valid count, the keys, the ids), from
 // the compute the out tile (c_16: row r holds candidate c's logit in column c; fp32, or bf16 with ROUND). The pick is

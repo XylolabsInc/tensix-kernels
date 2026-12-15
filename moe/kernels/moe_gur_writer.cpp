@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Writer of moe8's gate_up_rows: per unit (union index q of this core, moe8_rows.h) the valid
 // products (expert list[q]'s pairs held by this bank) to h's tiles q * PAIRS + first pair + p

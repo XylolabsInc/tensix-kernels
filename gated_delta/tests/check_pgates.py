@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 # SPDX-License-Identifier: Apache-2.0
 
 """Check prompt gates against stock ttnn ops, bit for bit over logical columns.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Compute for ple_gate_fused:
 //   Pass 1: local partial sum_sq for K and Q -> cb_psum (2 FP32 tiles).

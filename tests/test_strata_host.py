@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """Host-side unit tests for the `strata` package and its three Hugging Face Hub projects.
 
 Runs without a device or `ttnn`: tests Strata v1.2 FWHT-128, codec quantization/packing, reference MoE,

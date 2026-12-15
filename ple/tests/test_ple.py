@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """Device tests for the ple/ package: INT2-b32 gather (hash_mode=False/True, single/two-tensor, OOB zeroing),
 fused PLE gate + 12-step dilated-conv ring decode against float64 reference, and tok_advance_ring wraparound."""
 

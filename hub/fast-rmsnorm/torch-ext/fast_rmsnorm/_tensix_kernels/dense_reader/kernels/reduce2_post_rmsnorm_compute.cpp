@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Compute of dense_reader/fast_rmsnorm.py::reduce2_rmsnorm (post-norm + optional residual add).
 // Computes s = bf16(y0 + y1), h = rms_norm(s, w, eps), and optional out = h + residual

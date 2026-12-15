@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """mhc: 4-stream manifold Hyper-Connections (mHC) decode kernels for Tenstorrent Tensix devices.
 
 Wraps the `mhc` package of tensix-kernels: Sinkhorn-projected stream mixing (`mhc_pre`, `mhc_inject_pre`), split-K

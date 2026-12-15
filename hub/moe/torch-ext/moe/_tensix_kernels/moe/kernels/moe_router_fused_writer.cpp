@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Writer for moe_router_fused (router_fused.py):
 // 1. Streams odd subblocks (sb % 2 == 1) of the Split-K DRAM-sharded router weight into cb_w1 on NOC 0.

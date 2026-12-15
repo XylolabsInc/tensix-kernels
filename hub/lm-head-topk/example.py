@@ -7,7 +7,7 @@
 # ]
 # ///
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """lm-head-topk: token ids for two rows from a bfloat4_b head on a Tensix device (or ttsim), rescored and picked on
 the device, against a bf16 head in torch.
 

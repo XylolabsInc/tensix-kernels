@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 # SPDX-License-Identifier: Apache-2.0
 
 """Check output_gate_type="sigmoid" across prefill (gdn_scan), verify (gdn_verify, R in {1, 4}),

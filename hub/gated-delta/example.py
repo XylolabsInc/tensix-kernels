@@ -7,7 +7,7 @@
 # ]
 # ///
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """gated-delta: verify the Hub package loads and runs the float64 recurrent reference."""
 
 import torch

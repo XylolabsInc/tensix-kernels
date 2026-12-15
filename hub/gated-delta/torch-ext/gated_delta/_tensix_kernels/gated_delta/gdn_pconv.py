@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# SPDX-FileCopyrightText: Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 # SPDX-License-Identifier: Apache-2.0
 
 """Run prompt causal conv1d with four taps, no bias, and SiLU on fused q|k|v channels.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Reader of dense_reader/fast_linear.py: streams contiguous subblock-major weight chunks
 // [n_sb, KT, SBW] (bfloat4_b, bfloat8_b, or bfloat16) from a core assigned DRAM bank through

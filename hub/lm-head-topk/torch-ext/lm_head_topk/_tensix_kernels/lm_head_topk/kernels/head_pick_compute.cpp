@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Compute of head_pick (head_pick.py). The reader's gathered rows (c_1: DT / CW blocks of 32 row-major rows, the TOP
 // candidates' bf16 head rows and zeros) are tilized into c_2 (DT tiles: candidate c in row c of each), then x's DT tiles

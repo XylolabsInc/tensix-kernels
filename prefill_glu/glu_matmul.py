@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """glu_matmul.py: the gate and up projections of a GLU MLP for prompt rows in one 2-D multicast matmul program per
 column block, h = act(x Wg) * (x Wu) written straight into its columns of a preallocated [M, N] output, on Tenstorrent
 Tensix devices through ttnn.generic_op.

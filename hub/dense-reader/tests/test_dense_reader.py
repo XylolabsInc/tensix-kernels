@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """The kernel Xylolabs/dense-reader, loaded with kernels.get_kernel, on a Tensix device or ttsim.
 
   LOCAL_KERNELS=Xylolabs/dense-reader=PATH pytest -s tests     # PATH: the kernel-builder build (build/torch-cpu)

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Reader of moe/moe_relu2.py up_relu2_fast kernel: overlaps ids/weights/table startup with
 // incremental KW-tile x loading via zero-division bank stepping, issues DRAM weight reads ahead

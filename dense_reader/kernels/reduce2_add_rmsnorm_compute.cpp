@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Compute of dense_reader/fast_rmsnorm.py::reduce2_add_rmsnorm.
 // Sums rank-0/rank-1 partials with BF16 rounding (matching all_reduce), optionally adds

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Writer of the W4A16 group-scale matmul (w4a16_compute.cpp). With SPLIT it first loads the odd
 // weight chunks into the second weight CB (c_4; w4a16_wload.h), a second request stream next to

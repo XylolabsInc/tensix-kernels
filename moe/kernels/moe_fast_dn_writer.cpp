@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Writer of moe/moe_fast.py's TRID-ring down_fast kernel: optionally preloads residual (c_8)
 // and expert down_bias tiles (c_7), streams the writer's share of down weight chunks through

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """mhc4.py: 4-stream manifold Hyper-Connections decode kernels for Tenstorrent Tensix devices via ttnn.generic_op.
 
 Implements single-token (S = 1) 4-stream (C = 4) manifold Hyper-Connections over hyper [1, 1, 4, H] BF16 TILE:

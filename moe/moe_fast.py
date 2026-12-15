@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """moe_fast.py: TRID-ring + XROWS + compact fast decode ops for moe8.pack() experts.
 
 Consumes the exact P = moe8.pack(...) tensors (P["gu"], P["gu_table"], P["dn"]) with zero

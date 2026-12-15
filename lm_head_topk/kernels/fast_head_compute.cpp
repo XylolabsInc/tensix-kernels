@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Compute of lm_head_topk's single-dispatch fast decode head (fast_head.py): K-innermost
 // matmul_block accumulation directly in FP32 Dst registers across subblocks of SBW (4 or 8)

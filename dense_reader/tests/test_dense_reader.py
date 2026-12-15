@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """Correctness of the dense reader (dense_reader/linear.py) against torch, on a Tensix device or ttsim.
 
   python -s dense_reader/tests/test_dense_reader.py [test names]     # or, with pytest: pytest -s dense_reader/tests

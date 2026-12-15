@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Reader of gated_join (prep.py): output tiles c0 .. c1 - 1 of y [1, 1, T, H D]. Tile c covers columns 32 c .. 32 c + 31,
 // part j = c % NT of head h = c / NT; its row t is row h % 32 of tile j in batch slot t of o [1, T, H, D] (slot t, tile

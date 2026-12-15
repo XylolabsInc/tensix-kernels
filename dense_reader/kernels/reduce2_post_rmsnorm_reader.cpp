@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Reader (NOC0) of dense_reader/fast_rmsnorm.py::reduce2_rmsnorm (post-norm + optional
 // BF16 or FP32 residual add). Streams rank-0 dense-packed y0 into NP dense tiles, and

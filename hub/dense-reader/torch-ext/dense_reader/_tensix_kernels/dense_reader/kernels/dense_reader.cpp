@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Reader of the dense reader's matmul (dense_compute.cpp): the core's scale tiles once (unless NOSCALE), then per x
 // block its x tiles and the weight chunks in the order the compute consumes them (with SPLIT only the reader's share

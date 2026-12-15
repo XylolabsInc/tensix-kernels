@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """gated-delta: linear-attention, KDA, causal conv1d and Mamba-2 kernels for Tenstorrent Tensix devices.
 
 Wraps the `gated_delta` package of tensix-kernels: chunked prefill (`gated_delta_rule`), multi-row speculative verify

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // mhc_sfpu.h: SFPU helpers for the 4-stream manifold Hyper-Connections kernels (mhc_pre, mhc_inject_pre,
 // mhc_down_mid, mhc_up_combine, mhc_down_up). Uses VectorMode::R with ITER=2 to cover all 32 columns of rows 0..3

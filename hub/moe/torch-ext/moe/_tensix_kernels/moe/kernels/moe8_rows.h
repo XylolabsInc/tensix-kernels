@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // moe8_rows.h: what the readers and writers of moe8's R-row ops (moe8.py gate_up_rows,
 // down_rows) share. The ids and the routing weights are TILE tensors [1, 1, R, k] (R <= 32,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Compute for moe_router_fused (router_fused.py):
 // Phase 1a: Split-K HiFi4 matmul of core's nk x-tiles against NS subblocks of SBW router weight tiles (cb_w0 for even

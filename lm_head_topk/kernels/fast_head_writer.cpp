@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Writer of lm_head_topk's single-dispatch fast decode head (fast_head.py): streams the
 // writer's share of BFP4_b weight chunks through a TRID ring into c_4, overlaps a NaN-safe

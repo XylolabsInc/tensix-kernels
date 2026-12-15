@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Reader of the ternary matmul (t2_compute.cpp; t2.py), one token, x streamed with the weights:
 //   - ones: a bf16 tile with 1.0 in row 0 (the column sum's operand), once;

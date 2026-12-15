@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Reader of moe_grouped.experts (moe_grp_compute.cpp; moe_grouped.py). Sub-unit v = u x NH + j (unit u of the plan,
 // part j of the I split, moe_grp.h) runs on core v mod C; this core reads the unit count U from `units` and takes

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // split.h: which RISC loads a weight chunk when two loaders share a core's chunks (SPLIT): the reader RISC or the
 // writer RISC; the reader may take more than half of the chunks. The compile argument ARG is 0 (no split), 1 (the

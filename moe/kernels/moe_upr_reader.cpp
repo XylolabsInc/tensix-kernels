@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Reader of moe/moe_relu2.py's up_relu2_rows kernel (R <= 32 rows): builds the union of active
 // experts across all R rows, prepares per-row routing weight tiles in cb_ws, and streams each

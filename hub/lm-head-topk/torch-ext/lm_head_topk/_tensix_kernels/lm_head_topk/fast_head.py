@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """fast_head.py: single-dispatch K-innermost TRID-ring BFP4 LoFi LM head + SWAR top-k scan.
 
 Replaces multi-chunk dense-reader LM head calls for single-token decode (rows = 1) with one

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Writer of the W4 dequantize (w4dq_compute.cpp): the core's BFP8_b tiles of each K row (NC
 // pages, the first nvalid real) into the BFP8 scratch weight, DRAM width-sharded over the banks

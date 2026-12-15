@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """moe_relu2.py: banked BFP4_b non-gated ReLU^2 MoE (up -> relu(x)^2 * w -> down) for Tenstorrent Tensix.
 
 Shares the exact down-projection bank layout with moe8 / moe_fast (so moe_fast.down_fast and

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Compute for mhc_down_mid (MODE=0), mhc_up_combine (MODE=1), and fused mhc_down_up (MODE=2):
 // - Phase 1a (MODE 0/2): Split-K matmul of cb_x (4*nj tiles) against NS subblocks of SBW W_down tiles -> FP32 cb_part.

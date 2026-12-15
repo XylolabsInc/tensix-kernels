@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Writer (NOC 0) for ple_gate_fused:
 //   Sync 1: single combined 8-float/core gather (sum_sq_k[0..3], sum_sq_q[0..3]) to Core 0, scatter into 2 FP32

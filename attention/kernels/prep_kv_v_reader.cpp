@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // V reader of attention/prep_kv.py: gathers one value head into row h of cb_x, pushes to
 // BFP8 pack compute immediately, then fetches page_table and target BFP8 paged-cache tiles.

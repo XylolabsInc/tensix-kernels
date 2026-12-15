@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """Correctness of the top-k LM head (lm_head_topk/lmhead.py, head_pick.py) against torch, on a Tensix device or ttsim.
 
   python -s lm_head_topk/tests/test_lm_head.py [test names]     # or, with pytest: pytest -s lm_head_topk/tests

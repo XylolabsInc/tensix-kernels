@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """linear.py: a weight-streaming matmul for decode on Tenstorrent Tensix devices, launched through ttnn.generic_op.
 
 y = x @ w (* scale), x bf16 activations, w block-float (bfloat8_b, bfloat4_b) or bfloat16 weights, fp32 accumulation,

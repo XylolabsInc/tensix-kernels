@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """fast-rmsnorm: single-dispatch multi-core decode RMSNorm for Tenstorrent Tensix devices.
 
 Computes `rms_norm(x, weight, eps) * scalar + residual` on a single token row (`[1, 1, 1, K]`, `K % 32 == 0`) with

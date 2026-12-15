@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Compute of moe/moe_relu2.py's up_relu2_rows kernel (R <= 32 rows): accumulates NC <= 4 tiles
 // into FP32 Dst 0 .. NC - 1 (full sync = 8 FP32 Dst tiles), applies ReLU^2 across all 32 rows,

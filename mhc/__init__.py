@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """Manifold Hyper-Connections (4-stream) decode kernels for Tenstorrent Tensix devices."""
 
 from .mega import (

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Writer (NOC 1) for mhc_pre (INJECT=0) and mhc_inject_pre (INJECT=1):
 // 1. Preloads KA tiles of gamma into cb_gamma and 2 tiles of FP32 reduction constants into cb_const on NOC 1 in

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Reader (NOC 1) for mhc_down_mid (MODE=0), mhc_up_combine (MODE=1), and fused mhc_down_up (MODE=2):
 // - MODE 0/2: reads core's nj normed tiles once into cb_norm_scr, unpacks 4 stream rows into row 0 of cb_x (nk = 4*nj),

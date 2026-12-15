@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """ple: Per-Layer Embedding (PLE) decode kernels for Tenstorrent Tensix devices.
 
 Wraps the `ple` package of tensix-kernels: symmetric INT2-b32 packing and gather with n-gram hashing

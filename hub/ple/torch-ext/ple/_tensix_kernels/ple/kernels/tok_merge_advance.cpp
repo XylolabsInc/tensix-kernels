@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // tok_merge_advance.cpp: single-core multi-shard pick merge and optional token-ring advance on CoreCoord(0, 0).
 // Reads gathered pick row 0 ([1, 1, 32, 32 * N_SHARDS] uint32 RM DRAM) where shard r holds

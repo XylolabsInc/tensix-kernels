@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Compute for K-chunked M-blocked prefill of fast_linear (v2: hardware packer L1 FP32 accumulation
 // via pack_reconfig_l1_acc + full 32-bit FP32 final readback via UnpackToDestFp32).

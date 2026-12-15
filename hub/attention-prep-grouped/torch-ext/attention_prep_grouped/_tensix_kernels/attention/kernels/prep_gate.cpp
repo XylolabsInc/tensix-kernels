@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // The gate copy of attention_prep (prep.py), data movement only: output tiles c0 .. c1 - 1 of gate [1, 1, T, H D]. Tile
 // c is part j = c % NT of head h = c / NT, whose source tile is column base + h * stride + j of the projection rows;

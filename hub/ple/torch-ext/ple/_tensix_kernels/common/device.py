@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: © 2026 Tenstorrent USA, Inc.
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 # Modified by Xylolabs, 2026: the DRAM read-VC assignment (read_vcs) reimplemented in Python, next to helpers of
 # our own. Adapted from tenstorrent/tt-metal v0.81.1,
 # ttnn/cpp/ttnn/operations/matmul/device/factory/matmul_multicore_reuse_mcast_dram_sharded_program_factory.cpp.

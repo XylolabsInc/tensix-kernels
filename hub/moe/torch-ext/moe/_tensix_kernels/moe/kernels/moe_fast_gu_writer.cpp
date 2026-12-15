@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Writer of moe/moe_fast.py's TRID-ring gate_up_fast kernel: streams the writer's share of
 // weight chunks through a TRID ring into c_4, then pipelines all unit output pages to h with

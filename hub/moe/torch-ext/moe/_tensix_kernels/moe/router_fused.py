@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """router_fused.py: fused Split-K decode router for MoE layers on Tenstorrent Tensix devices via ttnn.generic_op.
 
 Computes x @ [W_router^T | w_shared_gate^T] in FP32 across G = banks * cores_per_bank workers with dual-NOC weight

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Reader (NOC 0) for mhc_pre (INJECT=0) and mhc_inject_pre (INJECT=1):
 // 1. Loads KA tiles of hyper into cb_h (and when INJECT=1, KA tiles of branch_out into cb_b and 1 tile of inject_col

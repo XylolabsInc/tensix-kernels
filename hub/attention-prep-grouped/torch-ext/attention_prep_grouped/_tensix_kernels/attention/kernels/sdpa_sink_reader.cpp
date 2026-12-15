@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Reader of paged_sdpa_sink_decode (sdpa_sink.py): reads on-device cur_pos and page_table,
 // extracts a KV group's GQA query heads into rows 0..GQA-1 of cb_q, pushes initial (m0, l0),

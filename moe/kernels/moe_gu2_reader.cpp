@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Reader of moe8's gate_up with two loaders (moe_gu_reader.cpp's work; moe8.gate_up(loaders=2)): core j of bank
 // `bank` serves the slots s = j, j + CPB, ... of the k chosen experts.

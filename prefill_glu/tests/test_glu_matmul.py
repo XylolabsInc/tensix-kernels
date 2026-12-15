@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """Correctness of glu_matmul (prefill_glu/glu_matmul.py) on a Tensix device or ttsim.
 
   python -s prefill_glu/tests/test_glu_matmul.py [test names]     # or: pytest -s prefill_glu/tests

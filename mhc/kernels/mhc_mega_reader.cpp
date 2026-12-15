@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Reader of mhc/mega.py: supports LIVE_FACE partial reads (256 B/tile h, 64 B/tile b),
 // LOCAL_CONST local generation of c_const (zero Core-0 hotspot), COMPACT_GAMMA 256 B/tile

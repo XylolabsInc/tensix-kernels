@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 #
 # run_checks.sh [ENV_SH]: every package's correctness test, then every example, one after the other, each in its own
 # Python process on device 0 (a card, or ttsim with setup_ttsim.sh's env.sh, given here or sourced before).

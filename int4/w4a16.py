@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """w4a16.py: an int4-weight matmul with group scales along K (G = 32) for one token, launched through
 ttnn.generic_op.
 

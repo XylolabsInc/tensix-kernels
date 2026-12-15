@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Reader of dense_reader/fast_rmsnorm.py (gated_group_rmsnorm): single-row decode gated group
 // RMSNorm over [1, 1, 1, K] BF16 TILE inputs y and z split across G independent cores. Uses

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Writer of moe8's gate_up with two loaders (moe_gu2_reader.cpp). With SPLIT it first loads its chunks of the core's
 // running chunk index (split.h) into c_4 (the reader loads the others into c_1), a second request stream on the

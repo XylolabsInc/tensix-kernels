@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """dense_reader: one token through a bfloat8_b weight-streaming matmul, against torch.
 
   python -s examples/dense_reader_example.py

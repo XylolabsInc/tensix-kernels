@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Reader of lm_head_topk's single-dispatch fast decode head (fast_head.py): loads the
 // single-token activation x [1, 1, 1, dim] once into c_0 (optionally row-0 only when XROWS > 0)

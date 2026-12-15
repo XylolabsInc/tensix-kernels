@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // tok_advance_ring.cpp: single-core device token-ring advance on CoreCoord(0, 0).
 // Reads p = pos[0] and t = (pick or tok)[0]. If (p & 0x80000000) != 0 or p >= limit, returns with no writes.

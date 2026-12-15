@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Reader of moe8's down_rows (moe_dn_compute.cpp with DYN; moe8.py): core j of bank `bank` holds
 // ncols of H's column tiles, as in moe_dn_reader.cpp, and runs K over the union of the R x k ids

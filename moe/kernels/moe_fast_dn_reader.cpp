@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Reader of moe/moe_fast.py down_fast kernel: streams h activations (with optional XROWS=1
 // row-0 reads via zero-division bank stepping into a pre-zeroed ring buffer) overlapped with a

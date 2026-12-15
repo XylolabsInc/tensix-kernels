@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Reader of moe8's down with two loaders (moe_dn_reader.cpp's work; moe8.down(loaders=2)): core j of bank `bank` holds ncols of H's column tiles. For each of the k slots, expert
 // ids[s]'s rows, in chunks of KW K rows: h's KW tiles of that slot (h [1, k * I]: slot s's tiles

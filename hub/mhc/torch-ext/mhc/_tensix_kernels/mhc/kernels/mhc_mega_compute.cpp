@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Compute of mhc/mega.py: single-dispatch 4-stream manifold Hyper-Connections mega-kernel
 // fusing [optional residual inject +] 4-stream RMSNorm * gamma, 2-subblock Split-K W_down,

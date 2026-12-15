@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Writer (NOC 0) for ple_conv_ring_add_fused:
 //   1. Gather 4 sum_sq floats per core onto Core 0 and multicast 1 FP32 tile back to all G cores.

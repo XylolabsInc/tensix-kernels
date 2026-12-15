@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 Jiyong Youn (Xylolabs Inc.)
+// Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Reader of the multi-row ternary matmul (t2m_compute.cpp; t2.py t2m_linear): MT tile rows of x
 // (already in the weights' basis: t2.rotate_rows) streamed with the weights.
