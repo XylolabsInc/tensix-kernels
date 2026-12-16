@@ -116,5 +116,5 @@ python examples/mamba2_mixer.py      # a 16-token prompt and 2 decode steps thro
 
 ## License
 
-Apache-2.0 ([LICENSE](../LICENSE)). Files adapted from tenstorrent/tt-metal keep its Apache-2.0 notice and are listed
-in [ORIGINS.md](ORIGINS.md).
+Apache-2.0 ([LICENSE](../LICENSE)). Files adapted from tenstorrent/tt-metal keep its Apache-2.0 notice and are credited
+in [NOTICE](../NOTICE).

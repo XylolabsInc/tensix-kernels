@@ -64,7 +64,7 @@ the Tenstorrent copyright notice of each such tt-metal file exactly as it appear
   ttnn/cpp/ttnn/operations/transformer/chunk_gated_delta_rule/device/kernels/compute/chunk_gated_delta_rule.cpp,
   .../device/kernels/dataflow/reader_chunk_gated_delta_rule.cpp, chunk_gdn_gate_read.hpp and
   .../device/kernels/dataflow/writer_chunk_gated_delta_rule.cpp
-  (SPDX-FileCopyrightText: 2026 Tenstorrent USA, Inc.); gated_delta/ORIGINS.md lists the changes.
+  (SPDX-FileCopyrightText: 2026 Tenstorrent USA, Inc.), modified by Xylolabs.
 
 ================================================================================
 

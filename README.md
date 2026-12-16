@@ -105,15 +105,14 @@ python -s mhc/tests/test_mhc.py
 python -s mhc/tests/test_mhc_mega.py
 python -s ple/tests/test_ple.py
 python -s flung/tests/test_flung.py
-pytest -s .                       # the package suites, the origin tests and the host guard tests
+pytest -s .                       # the package suites and the host guard tests
 scripts/run_checks.sh             # the package suites, then seven examples (RUNNING.md)
 gated_delta/run_tests.sh          # gated_delta's checks and its four examples (gated_delta/README.md)
 ```
 
 ## License
 
-Apache License, Version 2.0 ([LICENSE](LICENSE)). Files that follow tt-metal files are credited in [NOTICE](NOTICE)
-and [ORIGINS.md](ORIGINS.md).
+Apache License, Version 2.0 ([LICENSE](LICENSE)). Files that follow tt-metal files are credited in [NOTICE](NOTICE).
 
 ## Trademarks
 

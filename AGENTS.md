@@ -25,7 +25,7 @@ test.
 | `gated_delta/` | the gated delta rule, KDA and Mamba-2: `gdn_scan` (prefill), `gdn_verify` and `gdn_decode`, `gdn_conv`, `gdn_pconv`, `gdn_commit`, `mamba2` |
 | `examples/`, `scripts/` | one example per package outside `gated_delta/` (which has its own); `setup_ttsim.sh` and `run_checks.sh` |
 | `hub/` | Hugging Face Kernel Hub projects (kernel-builder, `torch-noarch`, backend `cpu`): `dense-reader`, `lm-head-topk`, `moe`; `hub/sync.py` writes their copies of the packages |
-| `NOTICE`, `ORIGINS.md`, `gated_delta/ORIGINS.md` | where every file comes from |
+| `LICENSE`, `NOTICE` | Apache-2.0 license and upstream notices |
 
 Each package has `kernels/`, its tests (`tests/test_*.py`; `gated_delta/tests/check_*.py`) and a README.
 
@@ -41,8 +41,8 @@ gated_delta/run_tests.sh          # gated_delta's 11 checks and 4 examples, endi
 ```
 
 - One package: `python -s <package>/tests/test_<name>.py` (dense_reader 11, lm_head_topk 6, moe 7 and moe_grouped 7,
-  int4 4, ternary_matmul 8, attention 13, prefill_glu 11). All of them, the two origin tests and the 25 host guard
-  tests (94 total in a git checkout):
+  int4 4, ternary_matmul 8, attention 13, prefill_glu 11). All of them and the host guard
+  tests:
   `pytest -s -p no:cacheprovider <tree>`. One `gated_delta` check: `python gated_delta/tests/check_<name>.py`.
 - Run from outside the tree: tt-metal writes `generated/` in the working directory. Unset `PYTHONPATH` and
   `LD_LIBRARY_PATH` if they point at another torch.
@@ -59,14 +59,9 @@ gated_delta/run_tests.sh          # gated_delta's 11 checks and 4 examples, endi
 - **Stock tt-metal only.** No patched tt-metal, and no API or tensor format that exists only outside upstream. The
   internals used beyond the documented kernel API are listed under "tt-metal internals" below and work on
   tt-metal v0.83.x; re-check them on any version bump, and a new one needs its line there.
-- **Origins and headers.** Every source file starts with SPDX `Apache-2.0` and Xylolabs' copyright. Nothing is copied
-  from tt-metal or any other code base, except the seven `gated_delta/` kernel files adapted from tt-metal v0.81.1's
-  `chunk_gated_delta_rule` op (`gdn_compute.cpp`, `gdn_ops.h`, `gdn_reader.cpp`, `gdn_writer.cpp`,
-  `gdn_verify_compute.cpp`, `gdn_verify_reader.cpp` and `gdn_verify_writer.cpp`). They keep Tenstorrent's SPDX copyright
-  line above ours and name their tt-metal source, and `gated_delta/ORIGINS.md` lists their changes. A file whose
-  structure follows a tt-metal file keeps that file's Tenstorrent SPDX lines verbatim above ours, says what was modified
-  and from which tt-metal v0.81.1 path, and, like the seven, is named in `NOTICE` and in the `ORIGINS.md` that covers
-  it. `NOTICE` keeps tt-metal's attribution block.
+- **License headers and notices.** Every source file starts with SPDX `Apache-2.0` and Xylolabs' copyright. Files
+  adapted from tt-metal keep Tenstorrent's SPDX copyright lines verbatim above ours and are credited in `NOTICE`,
+  which keeps tt-metal's attribution block.
 - **Nothing device-specific is fixed.** DRAM bank count, worker grid and L1 come from the device. The other defaults
   (loader counts, cores per bank) are plain settings; the docs do not say how they were chosen.
 - **Correctness only.** No timing claims, and no device or board names, speeds, bandwidth, clocks, power or
