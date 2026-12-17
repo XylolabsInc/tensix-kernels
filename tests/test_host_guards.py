@@ -1211,3 +1211,34 @@ def test_gated_delta_and_mamba2_invariants(load):
     m2_src = (ROOT / "gated_delta/mamba2.py").read_text()
     assert "yz = ttnn.multiply(y, sz, dtype=ttnn.float32" in m2_src
 
+
+def test_moe8_bfp8_weight_tile_bytes_invariants(load):
+    kdir = ROOT / "moe/kernels"
+    for fn in (
+        "moe_gu_reader.cpp",
+        "moe_gu2_reader.cpp",
+        "moe_gu2_writer.cpp",
+        "moe_gur_reader.cpp",
+        "moe_gur2_writer.cpp",
+        "moe_dn_reader.cpp",
+        "moe_dn2_reader.cpp",
+        "moe_dn2_writer.cpp",
+        "moe_dnr_reader.cpp",
+        "moe_dnr2_writer.cpp",
+    ):
+        src_txt = (kdir / fn).read_text()
+        assert "constexpr uint32_t TB = WEIGHT_TILE_BYTES;" in src_txt, fn
+        assert "constexpr uint32_t TB = 576;" not in src_txt, fn
+
+    sys.path.insert(0, str(ROOT / "moe"))
+    m8 = load("moe8")
+    bfp8_src = m8.source("moe_gur_reader.cpp", defines=("WEIGHT_TILE_BYTES 1088",))
+    assert bfp8_src.startswith("#define WEIGHT_TILE_BYTES 1088\n")
+    bfp4_src = m8.source("moe_gur_reader.cpp")
+    assert not bfp4_src.startswith("#define WEIGHT_TILE_BYTES")
+    m8_src = (ROOT / "moe/moe8.py").read_text()
+    assert m8_src.count('w_dtype, tb = _resolve_dtype(P.get("dtype", ttnn.bfloat4_b))') == 4
+    assert "(1, ttnn.bfloat4_b, TB," not in m8_src
+    assert "(4, ttnn.bfloat4_b, TB," not in m8_src
+
+
