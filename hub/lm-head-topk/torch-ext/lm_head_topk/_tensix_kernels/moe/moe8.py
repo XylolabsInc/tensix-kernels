@@ -115,9 +115,9 @@ GW_MAX = 8  # gate_up's dest: 8 fp32 tiles with full sync (4 gate/up pairs)
 PACK_VERSION = 1  # the host layout below; a cache of another version is made again
 
 
-def source(name):
+def source(name, defines=()):
     """A kernel's source with its local headers inlined (common/source.py)."""
-    return src.load(KERNELS, name)
+    return src.load(KERNELS, name, defines=defines)
 
 
 def _fit_kw(it, kw):
@@ -921,9 +921,9 @@ def _cbs(device, cores, specs, what):
     ]
 
 
-def _kernel(cores, name, ct, rt, config):
+def _kernel(cores, name, ct, rt, config, defines=()):
     return ttnn.KernelDescriptor(
-        kernel_source=source(name),
+        kernel_source=source(name, defines=defines),
         source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
         core_ranges=cores,
         compile_time_args=ct,
@@ -975,10 +975,12 @@ def gate_up(x, P, ids, w, k, *, ids32=False, kw=8, fidelity="hifi2", memory_conf
     assert G == 1 or split, "moe8: gate_up's column groups need two loaders (loaders=2)"
     bias = P.get("gu_bias", False)
     assert not bias or split, "moe8: gate_up's bias needs two loaders (loaders=2)"
+    w_dtype, tb = _resolve_dtype(P.get("dtype", ttnn.bfloat4_b))
+    wdef = () if tb == TB else (f"WEIGHT_TILE_BYTES {tb}",)
     mc = memory_config or ttnn.L1_MEMORY_CONFIG
     h = ttnn.allocate_tensor_on_device(ttnn.Shape([1, 1, 1, k * I]), ttnn.bfloat16, ttnn.TILE_LAYOUT, device, mc)
     work = _work(device, P, cpb)
-    key = ("gu", id(P["gu"]), P["gu"].buffer_address(), bool(P.get("kblock", False)), k, ids32, kw, fidelity)
+    key = ("gu", id(P["gu"]), P["gu"].buffer_address(), bool(P.get("kblock", False)), tb, k, ids32, kw, fidelity)
     key += (str(x.memory_config()), str(mc), cpb, split, sa, act, ROWS_SFPU, ids.buffer_address(), w.buffer_address())
     prog = _PROGRAMS.get(key)
     if prog is None:
@@ -988,14 +990,14 @@ def gate_up(x, P, ids, w, k, *, ids32=False, kw=8, fidelity="hifi2", memory_conf
         out_pages = max(ncmax, -(-k // cpb) * G * (ncmax // 2)) if split else ncmax
         specs = [
             (0, bf, 2048, kt),  # x, all of it
-            (1, ttnn.bfloat4_b, TB, 3 * kw * ncmax),  # weight chunks
+            (1, w_dtype, tb, 3 * kw * ncmax),  # weight chunks
             (2, bf, 2048, 2),  # the routing weight's tile (w in row 0), per unit
             (9, bf, 2048, 1),  # scratch: ids, weights, the table row(s)
             (10, bf, 2048, 1),  # the writer's scratch: ids (split: the table rows)
             (16, bf, 2048, out_pages),  # out
         ]
         if split:
-            specs.append((4, ttnn.bfloat4_b, TB, 3 * kw * ncmax))  # the writer's chunks
+            specs.append((4, w_dtype, tb, 3 * kw * ncmax))  # the writer's chunks
         if bias:
             specs.append((5, bf, 2048, 2 * ncmax))  # a unit's bias tiles (row 0)
             specs.append((6, bf, 64 * ncmax, 1))  # the reader's bias staging
@@ -1035,11 +1037,11 @@ def gate_up(x, P, ids, w, k, *, ids32=False, kw=8, fidelity="hifi2", memory_conf
             kernels=[
                 _kernel(
                     cores, "moe_gu2_reader.cpp" if split else "moe_gu_reader.cpp", reader_ct, rd,
-                    ttnn.ReaderConfigDescriptor(),
+                    ttnn.ReaderConfigDescriptor(), defines=wdef,
                 ),
                 _kernel(
                     cores, "moe_gu2_writer.cpp" if split else "moe_gu_writer.cpp", writer_ct, wr,
-                    ttnn.WriterConfigDescriptor(),
+                    ttnn.WriterConfigDescriptor(), defines=wdef if split else (),
                 ),
                 _kernel(
                     cores,
@@ -1078,10 +1080,12 @@ def down(h, P, ids, k, *, ids32=False, kw=8, fidelity="hifi2", memory_config=Non
     it = I // TILE
     kw = _fit_kw(it, kw)
     ncmax = max(c for core in P["dn_core"] for _, c in core)
+    w_dtype, tb = _resolve_dtype(P.get("dtype", ttnn.bfloat4_b))
+    wdef = () if tb == TB else (f"WEIGHT_TILE_BYTES {tb}",)
     mc = memory_config or ttnn.DRAM_MEMORY_CONFIG
     y = ttnn.allocate_tensor_on_device(ttnn.Shape([1, 1, 1, H]), ttnn.bfloat16, ttnn.TILE_LAYOUT, device, mc)
     work = _work(device, P)
-    key = ("dn", id(P["dn"]), P["dn"].buffer_address(), bool(P.get("kblock", False)), k, ids32, kw, fidelity)
+    key = ("dn", id(P["dn"]), P["dn"].buffer_address(), bool(P.get("kblock", False)), tb, k, ids32, kw, fidelity)
     key += (str(h.memory_config()), str(mc), split, sa, ids.buffer_address())
     prog = _PROGRAMS.get(key)
     if prog is None:
@@ -1089,12 +1093,12 @@ def down(h, P, ids, k, *, ids32=False, kw=8, fidelity="hifi2", memory_config=Non
         bf = ttnn.bfloat16
         specs = [
             (0, bf, 2048, 3 * kw),  # h, streamed per chunk
-            (1, ttnn.bfloat4_b, TB, 3 * kw * ncmax),
+            (1, w_dtype, tb, 3 * kw * ncmax),
             (9, bf, 2048, 1),  # scratch: the ids
             (16, bf, 2048, ncmax),
         ]
         if split:
-            specs.append((4, ttnn.bfloat4_b, TB, 3 * kw * ncmax))  # the writer's chunks
+            specs.append((4, w_dtype, tb, 3 * kw * ncmax))  # the writer's chunks
             specs.append((10, bf, 2048, 1))  # the writer's scratch: the ids
         cbs = _cbs(device, cores, specs, "down")
         reader_ct = [k, it, kw, ncmax, int(ids32)]
@@ -1115,7 +1119,7 @@ def down(h, P, ids, k, *, ids32=False, kw=8, fidelity="hifi2", memory_config=Non
         for (c, b, j), vc in zip(work, vcs):
             c0 = P["dn_cols"][b][0]
             j0, jc = P["dn_core"][b][j]
-            coff, estride = it * j0 * TB, it * width * TB  # the core's block, an expert's
+            coff, estride = it * j0 * tb, it * width * tb  # the core's block, an expert's
             rd[c.x][c.y] = [h.buffer_address(), P["dn"].buffer_address(), ids.buffer_address(), b, coff, jc, estride, vc]
             wa = [y.buffer_address(), c0 + j0, jc]
             if split:
@@ -1125,11 +1129,11 @@ def down(h, P, ids, k, *, ids32=False, kw=8, fidelity="hifi2", memory_config=Non
             kernels=[
                 _kernel(
                     cores, "moe_dn2_reader.cpp" if split else "moe_dn_reader.cpp", reader_ct, rd,
-                    ttnn.ReaderConfigDescriptor(),
+                    ttnn.ReaderConfigDescriptor(), defines=wdef,
                 ),
                 _kernel(
                     cores, "moe_dn2_writer.cpp" if split else "moe_dn_writer.cpp", writer_ct, wr,
-                    ttnn.WriterConfigDescriptor(),
+                    ttnn.WriterConfigDescriptor(), defines=wdef if split else (),
                 ),
                 _kernel(
                     cores,
@@ -1195,11 +1199,13 @@ def gate_up_rows(
     kw = _fit_kw(kt, kw)
     G, ncmax = gu_groups(it, banks)
     bias = P.get("gu_bias", False)
+    w_dtype, tb = _resolve_dtype(P.get("dtype", ttnn.bfloat4_b))
+    wdef = () if tb == TB else (f"WEIGHT_TILE_BYTES {tb}",)
     um = u_max(P, rows, k)
     mc = memory_config or ttnn.DRAM_MEMORY_CONFIG
     h = ttnn.allocate_tensor_on_device(ttnn.Shape([1, 1, TILE, um * I]), ttnn.bfloat16, ttnn.TILE_LAYOUT, device, mc)
     work = _work(device, P, cpb)
-    key = ("gur", id(P["gu"]), P["gu"].buffer_address(), bool(P.get("kblock", False)), k, rows, ids32, kw, fidelity)
+    key = ("gur", id(P["gu"]), P["gu"].buffer_address(), bool(P.get("kblock", False)), tb, k, rows, ids32, kw, fidelity)
     key += (cpb, act, split, sa, str(x.memory_config()), str(mc), ids.buffer_address(), w.buffer_address())
     prog = _PROGRAMS.get(key)
     if prog is None:
@@ -1214,7 +1220,7 @@ def gate_up_rows(
         wscr = -(-(4096 + 128 + 2 * E) // 64) * 64 + (64 if split else 0)
         specs = [
             (0, bf, 2048, kt),  # x, all of it
-            (1, ttnn.bfloat4_b, TB, 3 * kw * ncmax),  # weight chunks
+            (1, w_dtype, tb, 3 * kw * ncmax),  # weight chunks
             (2, bf, 2048, 2),  # the coefficient tile, per unit
             (3, bf, 2048, 1),  # the unit count (word 0), for the compute
             (9, bf, scr, 1),  # the reader's scratch
@@ -1223,7 +1229,7 @@ def gate_up_rows(
             (16, bf, 2048, ncmax),
         ]
         if split:
-            specs.append((4, ttnn.bfloat4_b, TB, 3 * kw * ncmax))  # the writer's chunks
+            specs.append((4, w_dtype, tb, 3 * kw * ncmax))  # the writer's chunks
         if bias:
             specs.append((5, bf, 2048, 2 * ncmax))  # a unit's bias tiles (every row)
             specs.append((6, bf, 64 * ncmax, 1))  # the reader's bias staging
@@ -1259,8 +1265,8 @@ def gate_up_rows(
         writer = "moe_gur2_writer.cpp" if split else "moe_gur_writer.cpp"
         prog = ttnn.ProgramDescriptor(
             kernels=[
-                _kernel(cores, "moe_gur_reader.cpp", reader_ct, rd, ttnn.ReaderConfigDescriptor()),
-                _kernel(cores, writer, writer_ct, wr, ttnn.WriterConfigDescriptor()),
+                _kernel(cores, "moe_gur_reader.cpp", reader_ct, rd, ttnn.ReaderConfigDescriptor(), defines=wdef),
+                _kernel(cores, writer, writer_ct, wr, ttnn.WriterConfigDescriptor(), defines=wdef if split else ()),
                 _kernel(
                     cores,
                     "moe_gu_compute.cpp",
@@ -1301,10 +1307,12 @@ def down_rows(h, P, ids, k, rows, *, ids32=False, kw=8, fidelity="hifi2", memory
     kw = _fit_kw(it, kw)
     assert h.padded_shape[-1] == u_max(P, rows, k) * I, (h.padded_shape, rows, k)
     ncmax = max(c for core in P["dn_core"] for _, c in core)
+    w_dtype, tb = _resolve_dtype(P.get("dtype", ttnn.bfloat4_b))
+    wdef = () if tb == TB else (f"WEIGHT_TILE_BYTES {tb}",)
     mc = memory_config or ttnn.DRAM_MEMORY_CONFIG
     y = ttnn.allocate_tensor_on_device(ttnn.Shape([1, 1, TILE, H]), ttnn.bfloat16, ttnn.TILE_LAYOUT, device, mc)
     work = _work(device, P)
-    key = ("dnr", id(P["dn"]), P["dn"].buffer_address(), bool(P.get("kblock", False)), k, rows, ids32, kw, fidelity)
+    key = ("dnr", id(P["dn"]), P["dn"].buffer_address(), bool(P.get("kblock", False)), tb, k, rows, ids32, kw, fidelity)
     key += (sa, str(h.memory_config()), str(mc), ids.buffer_address(), split)
     prog = _PROGRAMS.get(key)
     if prog is None:
@@ -1313,13 +1321,13 @@ def down_rows(h, P, ids, k, rows, *, ids32=False, kw=8, fidelity="hifi2", memory
         scr = -(-(4096 + 128 + 2 * E) // 64) * 64  # ids, the union (moe_dnr_reader.cpp's offsets)
         specs = [
             (0, bf, 2048, 3 * kw),  # h, streamed per chunk
-            (1, ttnn.bfloat4_b, TB, 3 * kw * ncmax),
+            (1, w_dtype, tb, 3 * kw * ncmax),
             (3, bf, 2048, 1),  # the chunk count (word 0), for the compute
             (9, bf, scr, 1),  # ids, the union
             (16, bf, 2048, ncmax),
         ]
         if split:
-            specs.append((4, ttnn.bfloat4_b, TB, 3 * kw * ncmax))  # the writer's chunks
+            specs.append((4, w_dtype, tb, 3 * kw * ncmax))  # the writer's chunks
             specs.append((10, bf, scr, 1))  # the writer's: ids, the union
         cbs = _cbs(device, cores, specs, "down_rows")
         reader_ct = [k, it, kw, ncmax, int(ids32), rows, E, sa]
@@ -1343,20 +1351,20 @@ def down_rows(h, P, ids, k, rows, *, ids32=False, kw=8, fidelity="hifi2", memory
                 P["dn"].buffer_address(),
                 ids.buffer_address(),
                 b,
-                it * j0 * TB,
+                it * j0 * tb,
                 jc,
-                it * width * TB,
+                it * width * tb,
                 vc,
             ]
             wa = [y.buffer_address(), c0 + j0, jc]
             if split:
-                wa += [P["dn"].buffer_address(), ids.buffer_address(), b, it * j0 * TB, it * width * TB, vc]
+                wa += [P["dn"].buffer_address(), ids.buffer_address(), b, it * j0 * tb, it * width * tb, vc]
             wr[c.x][c.y] = wa
         writer = "moe_dnr2_writer.cpp" if split else "moe_dn_writer.cpp"
         prog = ttnn.ProgramDescriptor(
             kernels=[
-                _kernel(cores, "moe_dnr_reader.cpp", reader_ct, rd, ttnn.ReaderConfigDescriptor()),
-                _kernel(cores, writer, writer_ct, wr, ttnn.WriterConfigDescriptor()),
+                _kernel(cores, "moe_dnr_reader.cpp", reader_ct, rd, ttnn.ReaderConfigDescriptor(), defines=wdef),
+                _kernel(cores, writer, writer_ct, wr, ttnn.WriterConfigDescriptor(), defines=wdef if split else ()),
                 _kernel(
                     cores,
                     "moe_dn_compute.cpp",

@@ -11,7 +11,10 @@
 #include "split.h"
 
 constexpr uint32_t cb_w2 = 4, cb_scr = 10, cb_out = 16;
-constexpr uint32_t TB = 576;
+#ifndef WEIGHT_TILE_BYTES
+#define WEIGHT_TILE_BYTES 576
+#endif
+constexpr uint32_t TB = WEIGHT_TILE_BYTES;
 
 inline void zero(uint32_t dst, uint32_t bytes) {
     const uint64_t z = get_noc_addr(MEM_ZEROS_BASE);
