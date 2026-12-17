@@ -16,6 +16,7 @@ void kernel_main() {
     constexpr uint32_t NC = get_compile_time_arg_val(2);
     constexpr uint32_t SPLIT_ARG = get_compile_time_arg_val(3);
     constexpr bool SPLIT = SPLIT_ARG != 0;
+    constexpr uint32_t LIM_BITS = get_compile_time_arg_val(4);
     static_assert(NC >= 1 && NC <= 4 && KT % KW == 0, "moe_upr compute");
 
     cb_wait_front(cb_meta, 1);
@@ -37,7 +38,11 @@ void kernel_main() {
         }
         silu_tile_init();
         for (uint32_t p = 0; p < NC; ++p) {
-            tk::relu2_full(p);
+            if constexpr (LIM_BITS == 0u) {
+                tk::relu2_full(p);
+            } else {
+                tk::clamped_relu2_full<LIM_BITS>(p);
+            }
         }
         reconfig_data_format_srca(cb_w, cb_ws);
         tk::copy_init(cb_ws);

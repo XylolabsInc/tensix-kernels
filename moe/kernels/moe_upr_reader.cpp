@@ -11,7 +11,6 @@
 #include "split.h"
 
 constexpr uint32_t cb_x = 0, cb_w = 1, cb_ws = 2, cb_meta = 3, cb_scr = 9;
-constexpr uint32_t TB = 576;
 
 inline void zero(uint32_t dst, uint32_t bytes) {
     const uint64_t z = get_noc_addr(MEM_ZEROS_BASE);
@@ -35,7 +34,8 @@ void kernel_main() {
     constexpr uint32_t SPLIT_ARG = get_compile_time_arg_val(10);
     constexpr bool SPLIT = SPLIT_ARG != 0;
     constexpr uint32_t G = get_compile_time_arg_val(11);
-    constexpr auto x_args = TensorAccessorArgs<12>();
+    constexpr uint32_t TB = get_compile_time_arg_val(12);
+    constexpr auto x_args = TensorAccessorArgs<13>();
     constexpr auto i_args = TensorAccessorArgs<x_args.next_compile_time_args_offset()>();
     constexpr auto w_args = TensorAccessorArgs<i_args.next_compile_time_args_offset()>();
     constexpr auto t_args = TensorAccessorArgs<w_args.next_compile_time_args_offset()>();

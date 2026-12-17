@@ -74,7 +74,8 @@ void kernel_main() {
     constexpr bool HAS_BIAS = get_compile_time_arg_val(13) != 0;
     constexpr uint32_t ET = get_compile_time_arg_val(14);
     constexpr uint32_t H_MODE = get_compile_time_arg_val(15);
-    constexpr auto h_args = TensorAccessorArgs<16>();
+    constexpr bool DYN = get_compile_time_arg_val(16) != 0;
+    constexpr auto h_args = TensorAccessorArgs<17>();
     constexpr auto i_args = TensorAccessorArgs<h_args.next_compile_time_args_offset()>();
     constexpr auto s_args = TensorAccessorArgs<i_args.next_compile_time_args_offset()>();
 
@@ -88,7 +89,7 @@ void kernel_main() {
     constexpr uint32_t TID0 = 1;
     static_assert(KW >= 1 && KW <= IT && K <= 16 && RING >= 1 && RING <= 4 && WCH >= RING + 1, "moe_fast_dn reader");
 
-    constexpr uint32_t cb_x = 0, cb_w = 1, cb_bscale = 6, cb_scr = 9;
+    constexpr uint32_t cb_x = 0, cb_w = 1, cb_meta = 3, cb_bscale = 6, cb_scr = 9;
 
     uint32_t a = 0;
     const uint32_t h_addr = get_arg_val<uint32_t>(a++);
@@ -126,10 +127,30 @@ void kernel_main() {
     volatile tt_l1_ptr uint16_t* ids16 = reinterpret_cast<volatile tt_l1_ptr uint16_t*>(scr);
     volatile tt_l1_ptr uint32_t* ids32 = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(scr);
 
+    uint32_t act_s[16], act_e[16];
+    uint32_t n_act = 0;
+    if constexpr (DYN) {
+        for (uint32_t s = 0; s < K; ++s) {
+            const uint32_t e = IDS32 ? ids32[s] : ids16[s];
+            if (e != 0xFFFFu) {
+                act_s[n_act] = s;
+                act_e[n_act] = e;
+                ++n_act;
+            }
+        }
+        cb_reserve_back(cb_meta, 1);
+        reinterpret_cast<volatile tt_l1_ptr uint32_t*>(get_write_ptr(cb_meta))[0] = n_act * CH_PER_E;
+        asm volatile("fence" ::: "memory");
+        cb_push_back(cb_meta, 1);
+    }
+
     if constexpr (HAS_BIAS) {
         volatile tt_l1_ptr uint16_t* sc16 = reinterpret_cast<volatile tt_l1_ptr uint16_t*>(scr + 64);
         for (uint32_t s = 0; s < K; ++s) {
             const uint32_t e = IDS32 ? ids32[s] : ids16[s];
+            if constexpr (DYN) {
+                if (e == 0xFFFFu) continue;
+            }
             const uint32_t et = e >> 5;
             const uint32_t col = e & 31u;
             const uint32_t off = ((col >= 16u) ? 512u : 0u) + (col & 15u) * 2u;
@@ -150,8 +171,9 @@ void kernel_main() {
     uint32_t hb = 0;
     uint32_t hoff = 0;
 
-    for (uint32_t g = 0; g < G_TOT;) {
-        const uint32_t n = (SPLIT && g + 1 < G_TOT && tk::split_writer<SPLIT_ARG>(g + 1)) ? 2u : 1u;
+    const uint32_t g_tot = DYN ? (n_act * CH_PER_E) : G_TOT;
+    for (uint32_t g = 0; g < g_tot;) {
+        const uint32_t n = (SPLIT && g + 1 < g_tot && tk::split_writer<SPLIT_ARG>(g + 1)) ? 2u : 1u;
 
         cb_reserve_back(cb_x, (x_inflight + n) * KW);
         cb_reserve_back(cb_w, (ring_n + 1) * CH_TILES);
@@ -163,7 +185,7 @@ void kernel_main() {
         }
 
         noc_async_read_set_trid(TID0 + ring_head);
-        const uint32_t e = IDS32 ? ids32[s_cur] : ids16[s_cur];
+        const uint32_t e = DYN ? act_e[s_cur] : (IDS32 ? ids32[s_cur] : ids16[s_cur]);
         const uint32_t ck = (TAIL_K != 0u && c_cur + 1u == CH_PER_E) ? TAIL_K : KW;
         const uint32_t src = dn_addr + e * estride + coff + c_cur * KW * ncols * TB;
         if (CONTIG && ncols == NC) {
@@ -195,7 +217,8 @@ void kernel_main() {
                 lq -= X_BYTES;
             }
             const uint32_t ck_q = (TAIL_K != 0u && cq + 1u == CH_PER_E) ? TAIL_K : KW;
-            const uint32_t h_page0 = sq * IT + cq * KW;
+            const uint32_t slot_q = DYN ? act_s[sq] : sq;
+            const uint32_t h_page0 = slot_q * IT + cq * KW;
             for (uint32_t k = 0; k < ck_q; ++k) {
                 const uint64_t ha = mfast::next_h_addr<H_MODE>(h_page0 + k, h_addr, hb, hoff, h_acc);
                 const uint32_t dst = lq + k * mfast::BF_TILE;

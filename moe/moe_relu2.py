@@ -10,6 +10,7 @@ free Dst slot for per-row routing weights on prefill).
 
 import hashlib
 import json
+import struct
 import sys
 from pathlib import Path
 
@@ -58,25 +59,30 @@ def _array_sums(arrays):
     return {n: hashlib.sha256(a.tobytes()).hexdigest() for n, a in zip(("up", "dn", "table"), arrays)}
 
 
-def _pack_relu2_host(up, down, banks, cpb):
+def _pack_relu2_host(up, down, banks, cpb, dtype=ttnn.bfloat4_b):
     """Pack up [E, H, I] and down [E, I, H] into DRAM bank arrays matching moe8's down layout."""
     E, H, I = up.shape
     assert down.shape == (E, I, H), (up.shape, down.shape)
     assert banks <= 16, "moe_relu2: a table row holds at most 16 banks"
+    dt = moe8.NAME_DTYPE[dtype] if isinstance(dtype, str) else dtype
+    if dt not in moe8.DTYPE_TB:
+        raise ValueError(f"moe_relu2: unsupported dtype {dtype!r}")
+    tb = moe8.DTYPE_TB[dt]
+    tile_fn = moe8.bfp8_tiles if dt == ttnn.bfloat8_b else moe8.bfp4_tiles
     kt, it, ht = H // TILE, I // TILE, H // TILE
     cols = moe8._split(ht, banks)
     per_core = [moe8._split(c, cpb) for _, c in cols]
     width = max(c for _, c in cols)
     G, gw = up_groups(it, banks)
-    per_tile = TB * kt
+    per_tile = tb * kt
     sizes = [sum(moe8.gu_pairs(e, b, banks, it)[1] * per_tile for e in range(E)) for b in range(banks)]
     size = max(64, -(-max(sizes) // 64) * 64)
     up_data = np.zeros((banks, size), np.uint8)
-    dn_data = np.zeros((banks, E * it * width * TB), np.uint8)
+    dn_data = np.zeros((banks, E * it * width * tb), np.uint8)
     table = np.zeros((E, 16), np.uint32)
     fill = [0] * banks
     for e in range(E):
-        t = moe8.bfp4_tiles(up[e]).reshape(kt, it, TB)
+        t = tile_fn(up[e]).reshape(kt, it, tb)
         for b in range(banks):
             p0, cnt = moe8.gu_pairs(e, b, banks, it)
             blk = t[:, p0 : p0 + cnt]
@@ -87,12 +93,12 @@ def _pack_relu2_host(up, down, banks, cpb):
             table[e, b] = fill[b]
             up_data[b, fill[b] : fill[b] + blk.size] = blk
             fill[b] += blk.size
-        d = moe8.bfp4_tiles(down[e]).reshape(it, ht, TB)
-        base = e * it * width * TB
+        d = tile_fn(down[e]).reshape(it, ht, tb)
+        base = e * it * width * tb
         for b, (c0, _) in enumerate(cols):
             for j0, jc in per_core[b]:
                 blk = d[:, c0 + j0 : c0 + j0 + jc].reshape(-1)
-                off = base + it * j0 * TB
+                off = base + it * j0 * tb
                 dn_data[b, off : off + blk.size] = blk
     return {
         "version": PACK_VERSION,
@@ -102,6 +108,8 @@ def _pack_relu2_host(up, down, banks, cpb):
         "I": I,
         "banks": banks,
         "cpb": cpb,
+        "dtype": dt,
+        "tb": tb,
         "up_data": up_data,
         "dn_data": dn_data,
         "table": table,
@@ -113,14 +121,19 @@ def _pack_relu2_host(up, down, banks, cpb):
     }
 
 
-def pack_relu2_host(up, down, banks, cpb=3, cache=None, rebuild=False):
+def pack_relu2_host(up, down, banks, cpb=3, cache=None, rebuild=False, dtype=ttnn.bfloat4_b):
     """Pack on host with optional verified disk cache."""
+    dt = moe8.NAME_DTYPE[dtype] if isinstance(dtype, str) else dtype
+    if dt not in moe8.DTYPE_TB:
+        raise ValueError(f"moe_relu2: unsupported dtype {dtype!r}")
+    tb = moe8.DTYPE_TB[dt]
     if cache is not None:
         path = Path(cache)
         E, H, I = up.shape
         meta = {
             "version": PACK_VERSION,
             "kind": "relu2",
+            "dtype": moe8.DTYPE_NAME[dt],
             "banks": banks,
             "cpb": cpb,
             "E": E,
@@ -144,6 +157,8 @@ def pack_relu2_host(up, down, banks, cpb=3, cache=None, rebuild=False):
                             "I": I,
                             "banks": banks,
                             "cpb": cpb,
+                            "dtype": dt,
+                            "tb": tb,
                             "up_data": arrays[0],
                             "dn_data": arrays[1],
                             "table": np.array(arrays[2]),
@@ -155,7 +170,7 @@ def pack_relu2_host(up, down, banks, cpb=3, cache=None, rebuild=False):
                         }
             except (OSError, ValueError):
                 pass
-        host = _pack_relu2_host(up, down, banks, cpb)
+        host = _pack_relu2_host(up, down, banks, cpb, dtype=dt)
         path.mkdir(parents=True, exist_ok=True)
         arrays = (host["up_data"], host["dn_data"], host["table"])
         for n, arr in zip(("up", "dn", "table"), arrays):
@@ -163,18 +178,22 @@ def pack_relu2_host(up, down, banks, cpb=3, cache=None, rebuild=False):
         (path / "sums.json").write_text(json.dumps(_array_sums(arrays)))
         (path / "meta.json").write_text(json.dumps(meta))
         return host
-    return _pack_relu2_host(up, down, banks, cpb)
+    return _pack_relu2_host(up, down, banks, cpb, dtype=dt)
 
 
 def pack_relu2_upload(device, host):
     """Upload host ReLU^2 pack arrays to DRAM width-sharded tensors."""
     banks = host["banks"]
+    dt = host.get("dtype", ttnn.bfloat4_b)
+    tb = int(host.get("tb", moe8.DTYPE_TB[dt]))
     return {
         "E": host["E"],
         "H": host["H"],
         "I": host["I"],
         "banks": banks,
         "cpb": host["cpb"],
+        "dtype": dt,
+        "tb": tb,
         "up": moe8._sharded(device, host["up_data"], banks),
         "dn": moe8._sharded(device, host["dn_data"], banks),
         "up_table": ttnn.from_torch(
@@ -193,12 +212,14 @@ def pack_relu2_upload(device, host):
 
 
 def pack_relu2_upload_mesh(device, hosts):
-    """Upload a per-chip list of ReLU^2 host packs (TP-sharded along I) onto a MeshDevice."""
+    """Upload a per-chip list of ReLU^2 host packs (TP- or EP-sharded) onto a MeshDevice."""
     n = len(hosts)
     if n < 2:
         raise ValueError(f"pack_relu2_upload_mesh: expected >= 2 host shards, got {n}")
     h0 = hosts[0]
     banks, cpb = h0["banks"], h0["cpb"]
+    dt = h0.get("dtype", ttnn.bfloat4_b)
+    tb = int(h0.get("tb", moe8.DTYPE_TB[dt]))
     assert h0["version"] == PACK_VERSION, (h0["version"], PACK_VERSION)
     assert banks <= moe8.dram_banks(device), (banks, moe8.dram_banks(device))
     g = device.compute_with_storage_grid_size()
@@ -206,6 +227,7 @@ def pack_relu2_upload_mesh(device, hosts):
     for r, h in enumerate(hosts[1:], 1):
         for k in ("version", "E", "H", "I", "banks", "cpb", "dn_cols", "dn_core", "dn_width"):
             assert h[k] == h0[k], f"shard {r} mismatch on {k}: {h[k]} vs {h0[k]}"
+        assert h.get("dtype", ttnn.bfloat4_b) == dt, f"shard {r} dtype mismatch"
         assert h["up_data"].shape == h0["up_data"].shape, f"shard {r} up_data shape mismatch"
         assert h["dn_data"].shape == h0["dn_data"].shape, f"shard {r} dn_data shape mismatch"
     tables = torch.cat(
@@ -226,6 +248,8 @@ def pack_relu2_upload_mesh(device, hosts):
         "I": h0["I"],
         "banks": banks,
         "cpb": cpb,
+        "dtype": dt,
+        "tb": tb,
         "up": moe8._sharded_mesh(device, [h["up_data"] for h in hosts], banks),
         "dn": moe8._sharded_mesh(device, [h["dn_data"] for h in hosts], banks),
         "up_table": tt,
@@ -239,11 +263,11 @@ def pack_relu2_upload_mesh(device, hosts):
     return out
 
 
-def pack_relu2(device, up, down, cores_per_bank=3, banks=None, cache=None, rebuild=False):
+def pack_relu2(device, up, down, cores_per_bank=3, banks=None, cache=None, rebuild=False, dtype=ttnn.bfloat4_b):
     """Pack and upload non-gated ReLU^2 MoE experts [E, H, I] and [E, I, H]."""
     banks = moe8.resolve_banks(device, banks)
     cpb = moe8._clamp_cpb(device, banks, cores_per_bank)
-    return pack_relu2_upload(device, pack_relu2_host(up, down, banks, cpb, cache=cache, rebuild=rebuild))
+    return pack_relu2_upload(device, pack_relu2_host(up, down, banks, cpb, cache=cache, rebuild=rebuild, dtype=dtype))
 
 
 def pack_relu2_cached(device, cache, cores_per_bank=3, banks=None, verify=True):
@@ -252,6 +276,8 @@ def pack_relu2_cached(device, cache, cores_per_bank=3, banks=None, verify=True):
     meta = json.loads((path / "meta.json").read_text())
     banks = moe8.resolve_banks(device, banks)
     cpb = moe8._clamp_cpb(device, banks, cores_per_bank)
+    dt = moe8.NAME_DTYPE[meta.get("dtype", "bfp4")]
+    tb = moe8.DTYPE_TB[dt]
     if (
         meta.get("version") != PACK_VERSION
         or meta.get("kind") != "relu2"
@@ -270,6 +296,8 @@ def pack_relu2_cached(device, cache, cores_per_bank=3, banks=None, verify=True):
         "I": I,
         "banks": banks,
         "cpb": cpb,
+        "dtype": dt,
+        "tb": tb,
         "up_data": arrays[0],
         "dn_data": arrays[1],
         "table": np.array(arrays[2]),
@@ -283,29 +311,31 @@ def pack_relu2_cached(device, cache, cores_per_bank=3, banks=None, verify=True):
 def unpack_relu2_expert(P, e, direction):
     """Read back and decode expert e's up [H, I] or down [I, H] float32 values from DRAM."""
     banks, kt, it = P["banks"], P["H"] // TILE, P["I"] // TILE
+    tb = int(P.get("tb", TB))
+    val_fn = moe8.bfp8_values if P.get("dtype", ttnn.bfloat4_b) == ttnn.bfloat8_b else moe8.bfp4_values
     if direction == "up":
         _t_u = ttnn.to_torch(P["up"]); raw = _t_u.reshape(-1, banks, _t_u.shape[-1] // banks).permute(1, 0, 2).reshape(banks, -1).numpy()
         offsets = ttnn.to_torch(P["up_table"]).int().numpy()
         G, gw = up_groups(it, banks)
-        tiles = np.empty((kt, it, TB), dtype=np.uint8)
+        tiles = np.empty((kt, it, tb), dtype=np.uint8)
         for b in range(banks):
             p0, cnt = moe8.gu_pairs(e, b, banks, it)
             off = int(offsets[e, b])
             for start in range(0, cnt, gw):
                 n = min(gw, cnt - start)
-                sz = kt * n * TB
-                tiles[:, p0 + start : p0 + start + n] = raw[b, off : off + sz].reshape(kt, n, TB)
+                sz = kt * n * tb
+                tiles[:, p0 + start : p0 + start + n] = raw[b, off : off + sz].reshape(kt, n, tb)
                 off += sz
-        vals = moe8.bfp4_values(tiles).swapaxes(1, 2).reshape(P["H"], P["I"])
+        vals = val_fn(tiles).swapaxes(1, 2).reshape(P["H"], P["I"])
         return torch.from_numpy(vals)
     _t_d = ttnn.to_torch(P["dn"]); raw = _t_d.reshape(-1, banks, _t_d.shape[-1] // banks).permute(1, 0, 2).reshape(banks, -1).numpy()
-    tiles = np.empty((it, kt, TB), dtype=np.uint8)
+    tiles = np.empty((it, kt, tb), dtype=np.uint8)
     for b in range(banks):
         col, _ = P["dn_cols"][b]
         for fc, n in P["dn_core"][b]:
-            off = (e * P["dn_width"] + fc) * it * TB
-            tiles[:, col + fc : col + fc + n] = raw[b, off : off + it * n * TB].reshape(it, n, TB)
-    vals = moe8.bfp4_values(tiles).swapaxes(1, 2).reshape(P["I"], P["H"])
+            off = (e * P["dn_width"] + fc) * it * tb
+            tiles[:, col + fc : col + fc + n] = raw[b, off : off + it * n * tb].reshape(it, n, tb)
+    vals = val_fn(tiles).swapaxes(1, 2).reshape(P["I"], P["H"])
     return torch.from_numpy(vals)
 
 
@@ -339,8 +369,9 @@ def up_relu2_fast(
     ids32=False,
     memory_config=None,
     swap_noc=False,
+    clamp_limit=None,
 ):
-    """Bit-exact TRID-ring decode up_proj + ReLU^2 + routing weight -> h [1, 1, 1, k * I]."""
+    """Bit-exact TRID-ring decode up_proj + (Clamped)ReLU^2 + routing weight -> h [1, 1, 1, k * I]."""
     device = x.device()
     H, I, banks = P["H"], P["I"], P["banks"]
     kt, it = H // TILE, I // TILE
@@ -353,8 +384,11 @@ def up_relu2_fast(
         raise ValueError(f"up_relu2_fast: ring must be in 1..4, got {ring!r}")
     if fidelity not in dev_mod.FIDELITY:
         raise ValueError(f"up_relu2_fast: unknown fidelity {fidelity!r}")
-    if fidelity == "hifi4":
+    w_dtype = P.get("dtype", ttnn.bfloat4_b)
+    tb = int(P.get("tb", TB))
+    if fidelity == "hifi4" and w_dtype == ttnn.bfloat4_b:
         fidelity = "hifi3"
+    lim_bits = 0 if (clamp_limit is None or float(clamp_limit) <= 0.0) else struct.unpack("<I", struct.pack("<f", float(clamp_limit)))[0]
 
     eff_cpb = P["cpb"] if cpb is None else int(cpb)
     group_split = G > 1 and eff_cpb > k
@@ -395,6 +429,8 @@ def up_relu2_fast(
         G,
         ncmax,
         bool(group_split),
+        tb,
+        lim_bits,
         str(x.memory_config()),
         str(ids.memory_config()),
         str(w.memory_config()),
@@ -406,28 +442,28 @@ def up_relu2_fast(
         out_pages = max(ncmax, max_total * ncmax)
         cbs = [
             _cb(cores, 0, ttnn.bfloat16, BF_TILE, kt),
-            _cb(cores, 1, ttnn.bfloat4_b, TB, wch * kw * ncmax),
+            _cb(cores, 1, w_dtype, tb, wch * kw * ncmax),
             _cb(cores, 3, ttnn.bfloat16, BF_TILE, 1),
             _cb(cores, 9, ttnn.bfloat16, BF_TILE, 1),
             _cb(cores, 10, ttnn.bfloat16, BF_TILE, 1),
             _cb(cores, 16, ttnn.bfloat16, BF_TILE, out_pages),
         ]
         if sa != 0:
-            cbs.append(_cb(cores, 4, ttnn.bfloat4_b, TB, wch * kw * ncmax))
+            cbs.append(_cb(cores, 4, w_dtype, tb, wch * kw * ncmax))
 
         x_mode = moe_fast._interleaved_mode(x)
         x_incr = 1
         ct_r = [
-            kt, kw, ncmax, k, eff_cpb, banks, it, int(ids32), int(contig), sa, ring, wch, max_req, xrows, G, int(group_split), x_mode, x_incr,
+            kt, kw, ncmax, k, eff_cpb, banks, it, int(ids32), int(contig), sa, ring, wch, max_req, xrows, G, int(group_split), x_mode, x_incr, tb,
         ]
         for t in (x, ids, w, P["up_table"]):
             ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
         ct_w = [
-            ncmax, k, eff_cpb, banks, it, int(ids32), sa, kt, kw, int(contig), ring, wch, max_req, G, int(group_split),
+            ncmax, k, eff_cpb, banks, it, int(ids32), sa, kt, kw, int(contig), ring, wch, max_req, G, int(group_split), tb,
         ]
         for t in (h, ids, P["up_table"]):
             ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
-        ct_c = [kt, kw, ncmax, 2, sa, x_incr]
+        ct_c = [kt, kw, ncmax, 2, sa, x_incr, lim_bits]
 
         vcs = dev_mod.read_vcs([(c, (b,)) for c, b, _ in work])
         rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
@@ -529,16 +565,20 @@ def up_relu2_rows(
     memory_config=None,
     cpb=None,
     share=0.5714285714285714,
+    clamp_limit=None,
 ):
-    """Prefill (1 <= rows <= 32): union-of-experts up_proj + ReLU^2 * w -> h [1, 1, 32, u_max * I]."""
+    """Prefill (1 <= rows <= 32): union-of-experts up_proj + (Clamped)ReLU^2 * w -> h [1, 1, 32, u_max * I]."""
     assert 1 <= rows <= TILE and 1 <= k <= 16, (rows, k)
     device = x.device()
     E, H, I, banks = P["E"], P["H"], P["I"], P["banks"]
     assert E <= 1024, "moe_relu2 rows: at most 1024 experts"
     kt, it = H // TILE, I // TILE
     kw = moe8._fit_kw(kt, kw)
-    if fidelity == "hifi4":
+    w_dtype = P.get("dtype", ttnn.bfloat4_b)
+    tb = int(P.get("tb", TB))
+    if fidelity == "hifi4" and w_dtype == ttnn.bfloat4_b:
         fidelity = "hifi3"
+    lim_bits = 0 if (clamp_limit is None or float(clamp_limit) <= 0.0) else struct.unpack("<I", struct.pack("<f", float(clamp_limit)))[0]
     G, ncmax = up_groups(it, banks)
     eff_cpb = P["cpb"] if cpb is None else int(cpb)
     sa = moe_fast.split_arg(share)
@@ -562,6 +602,8 @@ def up_relu2_rows(
         eff_cpb,
         sa,
         fidelity,
+        tb,
+        lim_bits,
         str(x.memory_config()),
         str(ids.memory_config()),
         str(w.memory_config()),
@@ -575,7 +617,7 @@ def up_relu2_rows(
         wscr = -(-(4096 + 128 + 2 * E + 63) // 64) * 64 + 64
         cbs = [
             _cb(cores, 0, ttnn.bfloat16, BF_TILE, kt),
-            _cb(cores, 1, ttnn.bfloat4_b, TB, 3 * kw * ncmax),
+            _cb(cores, 1, w_dtype, tb, 3 * kw * ncmax),
             _cb(cores, 2, ttnn.bfloat16, BF_TILE, 2),
             _cb(cores, 3, ttnn.bfloat16, BF_TILE, 1),
             _cb(cores, 9, ttnn.bfloat16, rscr, 1),
@@ -583,14 +625,14 @@ def up_relu2_rows(
             _cb(cores, 16, ttnn.bfloat16, BF_TILE, 2 * ncmax),
         ]
         if sa != 0:
-            cbs.append(_cb(cores, 4, ttnn.bfloat4_b, TB, 3 * kw * ncmax))
-        ct_r = [kt, kw, ncmax, k, eff_cpb, banks, it, int(ids32), rows, E, sa, G]
+            cbs.append(_cb(cores, 4, w_dtype, tb, 3 * kw * ncmax))
+        ct_r = [kt, kw, ncmax, k, eff_cpb, banks, it, int(ids32), rows, E, sa, G, tb]
         for t in (x, ids, w, P["up_table"]):
             ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
-        ct_w = [ncmax, k, eff_cpb, banks, it, int(ids32), rows, E, G, kt, kw, sa]
+        ct_w = [ncmax, k, eff_cpb, banks, it, int(ids32), rows, E, G, kt, kw, sa, tb]
         for t in (h, ids, P["up_table"]):
             ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
-        ct_c = [kt, kw, ncmax, sa]
+        ct_c = [kt, kw, ncmax, sa, lim_bits]
 
         vcs = dev_mod.read_vcs([(c, (b,)) for c, b, _ in work])
         rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()

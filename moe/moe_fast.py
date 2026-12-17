@@ -315,6 +315,7 @@ def down_fast(
     down_bias=None,
     scores=None,
     dense_out=False,
+    ep_skip=False,
 ):
     """Bit-exact TRID-ring + XROWS decode down projection consuming P = moe8.pack(...)."""
     device = h.device()
@@ -378,6 +379,10 @@ def down_fast(
     db_t = down_bias if has_bias else y
     sc_t = scores if has_bias else ids
 
+    use_ep_skip = bool(ep_skip)
+    if use_ep_skip and (it % kw != 0):
+        raise ValueError(f"down_fast: ep_skip requires kw={kw} to divide I//32={it}")
+    h_mode = 0 if use_ep_skip else _interleaved_mode(h)
     key = (
         "dn_fast",
         dev_mod.cache_device_id(device),
@@ -399,6 +404,7 @@ def down_fast(
         use_compact,
         is_kblock,
         tb,
+        use_ep_skip,
         str(h.memory_config()),
         str(ids.memory_config()),
         str(mc),
@@ -437,19 +443,21 @@ def down_fast(
                 if sa != 0:
                     cbs.append(_cb(gcores, 4, w_dtype, tb, wch * kw * nc_grp))
                     cbs.append(_cb(gcores, 10, ttnn.bfloat16, BF_TILE, 1))
+                if use_ep_skip:
+                    cbs.append(_cb(gcores, 3, ttnn.bfloat16, BF_TILE, 1))
                 if has_res:
                     cbs.append(_cb(gcores, 8, ttnn.bfloat16, BF_TILE, nc_grp))
                 if has_bias:
                     cbs.append(_cb(gcores, 6, ttnn.bfloat16, BF_TILE, et))
                     cbs.append(_cb(gcores, 7, ttnn.bfloat16, BF_TILE, et * nc_grp))
-                ct_r = [k, it, kw, nc_grp, int(ids32), int(contig), sa, ring, wch, x_pages, max_req, xrows, tb, int(has_bias), et, _interleaved_mode(h)]
+                ct_r = [k, it, kw, nc_grp, int(ids32), int(contig), sa, ring, wch, x_pages, max_req, xrows, tb, int(has_bias), et, h_mode, int(use_ep_skip)]
                 for t in (h, ids, sc_t):
                     ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
-                ct_w = [nc_grp, sa, k, it, kw, int(contig), int(ids32), ring, wch, max_req, tb, int(has_res), int(has_bias), et, nt, int(use_dense_out)]
+                ct_w = [nc_grp, sa, k, it, kw, int(contig), int(ids32), ring, wch, max_req, tb, int(has_res), int(has_bias), et, nt, int(use_dense_out), int(use_ep_skip)]
                 for t in (y, ids, res_t, db_t):
                     ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
                 full = nc_grp > 4
-                ct_c = [k * it, kw, nc_grp, 0, sa, int(full), int(is_kblock), int(has_res), int(has_bias), et, it]
+                ct_c = [k * it, kw, nc_grp, int(use_ep_skip), sa, int(full), int(is_kblock), int(has_res), int(has_bias), et, it]
                 rd, wr = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
                 for c, b, j, vc in gitems:
                     b0 = P["dn_cols"][b][0]
@@ -512,20 +520,22 @@ def down_fast(
             if sa != 0:
                 cbs.append(_cb(cores, 4, w_dtype, tb, wch * kw * ncmax))
                 cbs.append(_cb(cores, 10, ttnn.bfloat16, BF_TILE, 1))
+            if use_ep_skip:
+                cbs.append(_cb(cores, 3, ttnn.bfloat16, BF_TILE, 1))
             if has_res:
                 cbs.append(_cb(cores, 8, ttnn.bfloat16, BF_TILE, ncmax))
             if has_bias:
                 cbs.append(_cb(cores, 6, ttnn.bfloat16, BF_TILE, et))
                 cbs.append(_cb(cores, 7, ttnn.bfloat16, BF_TILE, et * ncmax))
 
-            ct_r = [k, it, kw, ncmax, int(ids32), int(contig), sa, ring, wch, x_pages, max_req, xrows, tb, int(has_bias), et, _interleaved_mode(h)]
+            ct_r = [k, it, kw, ncmax, int(ids32), int(contig), sa, ring, wch, x_pages, max_req, xrows, tb, int(has_bias), et, h_mode, int(use_ep_skip)]
             for t in (h, ids, sc_t):
                 ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
-            ct_w = [ncmax, sa, k, it, kw, int(contig), int(ids32), ring, wch, max_req, tb, int(has_res), int(has_bias), et, nt, int(use_dense_out)]
+            ct_w = [ncmax, sa, k, it, kw, int(contig), int(ids32), ring, wch, max_req, tb, int(has_res), int(has_bias), et, nt, int(use_dense_out), int(use_ep_skip)]
             for t in (y, ids, res_t, db_t):
                 ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
             full = ncmax > 4
-            ct_c = [k * it, kw, ncmax, 0, sa, int(full), int(is_kblock), int(has_res), int(has_bias), et, it]
+            ct_c = [k * it, kw, ncmax, int(use_ep_skip), sa, int(full), int(is_kblock), int(has_res), int(has_bias), et, it]
 
             rd, wr = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
             for (c, b, j), vc in zip(work, vcs):

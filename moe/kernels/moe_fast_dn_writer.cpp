@@ -51,7 +51,8 @@ void kernel_main() {
     constexpr uint32_t ET = get_compile_time_arg_val(13);
     constexpr uint32_t NT = get_compile_time_arg_val(14);
     constexpr bool DENSE_OUT = get_compile_time_arg_val(15) != 0;
-    [[maybe_unused]] constexpr auto y_args = TensorAccessorArgs<16>();
+    constexpr bool DYN = get_compile_time_arg_val(16) != 0;
+    [[maybe_unused]] constexpr auto y_args = TensorAccessorArgs<17>();
     constexpr auto i_args = TensorAccessorArgs<y_args.next_compile_time_args_offset()>();
     constexpr auto res_args = TensorAccessorArgs<i_args.next_compile_time_args_offset()>();
     constexpr auto db_args = TensorAccessorArgs<res_args.next_compile_time_args_offset()>();
@@ -145,6 +146,9 @@ void kernel_main() {
         uint32_t g = 0, mine = 0;
         for (uint32_t s = 0; s < K; ++s) {
             const uint32_t e = IDS32 ? ids32[s] : ids16[s];
+            if constexpr (DYN) {
+                if (e == 0xFFFFu) continue;
+            }
             const uint32_t base = dn_addr + e * estride + coff;
             for (uint32_t c = 0; c < CH_PER_E; ++c, ++g) {
                 if (!tk::split_writer<SPLIT_ARG>(g)) {

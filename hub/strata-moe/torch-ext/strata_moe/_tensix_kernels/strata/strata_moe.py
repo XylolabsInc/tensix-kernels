@@ -427,19 +427,27 @@ def pack_layer(
     gu_ps: Optional[int] = None,
     dn_cpb: int = 5,
     replicate_to: Optional[int] = None,
+    act_mode: str = "swiglu",
 ) -> dict:
     """Pack E mixed-codec experts into Blackhole DRAM with Fix A compact scales & zero-waste tails.
 
     If `replicate_to` (e.g. 512) > len(experts_gu), packs unique experts first then physically tiles
     their bank buffers to full `replicate_to` size so DRAM footprint & bank offsets match full E!
+    Set `act_mode="clamped_relu2"` for non-gated ClampedReLU^2 MoE where each expert has a single
+    up projection [I, H] (I % 64 == 0) packed as pairs = I // 64 consecutive tile pairs.
     """
+    assert act_mode in ("swiglu", "clamped_relu2"), f"Unsupported act_mode={act_mode!r}"
     E_src = len(experts_gu)
     E = replicate_to or E_src
     assert len(experts_dn) == E_src and inv_sxd.shape == (E_src, I)
     banks = banks or _dram_banks(device)
-    gu_ps = gu_ps or default_gu_ps(I, banks)
     kt, it = H // TILE, I // TILE
-    pairs = it
+    if act_mode == "clamped_relu2":
+        assert I % (2 * TILE) == 0, f"clamped_relu2 requires I % 64 == 0, got I={I}"
+        pairs = it // 2
+    else:
+        pairs = it
+    gu_ps = gu_ps or default_gu_ps(pairs * TILE, banks)
     q_p, r_p = divmod(pairs, banks)
     assert ((pairs + banks - 1) // banks + gu_ps - 1) // gu_ps <= 3, "gu_ps too small: pc > 3"
 
@@ -453,11 +461,14 @@ def pack_layer(
         codec = int(ed["codec"])
         per_bank = []
         if codec == CODEC_BFP4_R:
-            wg = ed["w"][:I].T.contiguous()
-            wu = ed["w"][I:].T.contiguous()
-            tg = _bfp4_tiles_bytes(wg)
-            tu = _bfp4_tiles_bytes(wu)
-            t_all = torch.stack([tg, tu], dim=2).reshape(kt, 2 * pairs, BFP4_TB)
+            if act_mode == "clamped_relu2":
+                t_all = _bfp4_tiles_bytes(ed["w"].T.contiguous())
+            else:
+                wg = ed["w"][:I].T.contiguous()
+                wu = ed["w"][I:].T.contiguous()
+                tg = _bfp4_tiles_bytes(wg)
+                tu = _bfp4_tiles_bytes(wu)
+                t_all = torch.stack([tg, tu], dim=2).reshape(kt, 2 * pairs, BFP4_TB)
             for b in range(banks):
                 rank = (b + banks - (e % banks)) % banks
                 b_pairs = q_p + (1 if rank < r_p else 0)
@@ -473,16 +484,20 @@ def pack_layer(
                 per_bank.append((codec, torch.cat(parts), None, None))
             return per_bank
 
-        qg = ed["q"][:I].T.contiguous()
-        qu = ed["q"][I:].T.contiguous()
-        q_inter = torch.stack(
-            [qg.reshape(H, pairs, TILE), qu.reshape(H, pairs, TILE)], dim=2
-        ).reshape(H, 2 * I)
-        sg = ed["scales"][:I]
-        su = ed["scales"][I:]
-        s_inter = torch.stack(
-            [sg.reshape(pairs, TILE, -1), su.reshape(pairs, TILE, -1)], dim=1
-        ).reshape(2 * I, -1)
+        if act_mode == "clamped_relu2":
+            q_inter = ed["q"].T.contiguous()
+            s_inter = ed["scales"]
+        else:
+            qg = ed["q"][:I].T.contiguous()
+            qu = ed["q"][I:].T.contiguous()
+            q_inter = torch.stack(
+                [qg.reshape(H, pairs, TILE), qu.reshape(H, pairs, TILE)], dim=2
+            ).reshape(H, 2 * I)
+            sg = ed["scales"][:I]
+            su = ed["scales"][I:]
+            s_inter = torch.stack(
+                [sg.reshape(pairs, TILE, -1), su.reshape(pairs, TILE, -1)], dim=1
+            ).reshape(2 * I, -1)
 
         t_s15 = pack_bfp2c_tiles(q_inter) if codec == CODEC_S15 else None
         for b in range(banks):
@@ -776,6 +791,7 @@ def pack_layer(
         "gu_bytes": banks * gu_bank_size,
         "dn_bytes": banks * dn_bank_size,
         "total_bytes": banks * (gu_bank_size + dn_bank_size) + E * I * 2,
+        "act_mode": act_mode,
     }
 
 
@@ -789,11 +805,16 @@ def gate_up(
     exp_cpb: int = 5,
     ids32: bool = False,
     swiglu_limit: Optional[float] = None,
+    act_mode: Optional[str] = None,
     memory_config=None,
 ):
     dev = x_rot.device()
     H, I, banks, gu_ps = P["H"], P["I"], P["banks"], P["gu_ps"]
+    mode = act_mode or P.get("act_mode", "swiglu")
+    assert mode in ("swiglu", "clamped_relu2"), f"Unsupported act_mode={mode!r}"
+    act_mode_id = 1 if mode == "clamped_relu2" else 0
     kt, it = H // TILE, I // TILE
+    pairs = (it // 2) if act_mode_id == 1 else it
     kw = 8
     nc = 6
     np_cnt = ((kt // 2) + 31) // 32
@@ -818,6 +839,7 @@ def gate_up(
         exp_cpb,
         bool(ids32),
         lim_bits,
+        act_mode_id,
         str(x_rot.memory_config()),
         str(ids.memory_config()),
         str(w.memory_config()),
@@ -846,13 +868,13 @@ def gate_up(
             _cb(cores, 14, ttnn.bfloat4_b, BFP2_TB, w2_pages),
             _cb(cores, 16, ttnn.bfloat16, BF_TILE, 12),
         ]
-        ct_r = [kt, kw, nc, k, exp_cpb, banks, it, int(ids32), w2_pages, gu_ps]
+        ct_r = [kt, kw, nc, k, exp_cpb, banks, pairs, int(ids32), w2_pages, gu_ps]
         for t in (x_rot, ids, w, P["gu_meta"]):
             ct_r.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
-        ct_w = [kt, kw, nc, k, exp_cpb, banks, it, int(ids32), w2_pages, gu_ps]
+        ct_w = [kt, kw, nc, k, exp_cpb, banks, pairs, int(ids32), w2_pages, gu_ps, act_mode_id]
         for t in (h, ids, P["gu_meta"]):
             ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
-        ct_c = [kt, kw, lim_bits]
+        ct_c = [kt, kw, lim_bits, act_mode_id]
 
         rd, wr = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
         for c, b, idx_in_bank in work:
@@ -1739,14 +1761,21 @@ def pack_layer_from_mixed_store(
     meta_path = Path(pref[:-4] + ".json" if pref.endswith(".bin") else f"{pref}.json")
     manifest = _json.loads(meta_path.read_text())
     assert int(manifest["H"]) == H and int(manifest["I"]) == I and int(manifest["E"]) == E
+    act_mode = str(manifest.get("act_mode", "swiglu"))
+    assert act_mode in ("swiglu", "clamped_relu2"), f"Unsupported act_mode={act_mode!r}"
     bh_ep_json = Path(str(meta_path)[:-5] + f".bh_ep{chips}.json")
     bh_ep_bin = Path(str(meta_path)[:-5] + f".bh_ep{chips}.bin")
     if chips in (2, 4) and bh_ep_json.exists() and bh_ep_bin.exists():
         epm = _json.loads(bh_ep_json.read_text())
         banks = _dram_banks(device, max_banks)
         if int(epm["banks"]) == banks and int(epm["H"]) == H and int(epm["I"]) == I and int(epm["E"]) == E and int(epm.get("chips", chips)) == chips:
+            ep_act_mode = str(epm.get("act_mode", act_mode))
             if gu_ps is None:
-                gu_ps = default_gu_ps(I, banks)
+                if "gu_ps" in epm:
+                    gu_ps = int(epm["gu_ps"])
+                else:
+                    pairs_eff = (I // TILE // 2) if ep_act_mode == "clamped_relu2" else (I // TILE)
+                    gu_ps = default_gu_ps(pairs_eff * TILE, banks)
             bank_cols = _dn_bank_cols(H, banks)
             dn_cpb = int(os.environ.get("STRATA_DN_CPB", str(dn_cpb)))
             core_slices = _dn_core_slices(bank_cols, dn_cpb)
@@ -1806,14 +1835,15 @@ def pack_layer_from_mixed_store(
                 "E": E_tot, "E_loc": E // chips, "chips": chips, "H": H, "I": I, "banks": banks,
                 "gu_ps": gu_ps, "dn_cpb": dn_cpb, "bank_cols": bank_cols, "core_slices": core_slices,
                 "gu": gu_dev, "gu_meta": gu_meta_dev, "dn": dn_dev, "dn_meta": dn_meta_dev,
-                "inv_sxd": inv_sxd_dev, "inv_sxd_unit": True,
+                "inv_sxd": inv_sxd_dev, "inv_sxd_unit": True, "act_mode": ep_act_mode,
                 "per_chip_bytes": per_chip_bytes, "total_bytes": per_chip_bytes * chips,
             }
 
     banks = _dram_banks(device, max_banks)
+    kt, it = H // TILE, I // TILE
+    pairs = (it // 2) if act_mode == "clamped_relu2" else it
     if gu_ps is None:
-        gu_ps = default_gu_ps(I, banks)
-    kt, it, pairs = H // TILE, I // TILE, I // TILE
+        gu_ps = default_gu_ps(pairs * TILE, banks)
     q_p, r_p = divmod(pairs, banks)
     bank_cols = _dn_bank_cols(H, banks)
     dn_cpb = int(os.environ.get("STRATA_DN_CPB", str(dn_cpb)))
@@ -1856,17 +1886,22 @@ def pack_layer_from_mixed_store(
         p3 = p2 + l_qdn
         p4 = p3 + l_sdn
 
-        q_gu = _unbitpack(mv[p0:p1], 2 * I * H, codec).reshape(2 * I, H)
-        sc_gu = torch.from_numpy(np.frombuffer(mv[p1:p2], dtype=np.uint16).copy()).view(torch.bfloat16).reshape(2 * I, H // 64)
+        if act_mode == "clamped_relu2":
+            q_gu = _unbitpack(mv[p0:p1], I * H, codec).reshape(I, H)
+            sc_gu = torch.from_numpy(np.frombuffer(mv[p1:p2], dtype=np.uint16).copy()).view(torch.bfloat16).reshape(I, H // 64)
+            q_inter = q_gu.T.contiguous()
+            s_inter = sc_gu
+        else:
+            q_gu = _unbitpack(mv[p0:p1], 2 * I * H, codec).reshape(2 * I, H)
+            sc_gu = torch.from_numpy(np.frombuffer(mv[p1:p2], dtype=np.uint16).copy()).view(torch.bfloat16).reshape(2 * I, H // 64)
+            qg = q_gu[:I].T.contiguous()
+            qu = q_gu[I:].T.contiguous()
+            q_inter = torch.stack([qg.reshape(H, pairs, TILE), qu.reshape(H, pairs, TILE)], dim=2).reshape(H, 2 * I)
+            sg = sc_gu[:I]
+            su = sc_gu[I:]
+            s_inter = torch.stack([sg.reshape(pairs, TILE, -1), su.reshape(pairs, TILE, -1)], dim=1).reshape(2 * I, -1)
         q_dn = _unbitpack(mv[p2:p3], H * I, codec).reshape(H, I)
         sc_dn = torch.from_numpy(np.frombuffer(mv[p3:p4], dtype=np.uint16).copy()).view(torch.bfloat16).reshape(H, I // 64)
-
-        qg = q_gu[:I].T.contiguous()
-        qu = q_gu[I:].T.contiguous()
-        q_inter = torch.stack([qg.reshape(H, pairs, TILE), qu.reshape(H, pairs, TILE)], dim=2).reshape(H, 2 * I)
-        sg = sc_gu[:I]
-        su = sc_gu[I:]
-        s_inter = torch.stack([sg.reshape(pairs, TILE, -1), su.reshape(pairs, TILE, -1)], dim=1).reshape(2 * I, -1)
 
         gu_per_b = []
         for b in range(banks):
@@ -2052,6 +2087,7 @@ def pack_layer_from_mixed_store(
         "dn_meta": dn_meta_dev,
         "inv_sxd": inv_sxd_dev,
         "inv_sxd_unit": True,
+        "act_mode": act_mode,
         "per_chip_bytes": per_chip_bytes,
         "total_bytes": per_chip_bytes * chips,
     }

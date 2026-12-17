@@ -10,7 +10,6 @@
 #include "split.h"
 
 constexpr uint32_t cb_w2 = 4, cb_scr = 10, cb_out = 16;
-constexpr uint32_t TB = 576;
 
 inline void zero(uint32_t dst, uint32_t bytes) {
     const uint64_t z = get_noc_addr(MEM_ZEROS_BASE);
@@ -34,7 +33,8 @@ void kernel_main() {
     constexpr uint32_t KW = get_compile_time_arg_val(10);
     constexpr uint32_t SPLIT_ARG = get_compile_time_arg_val(11);
     constexpr bool SPLIT = SPLIT_ARG != 0;
-    constexpr auto h_args = TensorAccessorArgs<12>();
+    constexpr uint32_t TB = get_compile_time_arg_val(12);
+    constexpr auto h_args = TensorAccessorArgs<13>();
     constexpr auto i_args = TensorAccessorArgs<h_args.next_compile_time_args_offset()>();
     constexpr auto t_args = TensorAccessorArgs<i_args.next_compile_time_args_offset()>();
     static_assert(KT % KW == 0 && K <= 16 && ROWS >= 1 && ROWS <= 32 && E <= 1024 && NC <= 4 && G >= 1, "moe_upr2");

@@ -12,7 +12,6 @@
 namespace mup {
 
 constexpr uint32_t BF_TILE = 2048;
-constexpr uint32_t TB = 576;
 
 template <uint32_t MAX_REQ>
 inline void read_dram_chunked(uint32_t bank, uint32_t src_off, uint32_t dst_l1, uint32_t bytes, uint32_t vc) {
@@ -75,14 +74,15 @@ void kernel_main() {
     constexpr bool GROUP_SPLIT = get_compile_time_arg_val(15) != 0;
     constexpr uint32_t X_MODE = get_compile_time_arg_val(16);
     constexpr bool X_INCR = get_compile_time_arg_val(17) != 0;
-    constexpr auto x_args = TensorAccessorArgs<18>();
+    constexpr uint32_t TB = get_compile_time_arg_val(18);
+    constexpr auto x_args = TensorAccessorArgs<19>();
     constexpr auto i_args = TensorAccessorArgs<x_args.next_compile_time_args_offset()>();
     constexpr auto w_args = TensorAccessorArgs<i_args.next_compile_time_args_offset()>();
     constexpr auto t_args = TensorAccessorArgs<w_args.next_compile_time_args_offset()>();
 
     constexpr uint32_t CHUNKS = KT / KW;
     constexpr uint32_t CH_TILES = KW * NC;
-    constexpr uint32_t CH_BYTES = CH_TILES * mup::TB;
+    constexpr uint32_t CH_BYTES = CH_TILES * TB;
     constexpr uint32_t W_BYTES = WCH * CH_BYTES;
     constexpr uint32_t TID0 = 1;
     static_assert(
@@ -164,7 +164,10 @@ void kernel_main() {
     const uint32_t tbl_n = GROUP_SPLIT ? my_total : my_slots;
     for (uint32_t u = 0; u < tbl_n; ++u) {
         const uint32_t s = GROUP_SPLIT ? wi_slot(u) : (j + u * CPB);
-        noc_async_read_page(IDS32 ? ids32[s] : ids16[s], t_acc, rows + u * 64);
+        const uint32_t e = IDS32 ? ids32[s] : ids16[s];
+        if (e != 0xFFFFu) {
+            noc_async_read_page(e, t_acc, rows + u * 64);
+        }
     }
 
     cb_reserve_back(cb_meta, 1);
@@ -173,11 +176,13 @@ void kernel_main() {
         const uint32_t s = wi_slot(wi);
         const uint32_t gi = wi_group(wi);
         const uint32_t e = IDS32 ? ids32[s] : ids16[s];
-        const uint32_t rank = (bank + BANKS - (e % BANKS)) % BANKS;
-        const uint32_t cnt = Q + (rank < R ? 1u : 0u);
         const uint32_t wb = static_cast<uint32_t>(wts[s]) << 16;
-        const uint32_t gcnt =
-            (cnt > gi * NC) ? ((cnt - gi * NC < NC) ? (cnt - gi * NC) : NC) : 0u;
+        uint32_t gcnt = 0u;
+        if (e != 0xFFFFu) {
+            const uint32_t rank = (bank + BANKS - (e % BANKS)) % BANKS;
+            const uint32_t cnt = Q + (rank < R ? 1u : 0u);
+            gcnt = (cnt > gi * NC) ? ((cnt - gi * NC < NC) ? (cnt - gi * NC) : NC) : 0u;
+        }
         meta[wi] = wb | (gcnt & 0xFFFFu);
     }
     asm volatile("fence" ::: "memory");
@@ -221,12 +226,15 @@ void kernel_main() {
         const uint32_t s = wi_slot(wi);
         const uint32_t gi = wi_group(wi);
         const uint32_t e = IDS32 ? ids32[s] : ids16[s];
-        const uint32_t off = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(rows + u * 64)[bank];
-        const uint32_t rank = (bank + BANKS - (e % BANKS)) % BANKS;
-        const uint32_t cnt = Q + (rank < R ? 1u : 0u);
-        const uint32_t gcnt =
-            (cnt > gi * NC) ? ((cnt - gi * NC < NC) ? (cnt - gi * NC) : NC) : 0u;
-        const uint32_t goff = off + gi * KT * NC * mup::TB;
+        uint32_t gcnt = 0u;
+        uint32_t goff = 0u;
+        if (e != 0xFFFFu) {
+            const uint32_t off = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(rows + u * 64)[bank];
+            const uint32_t rank = (bank + BANKS - (e % BANKS)) % BANKS;
+            const uint32_t cnt = Q + (rank < R ? 1u : 0u);
+            gcnt = (cnt > gi * NC) ? ((cnt - gi * NC < NC) ? (cnt - gi * NC) : NC) : 0u;
+            goff = off + gi * KT * NC * TB;
+        }
         for (uint32_t c = 0; c < CHUNKS; ++c, ++g) {
             const bool writer_chunk = SPLIT && tk::split_writer<SPLIT_ARG>(g);
             if (!writer_chunk) {
@@ -235,17 +243,17 @@ void kernel_main() {
                 if (dst >= w_base + W_BYTES) {
                     dst -= W_BYTES;
                 }
-                const uint32_t src = up_addr + goff + c * KW * gcnt * mup::TB;
+                const uint32_t src = up_addr + goff + c * KW * gcnt * TB;
                 noc_async_read_set_trid(TID0 + ring_head);
                 if (gcnt > 0u) {
                     if constexpr (CONTIG) {
-                        mup::read_dram_chunked<MAX_REQ>(bank, src, dst, KW * gcnt * mup::TB, vc);
+                        mup::read_dram_chunked<MAX_REQ>(bank, src, dst, KW * gcnt * TB, vc);
                     } else {
                         for (uint32_t k = 0; k < KW; ++k) {
                             noc_async_read(
-                                get_noc_addr_from_bank_id<true>(bank, src + k * gcnt * mup::TB),
-                                dst + k * gcnt * mup::TB,
-                                gcnt * mup::TB,
+                                get_noc_addr_from_bank_id<true>(bank, src + k * gcnt * TB),
+                                dst + k * gcnt * TB,
+                                gcnt * TB,
                                 noc_index,
                                 vc);
                         }

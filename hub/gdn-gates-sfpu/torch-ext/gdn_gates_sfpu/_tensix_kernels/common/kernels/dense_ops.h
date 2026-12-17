@@ -134,6 +134,26 @@ inline void tk_relu2() {
         sfpi::dst_reg++;
     }
 }
+// clamped squared ReLU: clamp(x, 0, LIM)^2 (used by NemoChonk / Mistral Large 5 MoE)
+template <bool is_fp32_dest_acc_en, int ITERATIONS, uint32_t LIM_BITS>
+inline void tk_clamped_relu2() {
+    const sfpi::vFloat lim = sfpi::as<sfpi::vFloat>(sfpi::vInt(LIM_BITS));
+#pragma GCC unroll 8
+    for (int d = 0; d < ITERATIONS; d++) {
+        sfpi::vFloat x = sfpi::dst_reg[0];
+        v_if(x < 0.0f) { x = 0.0f; }
+        v_endif;
+        if constexpr (LIM_BITS != 0u) {
+            x = sfpi::min(x, lim);
+        }
+        sfpi::vFloat result = x * x;
+        if constexpr (!is_fp32_dest_acc_en) {
+            result = sfpi::convert<sfpi::vFloat16b>(result, sfpi::RoundMode::Nearest);
+        }
+        sfpi::dst_reg[0] = result;
+        sfpi::dst_reg++;
+    }
+}
 }  // namespace ckernel::sfpu
 #endif
 
@@ -209,6 +229,11 @@ ALWI void relu2_rows(uint32_t idst) {
 }
 ALWI void relu2_full(uint32_t idst) {
     MATH(SFPU_UNARY_CALL(DST_SYNC_MODE, DST_ACCUM_MODE, tk_relu2, (DST_ACCUM_MODE, 8), idst, VectorMode::RC));
+}
+template <uint32_t LIM_BITS>
+ALWI void clamped_relu2_full(uint32_t idst) {
+    MATH(SFPU_UNARY_CALL(
+        DST_SYNC_MODE, DST_ACCUM_MODE, tk_clamped_relu2, (DST_ACCUM_MODE, 8, LIM_BITS), idst, VectorMode::RC));
 }
 
 // the SFPU multiply dest[out] = dest[i0] * dest[i1] over the top half of the tiles (VectorMode::R)
