@@ -16,40 +16,24 @@
 #ifdef TRISC_MATH
 namespace ckernel::sfpu {
 
-template <int ITER, uint32_t LIM_BITS>
-inline void mup_relu2_mul_s_face(uint32_t sg, uint32_t wb) {
-    constexpr uint T = 32;
+template <int ITER, uint32_t LIM_BITS, uint32_t TWO_INV_LIM_BITS>
+inline void mup_relu2_mul_s_tile(uint32_t wb) {
     const sfpi::vFloat w = Converter::as_float(wb);
     const sfpi::vFloat lim = sfpi::as<sfpi::vFloat>(sfpi::vInt(LIM_BITS));
+    const sfpi::vFloat two_inv_lim = sfpi::as<sfpi::vFloat>(sfpi::vInt(TWO_INV_LIM_BITS));
 #pragma GCC unroll 4
     for (int d = 0; d < ITER; ++d) {
-        {
-            sfpi::vFloat x = sfpi::dst_reg[0];
+        sfpi::vFloat x = sfpi::dst_reg[0];
+        if constexpr (LIM_BITS != 0u) {
+            sfpi::vFloat s = _sfpu_sigmoid_<true>(x * two_inv_lim);
+            sfpi::vFloat y = lim * (2.0f * s - 1.0f);
+            v_if(x <= 0.0f) { y = 0.0f; }
+            v_endif;
+            sfpi::dst_reg[0] = (y * y) * w;
+        } else {
             v_if(x < 0.0f) { x = 0.0f; }
             v_endif;
-            if constexpr (LIM_BITS != 0u) { x = sfpi::min(x, lim); }
             sfpi::dst_reg[0] = (x * x) * w;
-        }
-        if (sg >= 2u) {
-            sfpi::vFloat x = sfpi::dst_reg[1 * T];
-            v_if(x < 0.0f) { x = 0.0f; }
-            v_endif;
-            if constexpr (LIM_BITS != 0u) { x = sfpi::min(x, lim); }
-            sfpi::dst_reg[1 * T] = (x * x) * w;
-        }
-        if (sg >= 3u) {
-            sfpi::vFloat x = sfpi::dst_reg[2 * T];
-            v_if(x < 0.0f) { x = 0.0f; }
-            v_endif;
-            if constexpr (LIM_BITS != 0u) { x = sfpi::min(x, lim); }
-            sfpi::dst_reg[2 * T] = (x * x) * w;
-        }
-        if (sg >= 4u) {
-            sfpi::vFloat x = sfpi::dst_reg[3 * T];
-            v_if(x < 0.0f) { x = 0.0f; }
-            v_endif;
-            if constexpr (LIM_BITS != 0u) { x = sfpi::min(x, lim); }
-            sfpi::dst_reg[3 * T] = (x * x) * w;
         }
         sfpi::dst_reg++;
     }
@@ -60,10 +44,12 @@ inline void mup_relu2_mul_s_face(uint32_t sg, uint32_t wb) {
 
 namespace mup_c {
 
-template <int ITER, uint32_t LIM_BITS>
+template <int ITER, uint32_t LIM_BITS, uint32_t TWO_INV_LIM_BITS>
 ALWI void relu2_mul_s_rows([[maybe_unused]] uint32_t sg, [[maybe_unused]] uint32_t wb) {
-    MATH((_llk_math_eltwise_unary_sfpu_params_(
-        ckernel::sfpu::mup_relu2_mul_s_face<ITER, LIM_BITS>, 0, ckernel::VectorMode::R, sg, wb)));
+    for (uint32_t j = 0; j < sg; ++j) {
+        MATH((_llk_math_eltwise_unary_sfpu_params_(
+            ckernel::sfpu::mup_relu2_mul_s_tile<ITER, LIM_BITS, TWO_INV_LIM_BITS>, j, ckernel::VectorMode::R, wb)));
+    }
 }
 
 }  // namespace mup_c
@@ -77,6 +63,7 @@ void kernel_main() {
     constexpr bool SPLIT = SPLIT_ARG != 0;
     constexpr bool X_INCR = get_compile_time_arg_val(5) != 0;
     constexpr uint32_t LIM_BITS = get_compile_time_arg_val(6);
+    constexpr uint32_t TWO_INV_LIM_BITS = get_compile_time_arg_val(7);
     static_assert(NC >= 1 && NC <= 4 && KT % KW == 0 && ITER >= 1, "moe_fast_up compute");
 
     constexpr uint32_t cb_x = 0, cb_w = 1, cb_meta = 3, cb_w2 = 4, cb_out = 16;
@@ -143,8 +130,12 @@ void kernel_main() {
             }
             cb_pop_front(cw, KW * NC);
         }
-        binop_with_scalar_tile_init();
-        mup_c::relu2_mul_s_rows<ITER, LIM_BITS>(sg, w_bits[u]);
+        if constexpr (LIM_BITS != 0u) {
+            silu_tile_init();
+        } else {
+            binop_with_scalar_tile_init();
+        }
+        mup_c::relu2_mul_s_rows<ITER, LIM_BITS, TWO_INV_LIM_BITS>(sg, w_bits[u]);
         tile_regs_commit();
         tile_regs_wait();
         cb_reserve_back(cb_out, sg);

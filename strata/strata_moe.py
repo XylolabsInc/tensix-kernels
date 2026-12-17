@@ -823,6 +823,7 @@ def gate_up(
     max_exp_cpb = max(1, (int(g_sz.x) * int(g_sz.y)) // (banks * gu_ps))
     exp_cpb = min(exp_cpb, max_exp_cpb)
     lim_bits = 0 if (swiglu_limit is None or float(swiglu_limit) <= 0.0) else struct.unpack("<I", struct.pack("<f", float(swiglu_limit)))[0]
+    two_inv_lim_bits = 0 if lim_bits == 0 else struct.unpack("<I", struct.pack("<f", 2.0 / float(swiglu_limit)))[0]
     total_cpb = gu_ps * exp_cpb
     mc = memory_config or ttnn.L1_MEMORY_CONFIG
     h = ttnn.allocate_tensor_on_device(ttnn.Shape([1, 1, 1, k * I]), ttnn.bfloat16, ttnn.TILE_LAYOUT, dev, mc)
@@ -875,7 +876,7 @@ def gate_up(
         ct_w = [kt, kw, nc, k, exp_cpb, banks, pairs, int(ids32), w2_pages, gu_ps, act_mode_id]
         for t in (h, ids, P["gu_meta"]):
             ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
-        ct_c = [kt, kw, lim_bits, act_mode_id]
+        ct_c = [kt, kw, lim_bits, act_mode_id, two_inv_lim_bits]
 
         rd, wr = ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
         for c, b, idx_in_bank in work:

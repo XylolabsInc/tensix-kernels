@@ -134,19 +134,27 @@ inline void tk_relu2() {
         sfpi::dst_reg++;
     }
 }
-// clamped squared ReLU: clamp(x, 0, LIM)^2 (used by NemoChonk / Mistral Large 5 MoE)
-template <bool is_fp32_dest_acc_en, int ITERATIONS, uint32_t LIM_BITS>
+// clamped squared ReLU: relu(LIM * tanh(x / LIM))^2 (used by NemoChonk / Mistral Large 5 MoE)
+// Requires silu_tile_init() before calling so _sfpu_sigmoid_ constants are loaded.
+template <bool is_fp32_dest_acc_en, int ITERATIONS, uint32_t LIM_BITS, uint32_t TWO_INV_LIM_BITS>
 inline void tk_clamped_relu2() {
     const sfpi::vFloat lim = sfpi::as<sfpi::vFloat>(sfpi::vInt(LIM_BITS));
+    const sfpi::vFloat two_inv_lim = sfpi::as<sfpi::vFloat>(sfpi::vInt(TWO_INV_LIM_BITS));
 #pragma GCC unroll 8
     for (int d = 0; d < ITERATIONS; d++) {
         sfpi::vFloat x = sfpi::dst_reg[0];
-        v_if(x < 0.0f) { x = 0.0f; }
-        v_endif;
+        sfpi::vFloat result;
         if constexpr (LIM_BITS != 0u) {
-            x = sfpi::min(x, lim);
+            sfpi::vFloat s = _sfpu_sigmoid_<is_fp32_dest_acc_en>(x * two_inv_lim);
+            sfpi::vFloat y = lim * (2.0f * s - 1.0f);
+            v_if(x <= 0.0f) { y = 0.0f; }
+            v_endif;
+            result = y * y;
+        } else {
+            v_if(x < 0.0f) { x = 0.0f; }
+            v_endif;
+            result = x * x;
         }
-        sfpi::vFloat result = x * x;
         if constexpr (!is_fp32_dest_acc_en) {
             result = sfpi::convert<sfpi::vFloat16b>(result, sfpi::RoundMode::Nearest);
         }
@@ -230,10 +238,15 @@ ALWI void relu2_rows(uint32_t idst) {
 ALWI void relu2_full(uint32_t idst) {
     MATH(SFPU_UNARY_CALL(DST_SYNC_MODE, DST_ACCUM_MODE, tk_relu2, (DST_ACCUM_MODE, 8), idst, VectorMode::RC));
 }
-template <uint32_t LIM_BITS>
+template <uint32_t LIM_BITS, uint32_t TWO_INV_LIM_BITS>
 ALWI void clamped_relu2_full(uint32_t idst) {
     MATH(SFPU_UNARY_CALL(
-        DST_SYNC_MODE, DST_ACCUM_MODE, tk_clamped_relu2, (DST_ACCUM_MODE, 8, LIM_BITS), idst, VectorMode::RC));
+        DST_SYNC_MODE,
+        DST_ACCUM_MODE,
+        tk_clamped_relu2,
+        (DST_ACCUM_MODE, 8, LIM_BITS, TWO_INV_LIM_BITS),
+        idst,
+        VectorMode::RC));
 }
 
 // the SFPU multiply dest[out] = dest[i0] * dest[i1] over the top half of the tiles (VectorMode::R)

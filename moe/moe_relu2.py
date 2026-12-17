@@ -389,6 +389,7 @@ def up_relu2_fast(
     if fidelity == "hifi4" and w_dtype == ttnn.bfloat4_b:
         fidelity = "hifi3"
     lim_bits = 0 if (clamp_limit is None or float(clamp_limit) <= 0.0) else struct.unpack("<I", struct.pack("<f", float(clamp_limit)))[0]
+    two_inv_lim_bits = 0 if lim_bits == 0 else struct.unpack("<I", struct.pack("<f", 2.0 / float(clamp_limit)))[0]
 
     eff_cpb = P["cpb"] if cpb is None else int(cpb)
     group_split = G > 1 and eff_cpb > k
@@ -463,7 +464,7 @@ def up_relu2_fast(
         ]
         for t in (h, ids, P["up_table"]):
             ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
-        ct_c = [kt, kw, ncmax, 2, sa, x_incr, lim_bits]
+        ct_c = [kt, kw, ncmax, 2, sa, x_incr, lim_bits, two_inv_lim_bits]
 
         vcs = dev_mod.read_vcs([(c, (b,)) for c, b, _ in work])
         rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
@@ -579,6 +580,7 @@ def up_relu2_rows(
     if fidelity == "hifi4" and w_dtype == ttnn.bfloat4_b:
         fidelity = "hifi3"
     lim_bits = 0 if (clamp_limit is None or float(clamp_limit) <= 0.0) else struct.unpack("<I", struct.pack("<f", float(clamp_limit)))[0]
+    two_inv_lim_bits = 0 if lim_bits == 0 else struct.unpack("<I", struct.pack("<f", 2.0 / float(clamp_limit)))[0]
     G, ncmax = up_groups(it, banks)
     eff_cpb = P["cpb"] if cpb is None else int(cpb)
     sa = moe_fast.split_arg(share)
@@ -632,7 +634,7 @@ def up_relu2_rows(
         ct_w = [ncmax, k, eff_cpb, banks, it, int(ids32), rows, E, G, kt, kw, sa, tb]
         for t in (h, ids, P["up_table"]):
             ct_w.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
-        ct_c = [kt, kw, ncmax, sa, lim_bits]
+        ct_c = [kt, kw, ncmax, sa, lim_bits, two_inv_lim_bits]
 
         vcs = dev_mod.read_vcs([(c, (b,)) for c, b, _ in work])
         rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
