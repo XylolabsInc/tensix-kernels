@@ -49,7 +49,14 @@ Using these kernels, packed BFP4 Qwen3-4B decoded [113.82 tokens/s](https://gith
 
 ## Setup
 
-Requires Linux x86_64 (glibc 2.34+), Python 3.10 or 3.12, `torch`, `ttnn==0.83.0`, SFPI 7.96.0 unpacked under `ttnn/runtime/`, and either a Tenstorrent card or [ttsim](https://github.com/tenstorrent/ttsim) v1.16.0. Run `scripts/setup_ttsim.sh DIR` or follow the manual steps in [RUNNING.md](RUNNING.md).
+Requires Linux x86_64 (glibc 2.34+), Python 3.10 or 3.12, `torch`, `ttnn==0.83.0`, SFPI 7.96.0 unpacked under `ttnn/runtime/`, and either a Tenstorrent card or [ttsim](https://github.com/tenstorrent/ttsim) v1.16.0.
+
+```sh
+./scripts/install.sh            # Python 3.12 venv + ttnn 0.83.0 + SFPI 7.96.0 for hardware hosts
+./scripts/install.sh --ttsim    # also installs Blackhole ttsim + .ttsim/env.sh (no card required)
+```
+
+For manual setup details, see [RUNNING.md](RUNNING.md).
 
 ## Usage
 
@@ -73,6 +80,26 @@ pytest -s .                  # package suites and host guard tests
 scripts/run_checks.sh        # package suites plus seven examples (RUNNING.md)
 gated_delta/run_tests.sh     # gated_delta checks and four examples (gated_delta/README.md)
 ```
+
+## Quickstart for Agents
+
+Non-interactive simulator setup and kernel verification loop (no Tenstorrent card required; see [AGENTS.md](AGENTS.md)):
+
+```sh
+# 1. Provision Python 3.12 + ttnn 0.83.0 + SFPI 7.96.0 + Blackhole ttsim
+./scripts/install.sh --ttsim
+source .ttsim/env.sh
+
+# 2. Fast targeted package test or full suite
+python -s dense_reader/tests/test_dense_reader.py
+scripts/run_checks.sh
+
+# 3. Host-only guard tests (no device required)
+pytest -s tests/
+```
+
+- Run the affected package's `tests/test_*.py` script (and `gated_delta/run_tests.sh` when editing `gated_delta/`) on `ttsim` before touching hardware.
+- Only one process may hold device 0 at a time; check active holders (`tt-smi`) before running on silicon.
 
 ## License
 

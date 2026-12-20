@@ -5,3 +5,5 @@ logs/
 hub/*/build/
 hub/*/result
 .hub-stage/
+.venv/
+.ttsim/
