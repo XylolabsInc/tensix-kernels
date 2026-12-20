@@ -73,12 +73,14 @@ void kernel_main() {
             cb_reserve_back(cb_w2, KW * NC);
             const uint32_t dst = get_write_ptr(cb_w2);
             for (uint32_t k = 0; k < KW; ++k) {
-                noc_async_read(
-                    get_noc_addr_from_bank_id<true>(bank, base + (c * KW + k) * ncols * TB),
-                    dst + k * NC * TB,
-                    ncols * TB,
-                    noc_index,
-                    vc);
+                if (ncols > 0) {
+                    noc_async_read(
+                        get_noc_addr_from_bank_id<true>(bank, base + (c * KW + k) * ncols * TB),
+                        dst + k * NC * TB,
+                        ncols * TB,
+                        noc_index,
+                        vc);
+                }
                 if (ncols < NC) {
                     zero(dst + (k * NC + ncols) * TB, (NC - ncols) * TB);
                 }
