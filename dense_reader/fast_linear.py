@@ -19,6 +19,8 @@ Supports:
 import math
 import os
 import sys
+from collections import Counter
+from functools import lru_cache
 from pathlib import Path
 
 import torch
@@ -41,8 +43,8 @@ TILE_BYTES = {
 
 L1_MARGIN = 262_144
 L1_FALLBACK = 960_000
+MAX_CB_BYTES = 1_499_136
 MAX_DECODE_CPB = 6
-MAX_PREFILL_CPB = 4
 COMPUTE_TO_BYTE_BFP4 = 2.25
 COMPUTE_TO_BYTE_OTHER = 1.625
 
@@ -50,15 +52,28 @@ _PROGRAMS = {}
 _PF_PROGRAMS = {}
 
 
-def _l1_limit(device):
-    """Circular-buffer L1 budget read from the device."""
+def _l1_limit(device, *, launch=False):
+    """Bound static CBs by the low-address free span. Only offline planning may estimate it."""
     try:
-        free = dev_mod.l1_free(device)
-    except TypeError:
-        free = None
-    if free is None:
-        return L1_FALLBACK
-    return max(0, int(free) - L1_MARGIN)
+        view = ttnn.get_memory_view(device, ttnn.BufferType.L1)
+        free = int(view.largest_contiguous_bytes_free_per_bank)
+    except (AttributeError, RuntimeError, TypeError) as exc:
+        if launch:
+            raise ValueError("fast_linear: live L1 allocator view required") from exc
+        try:
+            free = dev_mod.l1_free(device)
+        except TypeError:
+            free = None
+        if free is None:
+            return L1_FALLBACK
+    else:
+        # The largest free block can lie above a live tensor. Static CBs grow
+        # from the bottom of the worker allocator and cannot use that hole.
+        blocks = getattr(view, "block_table", ())
+        if blocks:
+            first = min(blocks, key=lambda row: int(row["address"]))
+            free = min(free, int(first["size"]) if first["allocated"] == "no" else 0)
+    return min(MAX_CB_BYTES, max(0, int(free) - L1_MARGIN))
 
 
 def _source(name):
@@ -320,25 +335,78 @@ def _choose_kw(kt, sbw, tb, target_bytes=20480):
     return best
 
 
-def _choose_config(device, packed, m_rows, has_res, out32, cpb, kw, ring, share, has_res2=False):
-    banks = packed["banks"]
-    bank_nsb = packed["bank_nsb"]
+def _bank_widths(packed):
+    """Number of subblocks with data in each bank, including a partial final one."""
+    sbw = packed["sbw"]
+    if "bank_valid" in packed:
+        return tuple(math.ceil(v / sbw) for v in packed["bank_valid"])
+    capacity = packed["bank_nsb"] * sbw
+    tiles = packed["nt_real"]
+    return tuple(math.ceil(min(capacity, tiles - col) / sbw) for col in range(0, tiles, capacity))
+
+
+def _parts(widths, cpb):
+    for b, width in enumerate(widths):
+        base, extra = divmod(width, cpb)
+        for j in range(min(cpb, width)):
+            yield b, j * base + min(j, extra), base + (j < extra)
+
+
+def _column_slots(packed, cpb):
+    """Split valid weight subblocks. Each slot owns a contiguous output tile interval."""
+    sbw = packed["sbw"]
+    pair = 2 if packed["glu"] else 1
+    sb_bytes = packed["kt"] * sbw * packed["tb"]
+    for b, start, count in _parts(_bank_widths(packed), cpb):
+        col = packed["bank_t0"][b] + start * sbw
+        width = min(count * sbw, packed["bank_valid"][b] - start * sbw)
+        yield b, start * sb_bytes, count, col // pair, width // pair
+
+
+def _cb_bytes(specs):
+    return sum(size * pages for _, _, size, pages in specs)
+
+
+def _choose_config(
+    device,
+    packed,
+    m_rows,
+    has_res,
+    out32,
+    cpb,
+    kw,
+    ring,
+    share,
+    has_res2=False,
+    has_scale=False,
+    *,
+    l1_limit=None,
+):
+    """Dst-only path. Rank work splits before fitting the TRID rings to the live budget."""
+    widths = _bank_widths(packed)
+    banks = sum(w > 0 for w in widths)
+    bank_nsb = max(widths)
     kt = packed["kt"]
     sbw = packed["sbw"]
     tb = packed["tb"]
     glu = packed["glu"]
     out_sbw = sbw // 2 if glu else sbw
     out_tb = FP32_TILE if out32 else BF_TILE
+    out_dtype = ttnn.float32 if out32 else ttnn.bfloat16
 
     mt_all = math.ceil(m_rows / TILE)
     g = device.compute_with_storage_grid_size()
     max_cores = g.x * g.y
-    max_cpb_hw = max(1, max_cores // banks)
-
+    if max_cores < banks or mt_all < 1:
+        raise ValueError("fast_linear: need positive M and at least one worker per bank")
+    max_cpb_hw = max_cores // banks
+    cap = min(bank_nsb, max_cpb_hw)
+    if cpb is not None:
+        cpb = max(1, min(int(cpb), cap))
     if mt_all == 1:
-        mt = 1
-        if cpb is None:
-            cap = min(MAX_DECODE_CPB, max_cpb_hw, bank_nsb)
+        automatic = cpb is None
+        if automatic:
+            cap = min(MAX_DECODE_CPB, cap)
             if glu and bank_nsb >= 12 and 4 <= cap:
                 cpb = 4
             else:
@@ -346,107 +414,106 @@ def _choose_config(device, packed, m_rows, has_res, out32, cpb, kw, ring, share,
                 if div and div[0] >= max(2, cap - 2):
                     cpb = div[0]
                 else:
-                    # Pick smallest cpb in [min(4,cap)..cap] that minimizes ceil(bank_nsb / cpb)
-                    cands = list(range(min(4, cap), cap + 1))
+                    cands = range(min(4, cap), cap + 1)
                     cpb = min(cands, key=lambda c: (math.ceil(bank_nsb / c), c))
-        else:
-            cpb = max(1, min(int(cpb), bank_nsb, max_cpb_hw))
-        m_groups = 1
+        splits = [(0, 0, 0, cpb, 1, 1)]
+        # Only try spreading the residual preload further if the normal decode
+        # split cannot fit even its smallest rings.
+        if automatic and has_res:
+            for c in range(cpb + 1, min(max_cpb_hw, bank_nsb) + 1):
+                splits.append((0, 0, 0, c, 1, 1))
     else:
-        mt = min(mt_all, 8 // sbw)
-        n_passes = math.ceil(mt_all / mt)
-        if cpb is None:
-            cap = min(MAX_PREFILL_CPB, bank_nsb, max_cpb_hw)
-            if n_passes > 1:
-                best = None
-                for c_try in range(1, cap + 1):
-                    mg = min(n_passes, max(1, max_cores // (banks * c_try)))
-                    score = (mg * c_try, mg, -math.ceil(bank_nsb / c_try))
-                    if best is None or score > best[0]:
-                        best = (score, c_try)
-                cpb = best[1]
-            else:
-                cpb = min(bank_nsb, max_cpb_hw)
-        else:
-            cpb = max(1, min(int(cpb), bank_nsb, max_cpb_hw))
-        m_groups = min(n_passes, max(1, max_cores // (banks * cpb)))
+        # Minimize the busiest worker's output tiles over all launches. Break ties
+        # by preferring fewer launches, then fewer passes over the weights.
+        splits = []
+        n_workers = {}
+        for c in range(1, min(max_cores, bank_nsb) + 1) if cpb is None else (cpb,):
+            count = sum(min(c, w) for w in widths)
+            if count > max_cores:
+                break
+            n_workers[c] = count
+        for mt in range(1, min(mt_all, (8 - int(has_res2)) // sbw) + 1):
+            passes = math.ceil(mt_all / mt)
+            for c, workers in n_workers.items():
+                groups = min(passes, max_cores // workers)
+                waves = math.ceil(passes / groups)
+                work = waves * mt * math.ceil(bank_nsb / c)
+                splits.append((work, waves, passes, c, mt, groups))
+        splits.sort()
 
     if kw is None:
         kw = _choose_kw(kt, sbw, tb)
-        # Prefer >= 2 chunks so dual-RISC split can run
-        if kt // kw < 2 and kw > 1:
-            for d in range(kw - 1, 0, -1):
-                if kt % d == 0 and kt // d >= 2:
-                    kw = d
-                    break
-    if kt % kw != 0:
+        if kw == kt and kw > 1:
+            kw = max(d for d in range(1, kw) if kt % d == 0)
+    if kw <= 0 or kt % kw:
         raise ValueError(f"fast_linear: kw={kw} does not divide kt={kt}")
 
-    chunks = kt // kw
-    sa = 0 if (chunks < 2 or share >= 0.999) else dev_mod.split_arg(True, share)
-    # Effective split share (needed for deadlock-free XCH when x_stream=1)
+    sa = 0 if (kt == kw or share >= 0.999) else dev_mod.split_arg(True, share)
     if sa == 0:
         min_side = 1.0
     elif sa == 1:
         min_side = 0.5
     else:
         p = (sa >> 24) & 0x3F
-        nw = bin(sa & 0xFFFFFF).count("1")
+        nw = (sa & 0xFFFFFF).bit_count()
         min_side = min(nw / p, (p - nw) / p)
 
-    l1_limit = _l1_limit(device)
-    max_n_sb = math.ceil(bank_nsb / cpb)
-    res_x_env = os.environ.get("TENSIX_FAST_LINEAR_RESIDENT_X", "0").strip() == "1"
-    x_stream = 0 if (res_x_env and mt == 1 and max_n_sb > 1) else 1
+    if l1_limit is None:
+        l1_limit = _l1_limit(device)
+    resident = os.environ.get("TENSIX_FAST_LINEAR_RESIDENT_X", "0").strip() == "1"
+    dec_ring = os.environ.get("TENSIX_FAST_LINEAR_DECODE_RING", "").strip()
+    default = int(dec_ring) if mt_all == 1 and dec_ring.isdigit() else (1 if mt_all == 1 else 3)
+    depth = max(1, min(int(default if ring is None else ring), 6))
 
-    def _l1_bytes(r_, kw_, xs_):
-        ch_ = kt // kw_
-        wch_ = r_ + 1
-        xch_ = (math.ceil(r_ / min_side) + 2) if (xs_ and sa != 0) else (r_ + 2)
-        out_d_ = min(max_n_sb, max(8, math.ceil((r_ + 2) / max(1, ch_)) + 4))
-        bx = (xch_ * mt * kw_ * BF_TILE) if xs_ else (kt * BF_TILE)
-        bw = (2 if sa != 0 else 1) * wch_ * kw_ * sbw * tb
-        br = ((2 if has_res2 else 1) * max_n_sb * mt * sbw * BF_TILE) if has_res else 0
-        bo = out_d_ * mt * out_sbw * out_tb
-        return bx + bw + br + bo, wch_, xch_, out_d_
-
-    # Step down x_stream / ring / kw if needed to fit L1
-    dec_ring_env = os.environ.get("TENSIX_FAST_LINEAR_DECODE_RING", "").strip()
-    def_ring = int(dec_ring_env) if (mt == 1 and dec_ring_env.isdigit()) else (1 if mt == 1 else 3)
-    cur_ring = max(1, min(int(def_ring if ring is None else ring), 6))
-    cur_kw = kw
-    cur_xs = x_stream
-    tot, wch, xch, out_d = _l1_bytes(cur_ring, cur_kw, cur_xs)
-    if tot > l1_limit and cur_xs == 0:
-        cur_xs = 1
-        tot, wch, xch, out_d = _l1_bytes(cur_ring, cur_kw, cur_xs)
-    while tot > l1_limit and cur_ring > 1:
-        cur_ring -= 1
-        tot, wch, xch, out_d = _l1_bytes(cur_ring, cur_kw, cur_xs)
-    while tot > l1_limit and cur_kw > 1:
-        nxt = max((d for d in range(1, cur_kw) if kt % d == 0), default=1)
-        if nxt == cur_kw:
-            break
-        cur_kw = nxt
-        tot, wch, xch, out_d = _l1_bytes(cur_ring, cur_kw, cur_xs)
-    if tot > l1_limit:
-        raise ValueError(f"fast_linear: L1 overflow ({tot} > {l1_limit}) for kt={kt}, sbw={sbw}, mt={mt}")
-
-    return {
-        "cpb": cpb,
-        "mt": mt,
-        "m_groups": m_groups,
-        "kw": cur_kw,
-        "ring": cur_ring,
-        "wch": wch,
-        "xch": xch,
-        "x_stream": cur_xs,
-        "sa": sa,
-        "out_d": out_d,
-        "max_n_sb": max_n_sb,
-    }
-
-
+    for _, _, _, c, mt, groups in splits:
+        max_n_sb = math.ceil(bank_nsb / c)
+        stream = not (resident and mt == 1 and max_n_sb > 1)
+        r, width = depth, kw
+        while True:
+            wch = r + 1
+            xch = math.ceil(r / min_side) + 2
+            out_d = min(max_n_sb, max(8, math.ceil((r + 2) / (kt // width)) + 4))
+            x_pages = xch * mt * width if stream else kt
+            w_pages = wch * width * sbw
+            specs = [
+                (0, ttnn.bfloat16, BF_TILE, x_pages),
+                (1, packed["dtype"], tb, w_pages),
+                (16, out_dtype, out_tb, out_d * mt * out_sbw),
+            ]
+            if sa:
+                specs.append((4, packed["dtype"], tb, w_pages))
+            if has_res:
+                specs.append((8, ttnn.bfloat16, BF_TILE, max_n_sb * mt * sbw))
+            if has_res2:
+                specs.append((9, ttnn.bfloat16, BF_TILE, max_n_sb * mt * sbw))
+            if has_scale:
+                specs.append((5, ttnn.bfloat16, BF_TILE, 1))
+            total = _cb_bytes(specs)
+            if total <= l1_limit:
+                return {
+                    "cpb": c,
+                    "mt": mt,
+                    "m_groups": groups,
+                    "kw": width,
+                    "ring": r,
+                    "wch": wch,
+                    "xch": xch,
+                    "x_stream": int(stream),
+                    "sa": sa,
+                    "out_d": out_d,
+                    "max_n_sb": max_n_sb,
+                    "buffers": specs,
+                    "l1_bytes": total,
+                }
+            if not stream:
+                stream = True
+            elif r > 1:
+                r -= 1
+            elif width > 1:
+                width = max(d for d in range(1, width) if kt % d == 0)
+            else:
+                break
+    raise ValueError(f"fast_linear: L1 overflow ({total} > {l1_limit}) for kt={kt}, sbw={sbw}")
 
 
 def unpack_weight(packed):
@@ -480,95 +547,142 @@ def unpack_weight(packed):
     val = val.reshape(kt, nt, 2, 2, FACE, FACE).permute(1, 3, 5, 0, 2, 4).reshape(nt * TILE, k_dim)
     return val[:n_out]
 
-def _choose_prefill_config(device, packed, chunk_mt, has_res, out32, fidelity="hifi4"):
-    """Select (cpb, m_groups, mt_sub, m_subs, s_grp, kw) for L1-acc K-chunked prefill."""
-    banks = packed["banks"]
-    bank_nsb = packed["bank_nsb"]
-    kt = packed["kt"]
-    sbw = packed["sbw"]
-    tb = packed["tb"]
-    glu = packed["glu"]
-    w_dtype = packed["dtype"]
-    out_sbw = sbw // 2 if glu else sbw
-    out_tb = FP32_TILE if out32 else BF_TILE
 
-    mt_sub = (4 // sbw) if w_dtype == ttnn.bfloat4_b else (8 // sbw)
+@lru_cache(maxsize=256)
+def _prefill_split(
+    kt, sbw, tb, bank_widths, mt_all, mt_sub, out_sbw, out_tb, has_res, max_cores, limit, op_ratio
+):
+    """Rank legal M and N splits by estimated compute and input traffic.
+
+    A pass owns m_blk rows of tiles. Within a pass each worker reuses X over
+    s_grp subblocks of its bank. Price X per group, W per pass, and compute
+    on the worker with the most subblocks in each wave of passes.
+    """
+    widths = [kw for kw in (16, 8, 4, 2, 1) if kt % kw == 0 and kt // kw >= 2]
+    best = None
+    w_per_pass = sum(bank_widths) * kt * sbw * tb
+    # c16 drains one output subblock at a time. c8 seeds c2 before the first K chunk.
+    fixed = 2 * mt_sub * (out_sbw * out_tb + has_res * sbw * BF_TILE)
+    max_subs = min(math.ceil(mt_all / mt_sub), (limit - fixed) // (mt_sub * sbw * FP32_TILE))
+    for cpb in range(1, min(max(bank_widths), max_cores) + 1):
+        slots = [count for _, _, count in _parts(bank_widths, cpb)]
+        if len(slots) > max_cores:
+            break
+        parallel = max_cores // len(slots)
+        max_sb = max(slots)
+        counts = Counter(slots)
+        x_reads = {}
+        for m_subs in range(1, max_subs + 1):
+            m_blk = mt_sub * m_subs
+            passes = math.ceil(mt_all / m_blk)
+            if m_subs > 1 and math.ceil(mt_all / (m_blk - mt_sub)) == passes:
+                continue  # Same pass count with more padding and no extra reuse.
+            groups = min(parallel, passes)
+            waves = math.ceil(passes / groups)
+            compute = 2 * TILE**3 * kt * sbw * m_blk * max_sb * waves / op_ratio
+            for s_grp in range(1, max_sb + 1):
+                # c2 is a single FP32 ring. c0 and c1 are double buffered.
+                acc = m_blk * sbw * s_grp * FP32_TILE
+                per_kw = 2 * (m_blk * BF_TILE + s_grp * sbw * tb)
+                fit = (limit - fixed - acc) // per_kw
+                if fit < 1:
+                    break
+                kw = next(d for d in widths if d <= fit)
+                if s_grp not in x_reads:
+                    x_reads[s_grp] = sum(n * math.ceil(s / s_grp) for s, n in counts.items())
+                bank_pen = 1.0 + 0.12 * max(0, cpb * groups - 4)
+                traffic = passes * (w_per_pass + x_reads[s_grp] * m_blk * kt * BF_TILE) * bank_pen
+                work = compute * (1.0 + 0.25 / kw)
+                cost = max(traffic, work) + 0.05 * min(traffic, work)
+                candidate = (cost, waves, -kw, cpb, groups, m_subs, s_grp)
+                if best is None or candidate < best:
+                    best = candidate
+    return best
+
+
+def _choose_prefill_config(device, packed, chunk_mt, has_res, out32, fidelity="hifi4", *, l1_limit=None):
+    """One L1-acc program shape for the whole prompt, including its final partial wave."""
+    kt, sbw, tb = packed["kt"], packed["sbw"], packed["tb"]
+    w_dtype = packed["dtype"]
+    out_sbw = sbw // 2 if packed["glu"] else sbw
+    out_tb = FP32_TILE if out32 else BF_TILE
+    mt_sub = (4 if w_dtype == ttnn.bfloat4_b else 8) // sbw
     if chunk_mt < 2 * mt_sub:
         mt_sub = 4 // sbw
-    m_subs_all = math.ceil(chunk_mt / mt_sub)
-    if kt < 2 or m_subs_all < 2 or bank_nsb < 2:
+    if kt < 2 or chunk_mt <= mt_sub or packed["bank_nsb"] < 2:
         return None
 
     g = device.compute_with_storage_grid_size()
-    max_cores = g.x * g.y
-    l1_limit = _l1_limit(device)
-
-    kw_cands = [d for d in (16, 8, 4, 2, 1) if kt % d == 0 and kt // d >= 2]
-    if not kw_cands:
-        kw_cands = [d for d in range(min(16, kt // 2), 0, -1) if kt % d == 0]
-    if not kw_cands:
-        return None
-
-    op_ratio = (
+    limit = _l1_limit(device) if l1_limit is None else l1_limit
+    widths = _bank_widths(packed)
+    ratio = (
         COMPUTE_TO_BYTE_BFP4
-        if (w_dtype == ttnn.bfloat4_b or fidelity == "hifi3")
+        if w_dtype == ttnn.bfloat4_b or fidelity == "hifi3"
         else COMPUTE_TO_BYTE_OTHER
     )
-    total_ops = 2.0 * (m_subs_all * mt_sub * TILE) * packed["k"] * (packed["nt_real"] * TILE)
-    w_bytes_total = banks * bank_nsb * kt * sbw * tb
-    x_bytes_total = (m_subs_all * mt_sub) * kt * BF_TILE
-
     best = None
-    max_mg = min(m_subs_all, 8 if bank_nsb <= 3 else 4, max(1, max_cores // banks))
-    for m_groups in range(1, max_mg + 1):
-        m_subs = math.ceil(m_subs_all / m_groups)
-        m_blk = m_subs * mt_sub
-        max_cpb = min(bank_nsb, max_cores // (banks * m_groups))
-        if max_cpb < 1:
-            continue
-        for cpb in range(1, max_cpb + 1):
-            n_sb_c = math.ceil(bank_nsb / cpb)
-            cores = banks * cpb * m_groups
-            for s_grp in range(1, min(n_sb_c, 6) + 1):
-                acc_bytes = (s_grp * m_subs) * mt_sub * sbw * FP32_TILE
-                out_bytes = 2 * mt_sub * out_sbw * out_tb
-                res_bytes = (2 * mt_sub * sbw * BF_TILE) if has_res else 0
-                fixed = acc_bytes + out_bytes + res_bytes
-                if fixed >= l1_limit:
-                    continue
-                kw_fit = None
-                for kw in kw_cands:
-                    x_bytes = 2 * m_blk * kw * BF_TILE
-                    w_bytes = 2 * s_grp * kw * sbw * tb
-                    if fixed + x_bytes + w_bytes <= l1_limit:
-                        kw_fit = kw
-                        break
-                if kw_fit is None:
-                    continue
-                n_s_passes = math.ceil(n_sb_c / s_grp)
-                dram_bytes = m_groups * w_bytes_total + (banks * cpb * n_s_passes) * x_bytes_total
-                bank_pen = 1.0 + 0.12 * max(0, cpb * m_groups - 4)
-                io_cost = dram_bytes * bank_pen
-                reload_factor = 1.0 + (0.25 / kw_fit)
-                work_ratio = (cpb * n_sb_c / bank_nsb) * (m_groups * m_subs / m_subs_all)
-                compute_cost = (total_ops * work_ratio * reload_factor) / (cores * op_ratio)
-                est_cost = max(io_cost, compute_cost) + 0.05 * min(io_cost, compute_cost)
-                cand = (est_cost, -kw_fit, cpb, m_groups, m_subs, s_grp, kw_fit)
-                if best is None or cand < best:
-                    best = cand
-
+    # A narrower Dst subblock may free space for another M block or K chunk.
+    while mt_sub:
+        split = _prefill_split(
+            kt,
+            sbw,
+            tb,
+            widths,
+            chunk_mt,
+            mt_sub,
+            out_sbw,
+            out_tb,
+            has_res,
+            g.x * g.y,
+            limit,
+            ratio,
+        )
+        if split is not None and (best is None or split < best[0]):
+            best = (split, mt_sub)
+        mt_sub //= 2
     if best is None:
         return None
-    _, _, cpb, m_groups, m_subs, s_grp, kw_fit = best
+    (_, _, neg_kw, cpb, groups, m_subs, s_grp), mt_sub = best
+    kw = -neg_kw
+    m_blk = mt_sub * m_subs
+    specs = [
+        (0, ttnn.bfloat16, BF_TILE, 2 * m_blk * kw),
+        (1, w_dtype, tb, 2 * s_grp * kw * sbw),
+        (2, ttnn.float32, FP32_TILE, s_grp * m_blk * sbw),
+        (16, ttnn.float32 if out32 else ttnn.bfloat16, out_tb, 2 * mt_sub * out_sbw),
+    ]
+    if has_res:
+        specs.append((8, ttnn.bfloat16, BF_TILE, 2 * mt_sub * sbw))
+    total = _cb_bytes(specs)
+    if total > limit:
+        raise ValueError(f"fast_linear: prefill L1 overflow ({total} > {limit})")
     return {
         "cpb": cpb,
-        "m_groups": m_groups,
+        "m_groups": groups,
         "mt_sub": mt_sub,
         "m_subs": m_subs,
-        "m_blk": m_subs * mt_sub,
+        "m_blk": m_blk,
         "s_grp": s_grp,
-        "kw": kw_fit,
+        "kw": kw,
+        "buffers": specs,
+        "l1_bytes": total,
     }
+
+
+def _program_key(device, cfg, ct_r, ct_w, ct_c, fidelity, coords, vcs, slots):
+    """Cache compiled arguments and CB formats exactly. Tensor addresses are runtime data."""
+    return (
+        dev_mod.cache_device_id(device),
+        tuple(ct_r),
+        tuple(ct_w),
+        tuple(ct_c),
+        tuple(cfg["buffers"]),
+        fidelity,
+        cfg["cpb"],
+        cfg["m_groups"],
+        tuple((c.x, c.y, vc) for c, vc in zip(coords, vcs)),
+        tuple(slots),
+    )
 
 
 def _matmul_prefill(
@@ -582,23 +696,17 @@ def _matmul_prefill(
     glu_act,
     out32,
     max_req,
+    l1_limit,
 ):
-    """Run K-chunked M-blocked L1-acc prefill in <=16-tile (512-row) chunks."""
+    """Run K-chunked M-blocked prefill, with a partial wave if needed."""
     m_rows = int(x4.shape[-2])
     mt_all = math.ceil(m_rows / TILE)
-    banks = packed["banks"]
-    bank_nsb = packed["bank_nsb"]
-    bank_t0 = packed["bank_t0"]
-    bank_valid = packed["bank_valid"]
     kt = packed["kt"]
     sbw = packed["sbw"]
     tb = packed["tb"]
     w_dtype = packed["dtype"]
     glu = packed["glu"]
     nt_out = packed["nt_out"]
-    out_sbw = sbw // 2 if glu else sbw
-    out_dtype = ttnn.float32 if out32 else ttnn.bfloat16
-    out_tb = FP32_TILE if out32 else BF_TILE
 
     eff_fid = "hifi3" if (w_dtype == ttnn.bfloat4_b and fidelity == "hifi4") else fidelity
     math_fid = dev_mod.FIDELITY[eff_fid]
@@ -608,106 +716,48 @@ def _matmul_prefill(
     y_addr = y.buffer_address()
     res_t = residual if residual is not None else y
     r_addr = residual.buffer_address() if residual is not None else 0
-    ios = [x4, packed["w"], y] + ([residual] if residual is not None else [])
+    ios = [x4, packed["w"]] + ([residual] if residual is not None else []) + [y]
 
-    chunk_plan = []
-    for m0 in range(0, mt_all, 16):
-        chunk_mt = min(16, mt_all - m0)
-        cfg = _choose_prefill_config(device, packed, chunk_mt, residual is not None, out32, fidelity)
-        if cfg is None:
-            return False
-        chunk_plan.append((m0, chunk_mt, cfg))
-
-    for m0, chunk_mt, cfg in chunk_plan:
-
-        cpb = cfg["cpb"]
-        m_groups = cfg["m_groups"]
-        mt_sub = cfg["mt_sub"]
-        m_subs = cfg["m_subs"]
-        m_blk = cfg["m_blk"]
-        s_grp = cfg["s_grp"]
-        kw = cfg["kw"]
-
+    cfg = _choose_prefill_config(
+        device, packed, mt_all, residual is not None, out32, fidelity, l1_limit=l1_limit
+    )
+    if cfg is None:
+        return False
+    cpb, groups = cfg["cpb"], cfg["m_groups"]
+    mt_sub, m_subs, m_blk = cfg["mt_sub"], cfg["m_subs"], cfg["m_blk"]
+    s_grp, kw = cfg["s_grp"], cfg["kw"]
+    slots = list(_column_slots(packed, cpb))
+    ct_r = [kt, kw, s_grp, m_blk] + list(ttnn.TensorAccessorArgs(x4).get_compile_time_args())
+    ct_w = (
+        [kt, kw, sbw, mt_sub, m_subs, s_grp, tb, max_req, int(glu), int(residual is not None)]
+        + list(ttnn.TensorAccessorArgs(y).get_compile_time_args())
+        + list(ttnn.TensorAccessorArgs(res_t).get_compile_time_args())
+    )
+    ct_c = [
+        kt,
+        kw,
+        sbw,
+        mt_sub,
+        m_subs,
+        s_grp,
+        int(glu),
+        int(glu_act) if glu else 0,
+        int(residual is not None),
+        int(out32),
+    ]
+    for m0 in range(0, mt_all, groups * m_blk):
         all_slots = []
-        core_banks = []
-        base_s, extra_s = divmod(bank_nsb, cpb)
-        for mg in range(m_groups):
-            mt0 = m0 + mg * m_blk
-            mt_valid = max(0, min(m_blk, m0 + chunk_mt - mt0))
-            if mt_valid == 0:
-                continue
-            for b in range(banks):
-                sb_cursor = 0
-                for c_idx in range(cpb):
-                    n_sb_c = base_s + (1 if c_idx < extra_s else 0)
-                    if n_sb_c == 0:
-                        continue
-                    t0_c = bank_t0[b] + sb_cursor * sbw
-                    nv_c = max(0, min(n_sb_c * sbw, bank_valid[b] - sb_cursor * sbw))
-                    out_col0 = (t0_c // 2) if glu else t0_c
-                    nv_out = (nv_c // 2) if glu else nv_c
-                    w_off = sb_cursor * kt * sbw * tb
-                    all_slots.append((b, w_off, n_sb_c, out_col0, nv_out, mt0, mt_valid))
-                    core_banks.append(b)
-                    sb_cursor += n_sb_c
-
+        for mt0 in range(m0, min(mt_all, m0 + groups * m_blk), m_blk):
+            valid = min(m_blk, mt_all - mt0)
+            all_slots.extend((*slot, mt0, valid) for slot in slots)
+        core_banks = [slot[0] for slot in all_slots]
         coords = list(dev_mod.place(device, core_banks, sharded=True))
         vcs = dev_mod.read_vcs([(c, (b,)) for c, b in zip(coords, core_banks)])
-        crs = ttnn.CoreRangeSet([ttnn.CoreRange(c, c) for c in coords])
-
-        key = (
-            dev_mod.cache_device_id(device),
-            kt,
-            kw,
-            sbw,
-            mt_sub,
-            m_subs,
-            s_grp,
-            tb,
-            max_req,
-            int(glu),
-            int(glu_act) if glu else 0,
-            int(residual is not None),
-            int(out32),
-            eff_fid,
-            len(all_slots),
-            str(x4.memory_config()),
-            str(y.dtype),
-            str(y.memory_config()),
-            str(res_t.memory_config()) if residual is not None else "",
-            tuple((s[0], s[2]) for s in all_slots),
-        )
-
+        key = _program_key(device, cfg, ct_r, ct_w, ct_c, eff_fid, coords, vcs, slots)
         prog = _PF_PROGRAMS.get(key)
         if prog is None:
-            cbs = [
-                _cb(crs, 0, ttnn.bfloat16, BF_TILE, 2 * m_blk * kw),
-                _cb(crs, 1, w_dtype, tb, 2 * s_grp * kw * sbw),
-                _cb(crs, 2, ttnn.float32, FP32_TILE, (s_grp * m_subs) * mt_sub * sbw),
-                _cb(crs, 16, out_dtype, out_tb, 2 * mt_sub * out_sbw),
-            ]
-            if residual is not None:
-                cbs.append(_cb(crs, 8, ttnn.bfloat16, BF_TILE, 2 * mt_sub * sbw))
-
-            ct_r = [kt, kw, s_grp, m_blk] + list(ttnn.TensorAccessorArgs(x4).get_compile_time_args())
-            ct_w = (
-                [kt, kw, sbw, mt_sub, m_subs, s_grp, tb, max_req, int(glu), int(residual is not None)]
-                + list(ttnn.TensorAccessorArgs(y).get_compile_time_args())
-                + list(ttnn.TensorAccessorArgs(res_t).get_compile_time_args())
-            )
-            ct_c = [
-                kt,
-                kw,
-                sbw,
-                mt_sub,
-                m_subs,
-                s_grp,
-                int(glu),
-                int(glu_act) if glu else 0,
-                int(residual is not None),
-                int(out32),
-            ]
-
+            crs = ttnn.CoreRangeSet([ttnn.CoreRange(c, c) for c in coords])
+            cbs = [_cb(crs, *spec) for spec in cfg["buffers"]]
             rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
             for idx_c, (c, vc, (b, w_off, n_sb_c, out_col0, nv_out, mt0, mt_valid)) in enumerate(
                 zip(coords, vcs, all_slots)
@@ -830,7 +880,10 @@ def matmul(
     scale_col=0,
     dense_out=False,
 ):
-    """Run subblock-major TRID-ring linear op: y = x @ W (+ residual) or GLU(x @ [gate|up])."""
+    """Run y = x @ W (+ residual) or GLU(x @ [gate|up]).
+
+    dense_out packs just row zero for the decode consumer, including when x is tile-padded.
+    """
     device = x.device()
     if x.dtype != ttnn.bfloat16 or x.layout != ttnn.TILE_LAYOUT:
         raise ValueError(f"fast_linear: x must be bfloat16 TILE, got {x.dtype} {x.layout}")
@@ -843,6 +896,8 @@ def matmul(
         raise ValueError("fast_linear: scale_tensor requires GLU weight")
     if has_scale and (scale_tensor.dtype != ttnn.bfloat16 or scale_tensor.layout != ttnn.TILE_LAYOUT):
         raise ValueError("fast_linear: scale_tensor must be bfloat16 TILE")
+    if has_scale and not 0 <= int(scale_col) < int(scale_tensor.shape[-1]):
+        raise ValueError("fast_linear: scale_col outside scale_tensor")
     if (glu or glu_act == 2) and residual is not None:
         raise ValueError("fast_linear: GLU/relu2 and residual cannot be combined")
     if residual is not None:
@@ -858,6 +913,21 @@ def matmul(
             raise ValueError("fast_linear: residual2 must be bfloat16 TILE")
         if residual2.memory_config().memory_layout != ttnn.TensorMemoryLayout.INTERLEAVED:
             raise ValueError("fast_linear: residual2 must be INTERLEAVED")
+
+    if residual is not None:
+        # The writer indexes both residuals with Y's tiled row stride.
+        rows = math.prod(tuple(x.shape)[:-1])
+        for r in (residual, residual2):
+            if r is None:
+                continue
+            shape = tuple(r.shape)
+            if (
+                len(shape) < 2
+                or not packed["n_out"] <= shape[-1] <= packed["nt_out"] * TILE
+                or math.prod(shape[:-1]) < rows
+                or (math.prod(shape[:-2]) > 1 and shape[-2] % TILE)
+            ):
+                raise ValueError("fast_linear: residual must cover the output with its tile stride")
 
     x_in = x
     x_tmp = None
@@ -906,7 +976,17 @@ def matmul(
             if tuple(int(d) for d in y.shape) != (1, 1, m_rows, n_out):
                 raise ValueError(f"fast_linear: out shape {tuple(y.shape)} != (1, 1, {m_rows}, {n_out})")
 
-    if mt_all >= 2 and packed["kt"] >= 2 and cpb is None and kw is None and (glu or glu_act == 0) and not has_scale and not has_res2:
+    # Query live L1 allocator view only for multi-tile prefill; decode uses static budget.
+    l1_limit = _l1_limit(device, launch=True) if mt_all >= 2 else None
+    if (
+        mt_all >= 2
+        and packed["kt"] >= 2
+        and cpb is None
+        and kw is None
+        and (glu or glu_act == 0)
+        and not has_scale
+        and not has_res2
+    ):
         if _matmul_prefill(
             device,
             x4,
@@ -917,6 +997,7 @@ def matmul(
             glu_act=glu_act,
             out32=out32,
             max_req=max_req,
+            l1_limit=l1_limit,
         ):
             _fix_mesh_topology(y, packed)
             if x_tmp is not None:
@@ -931,10 +1012,21 @@ def matmul(
     math_fid = dev_mod.FIDELITY[eff_fid]
 
     cfg = _choose_config(
-        device, packed, m_rows, residual is not None, out32, cpb, kw, ring, share, has_res2=has_res2
+        device,
+        packed,
+        m_rows,
+        residual is not None,
+        out32,
+        cpb,
+        kw,
+        ring,
+        share,
+        has_res2=has_res2,
+        has_scale=has_scale,
+        l1_limit=l1_limit,
     )
     if has_res2 and cfg["mt"] * packed["sbw"] > 7:
-        raise ValueError(f"fast_linear: residual2 requires mt*sbw<=7, got {cfg["mt"] * packed["sbw"]}")
+        raise ValueError("fast_linear: residual2 requires mt*sbw<=7")
     use_cpb = cfg["cpb"]
     mt = cfg["mt"]
     m_groups = cfg["m_groups"]
@@ -944,53 +1036,28 @@ def matmul(
     xch = cfg["xch"]
     x_stream = cfg["x_stream"]
     sa = cfg["sa"]
-    out_d = cfg["out_d"]
-    max_n_sb = cfg["max_n_sb"]
-
-    banks = packed["banks"]
-    bank_nsb = packed["bank_nsb"]
     kt = packed["kt"]
     sbw = packed["sbw"]
     tb = packed["tb"]
-    w_dtype = packed["dtype"]
-    out_sbw = sbw // 2 if glu else sbw
-    out_dtype = ttnn.float32 if out32 else ttnn.bfloat16
-    out_tb = FP32_TILE if out32 else BF_TILE
     xrows = (2 if xrows is None else int(xrows)) if (mt == 1 and m_rows == 1) else 0
     if glu or glu_act == 2:
-        glu_iter = 2 if (mt == 1 and m_rows == 1) else (min(8, 2 * math.ceil(m_rows / 4)) if m_rows <= 16 else 0)
+        glu_iter = (
+            2 if (mt == 1 and m_rows == 1) else (min(8, 2 * math.ceil(m_rows / 4)) if m_rows <= 16 else 0)
+        )
     else:
         glu_iter = 0
 
-    # Per-bank subblock split across use_cpb cores (flexible ±1, zero padding waste)
-    base_sb, rem_sb = divmod(bank_nsb, use_cpb)
-    sb_bytes = kt * sbw * tb
-    unit_slots = []  # (bank, w_off, n_sb_c, out_col0, nv_out)
-    for b in range(banks):
-        t0 = packed["bank_t0"][b]
-        nv_bank = packed["bank_valid"][b]
-        for j in range(use_cpb):
-            n_sb_c = base_sb + (1 if j < rem_sb else 0)
-            if n_sb_c == 0:
-                continue
-            sb0 = j * base_sb + min(j, rem_sb)
-            w_off = sb0 * sb_bytes
-            col_t0 = t0 + sb0 * sbw
-            nv_c = max(0, min(n_sb_c * sbw, nv_bank - sb0 * sbw))
-            if glu:
-                unit_slots.append((b, w_off, n_sb_c, col_t0 // 2, nv_c // 2))
-            else:
-                unit_slots.append((b, w_off, n_sb_c, col_t0, nv_c))
-
+    unit_slots = list(_column_slots(packed, use_cpb))
     n_passes = math.ceil(mt_all / mt)
     res_t = residual if residual is not None else y
     res2_t = residual2 if has_res2 else res_t
     sc_t = scale_tensor if has_scale else x4
     ios = (
-        [x4, packed["w"], y]
+        [x4, packed["w"]]
         + ([residual] if residual is not None else [])
         + ([residual2] if has_res2 else [])
         + ([scale_tensor] if has_scale else [])
+        + [y]
     )
     w_addr = packed["w"].buffer_address()
     x_addr = x4.buffer_address()
@@ -999,6 +1066,73 @@ def matmul(
     r2_addr = residual2.buffer_address() if has_res2 else 0
     sc_addr = scale_tensor.buffer_address() if has_scale else 0
     sc_col_i = int(scale_col) if has_scale else 0
+
+    x_dram = int(x4.memory_config().buffer_type == ttnn.BufferType.DRAM)
+    ct_r = (
+        [
+            kt,
+            use_kw,
+            sbw,
+            mt,
+            tb,
+            sa,
+            use_ring,
+            wch,
+            max_req,
+            x_stream,
+            xrows,
+            xch,
+            int(has_scale),
+            x_dram,
+        ]
+        + list(ttnn.TensorAccessorArgs(x4).get_compile_time_args())
+        + list(ttnn.TensorAccessorArgs(sc_t).get_compile_time_args())
+    )
+    y_ilv = y.memory_config().memory_layout == ttnn.TensorMemoryLayout.INTERLEAVED
+    if use_dense_out:
+        y_mode = 3
+    else:
+        y_mode = (2 if y.memory_config().buffer_type == ttnn.BufferType.DRAM else 1) if y_ilv else 0
+    res_dram = int(res_t.memory_config().buffer_type == ttnn.BufferType.DRAM)
+    res2_dram = int(res2_t.memory_config().buffer_type == ttnn.BufferType.DRAM)
+    ct_w = (
+        [
+            kt,
+            use_kw,
+            sbw,
+            mt,
+            tb,
+            sa,
+            use_ring,
+            wch,
+            max_req,
+            int(glu),
+            int(residual is not None),
+            int(has_res2),
+            y_mode,
+            res_dram,
+            res2_dram,
+            int(out32),
+        ]
+        + list(ttnn.TensorAccessorArgs(y).get_compile_time_args())
+        + list(ttnn.TensorAccessorArgs(res_t).get_compile_time_args())
+        + list(ttnn.TensorAccessorArgs(res2_t).get_compile_time_args())
+    )
+    ct_c = [
+        kt,
+        use_kw,
+        sbw,
+        mt,
+        sa,
+        x_stream,
+        int(glu),
+        int(glu_act) if (glu or glu_act == 2) else 0,
+        glu_iter,
+        int(residual is not None),
+        int(out32),
+        int(has_scale),
+        int(has_res2),
+    ]
 
     for p0 in range(0, n_passes, m_groups):
         active_mg = min(m_groups, n_passes - p0)
@@ -1014,112 +1148,11 @@ def matmul(
         coords = list(dev_mod.place(device, core_banks, sharded=True))
         vcs = dev_mod.read_vcs([(c, (b,)) for c, b in zip(coords, core_banks)])
 
-        key = (
-            dev_mod.cache_device_id(device),
-            kt,
-            use_kw,
-            sbw,
-            mt,
-            tb,
-            sa,
-            use_ring,
-            wch,
-            xch,
-            x_stream,
-            xrows,
-            int(glu),
-            int(glu_act) if (glu or glu_act == 2) else 0,
-            glu_iter,
-            int(residual is not None),
-            int(has_res2),
-            int(out32),
-            int(use_dense_out),
-            int(has_scale),
-            eff_fid,
-            use_cpb,
-            banks,
-            bank_nsb,
-            active_mg,
-            out_d,
-            max_req,
-            str(x4.memory_config()),
-            str(y.dtype),
-            str(y.memory_config()),
-            str(residual.memory_config()) if residual is not None else "",
-            str(residual2.memory_config()) if has_res2 else "",
-            str(scale_tensor.memory_config()) if has_scale else "",
-        )
+        key = _program_key(device, cfg, ct_r, ct_w, ct_c, eff_fid, coords, vcs, unit_slots)
         prog = _PROGRAMS.get(key)
         if prog is None:
             crs = ttnn.CoreRangeSet([ttnn.CoreRange(c, c) for c in coords])
-            ch_tiles = use_kw * sbw
-            x_pages = (xch * mt * use_kw) if x_stream else kt
-            cbs = [
-                _cb(crs, 0, ttnn.bfloat16, BF_TILE, x_pages),
-                _cb(crs, 1, w_dtype, tb, wch * ch_tiles),
-                _cb(crs, 16, out_dtype, out_tb, out_d * mt * out_sbw),
-            ]
-            if sa != 0:
-                cbs.append(_cb(crs, 4, w_dtype, tb, wch * ch_tiles))
-            if residual is not None:
-                cbs.append(_cb(crs, 8, ttnn.bfloat16, BF_TILE, max_n_sb * mt * sbw))
-            if has_res2:
-                cbs.append(_cb(crs, 9, ttnn.bfloat16, BF_TILE, max_n_sb * mt * sbw))
-            if has_scale:
-                cbs.append(_cb(crs, 5, ttnn.bfloat16, BF_TILE, 1))
-
-            x_dram = int(x4.memory_config().buffer_type == ttnn.BufferType.DRAM)
-            ct_r = (
-                [kt, use_kw, sbw, mt, tb, sa, use_ring, wch, max_req, x_stream, xrows, xch, int(has_scale), x_dram]
-                + list(ttnn.TensorAccessorArgs(x4).get_compile_time_args())
-                + list(ttnn.TensorAccessorArgs(sc_t).get_compile_time_args())
-            )
-            y_ilv = y.memory_config().memory_layout == ttnn.TensorMemoryLayout.INTERLEAVED
-            if use_dense_out:
-                y_mode = 3
-            else:
-                y_mode = (2 if y.memory_config().buffer_type == ttnn.BufferType.DRAM else 1) if y_ilv else 0
-            res_dram = int(res_t.memory_config().buffer_type == ttnn.BufferType.DRAM)
-            res2_dram = int(res2_t.memory_config().buffer_type == ttnn.BufferType.DRAM)
-            ct_w = (
-                [
-                    kt,
-                    use_kw,
-                    sbw,
-                    mt,
-                    tb,
-                    sa,
-                    use_ring,
-                    wch,
-                    max_req,
-                    int(glu),
-                    int(residual is not None),
-                    int(has_res2),
-                    y_mode,
-                    res_dram,
-                    res2_dram,
-                    int(out32),
-                ]
-                + list(ttnn.TensorAccessorArgs(y).get_compile_time_args())
-                + list(ttnn.TensorAccessorArgs(res_t).get_compile_time_args())
-                + list(ttnn.TensorAccessorArgs(res2_t).get_compile_time_args())
-            )
-            ct_c = [
-                kt,
-                use_kw,
-                sbw,
-                mt,
-                sa,
-                x_stream,
-                int(glu),
-                int(glu_act) if (glu or glu_act == 2) else 0,
-                glu_iter,
-                int(residual is not None),
-                int(out32),
-                int(has_scale),
-                int(has_res2),
-            ]
-
+            cbs = [_cb(crs, *spec) for spec in cfg["buffers"]]
             rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
             for c, vc, (b, w_off, n_sb_c, out_col0, nv_out, mt0, mt_valid) in zip(coords, vcs, all_slots):
                 rd[c.x][c.y] = [x_addr, w_addr, b, w_off, n_sb_c, mt0, mt_valid, vc] + ([sc_addr, sc_col_i] if has_scale else [])
