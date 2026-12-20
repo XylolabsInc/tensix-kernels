@@ -10,15 +10,15 @@
 
 <h1 align="center">tensix-kernels</h1>
 
-<p align="center"><b>Decode, MoE, and attention kernels for Tenstorrent chips on stock ttnn</b></p>
+These kernels run LLM operations on Tenstorrent chips through `ttnn.generic_op`. With a [device or ttsim set up](RUNNING.md), run the dense-reader kernel tests.
 
-<p align="center">
-  <a href="https://huggingface.co/Xylolabs">Hugging Face</a> ·
-  <a href="hub/README.md">Kernel Hub (13 packages)</a> ·
-  <a href="RUNNING.md">Setup &amp; ttsim</a>
-</p>
+```sh
+python -s dense_reader/tests/test_dense_reader.py
+```
 
-Device kernels for LLM inference on Tenstorrent Tensix chips, launched from Python via `ttnn.generic_op` on stock `tt-metal` and `ttnn` (v0.83.x).
+Using these kernels, packed BFP4 Qwen3-4B decoded [113.82 tokens/s](https://github.com/XylolabsInc/npu-benchmarks/blob/main/docs/tenstorrent-blackhole.md) on one Blackhole chip in traced batch-1 decode at an empty context, with MTP off.
+
+[Hugging Face collection](https://huggingface.co/collections/Xylolabs/tenstorrent-tensix-bfp4-bfp8-6b043e4d8a67f2e9f58155cb) · [Xylolabs](https://xylolabs.com)
 
 ## Packages
 
