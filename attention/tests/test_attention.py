@@ -332,16 +332,12 @@ def trace_check(device, tag, fn, want):
     if os.environ.get("TT_METAL_SLOW_DISPATCH_MODE"):
         print(f"SKIP {tag} trace: slow dispatch (ttsim); no result claimed", flush=True)
         return
+    tid = ttnn.begin_trace_capture(device, cq_id=0)
     try:
-        tid = ttnn.begin_trace_capture(device, cq_id=0)
-    except RuntimeError as e:
-        print(f"SKIP {tag} trace: {e}; no result claimed", flush=True)
-        return
-    try:
-        outs = fn()
-    finally:
-        ttnn.end_trace_capture(device, tid, cq_id=0)
-    try:
+        try:
+            outs = fn()
+        finally:
+            ttnn.end_trace_capture(device, tid, cq_id=0)
         for i in range(3):
             ttnn.execute_trace(device, tid, cq_id=0, blocking=True)
             compare_outs(f"{tag} trace replay {i}", results(outs), want)

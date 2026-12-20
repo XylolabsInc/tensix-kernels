@@ -353,16 +353,12 @@ def trace(device, name):
         del fa, fkw, fkeep, eo
     args, kw, keep = inp.device(device)
     gdn_verify.gated_delta_verify(*args, **kw, fast=True)
+    tid = ttnn.begin_trace_capture(device, cq_id=0)
     try:
-        tid = ttnn.begin_trace_capture(device, cq_id=0)
-    except RuntimeError as e:
-        print(f"SKIP {name} trace: {e}; no result claimed", flush=True)
-        return
-    try:
-        o = gdn_verify.gated_delta_verify(*args, **kw, fast=True)
-    finally:
-        ttnn.end_trace_capture(device, tid, cq_id=0)
-    try:
+        try:
+            o = gdn_verify.gated_delta_verify(*args, **kw, fast=True)
+        finally:
+            ttnn.end_trace_capture(device, tid, cq_id=0)
         for i, (hx, hab, hs, hgate, ref_o, ref_s) in enumerate(replays):
             for src, dst in (
                 (hx, args[0]),
