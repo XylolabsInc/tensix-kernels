@@ -7,7 +7,7 @@ tags:
 - tensix
 ---
 
-# fast-rmsnorm
+# fast-rmsnorm-Tenstorrent-Tensix
 
 Single-dispatch multi-core decode RMSNorm for Tenstorrent Tensix devices (`K % 32 == 0`) with FP32 reduction, optional
 BF16 gamma weight, optional fused BF16 or FP32 residual addition, post-norm scalar, and BF16 or FP32 output, from

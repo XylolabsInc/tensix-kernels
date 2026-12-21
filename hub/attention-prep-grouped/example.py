@@ -12,6 +12,6 @@
 
 from kernels import get_kernel
 
-REPO = "Xylolabs/attention-prep-grouped"
+REPO = "Xylolabs/attention-prep-grouped-Tenstorrent-Tensix"
 attn = get_kernel(REPO, version=1, backend="cpu", trust_remote_code=[REPO])
 print("attention-prep-grouped exports:", ", ".join(attn.__all__))

@@ -11,13 +11,13 @@
 """moe: one token through a 32-expert, top-4 MoE layer on a Tensix device (or ttsim), routed on the device, against a
 float64 reference in torch.
 
-  python example.py      # before the kernel is on the Hub: LOCAL_KERNELS=Xylolabs/moe=build python example.py
+  python example.py      # before the kernel is on the Hub: LOCAL_KERNELS=Xylolabs/moe-Tenstorrent-Tensix=build python example.py
 """
 
 import torch
 from kernels import get_kernel
 
-REPO = "Xylolabs/moe"
+REPO = "Xylolabs/moe-Tenstorrent-Tensix"
 # kernels 0.19 and later load a kernel of an untrusted Hub publisher only when trust_remote_code names it
 moe = get_kernel(REPO, version=1, backend="cpu", trust_remote_code=[REPO])
 

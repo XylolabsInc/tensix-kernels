@@ -12,6 +12,6 @@
 
 from kernels import get_kernel
 
-REPO = "Xylolabs/mhc"
+REPO = "Xylolabs/mhc-Tenstorrent-Tensix"
 mhc = get_kernel(REPO, version=1, backend="cpu", trust_remote_code=[REPO])
 print("mhc exports:", ", ".join(mhc.__all__))

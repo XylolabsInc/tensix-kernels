@@ -7,7 +7,7 @@ tags:
 - tensix
 ---
 
-# mhc
+# mhc-Tenstorrent-Tensix
 
 4-stream manifold Hyper-Connections (mHC) decode kernels for Tenstorrent Tensix devices: Sinkhorn-projected stream
 mixing (`mhc_pre`, `mhc_inject_pre`), fused `down_proj` and stream residual merge (`mhc_down_up`, `mhc_down_mid`,

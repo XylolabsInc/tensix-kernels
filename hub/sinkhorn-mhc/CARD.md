@@ -7,7 +7,7 @@ tags:
 - tensix
 ---
 
-# sinkhorn-mhc
+# sinkhorn-mhc-Tenstorrent-Tensix
 
 Zero-semaphore 4-stream Sinkhorn-Knopp manifold Hyper-Connections (mHC) kernels for Tenstorrent Tensix devices:
 single-row and batched 4x4 Sinkhorn projection (`sinkhorn_mhc_4x4`, `sinkhorn_mhc_4x4_batch`), fused RMS-flatten

@@ -14,6 +14,7 @@ import importlib.util
 import inspect
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -31,6 +32,15 @@ GITATTRIBUTES = (
     "*.pyd filter=lfs diff=lfs merge=lfs -text\n"
     "*.dylib filter=lfs diff=lfs merge=lfs -text\n"
 )
+
+
+def hub_repo_id(name: str, org: str = "Xylolabs") -> str:
+    """The Hub repository of a project: `[general.hub] repo-id` in its build.toml, under `org`."""
+    toml = (HUB / name / "build.toml").read_text(encoding="utf-8")
+    m = re.search(r'^repo-id\s*=\s*"[^"/]+/([^"]+)"', toml, re.M)
+    if not m:
+        raise RuntimeError(f"hub/{name}/build.toml has no [general.hub] repo-id")
+    return f"{org}/{m.group(1)}"
 
 
 def is_bytecode(path: Path | str) -> bool:
@@ -165,7 +175,7 @@ def _sha256_b64(path: Path) -> str:
 def build_project(name: str, out_root: Path, commit: str, org: str = "Xylolabs") -> Path:
     module = name.replace("-", "_")
     short = commit[:7]
-    repo_id = f"{org}/{name}"
+    repo_id = hub_repo_id(name, org)
     mod_id = f"_{module}_cpu_{short}"
     src_hub = HUB / name
     src_pkg = src_hub / "torch-ext" / module
@@ -241,7 +251,7 @@ def upload_project(name: str, staged: Path, commit: str, org: str = "Xylolabs", 
 
     prune_bytecode(staged)
     assert_no_bytecode(staged)
-    repo_id = f"{org}/{name}"
+    repo_id = hub_repo_id(name, org)
     short = commit[:7]
     api = HfApi(token=token)
     api.create_repo(repo_id=repo_id, repo_type="kernel", private=False, exist_ok=True)
@@ -304,9 +314,9 @@ def main(argv: list[str] | None = None) -> int:
         staged = build_project(name, out_root, commit, org=args.org)
         if args.publish and not args.dry_run:
             res = upload_project(name, staged, commit, org=args.org)
-            print(f"published {args.org}/{name}: main={res['main']} v1={res['v1']}")
+            print(f"published {hub_repo_id(name, args.org)}: main={res['main']} v1={res['v1']}")
         else:
-            print(f"staged {args.org}/{name} -> {staged} (0 bytecode files)")
+            print(f"staged {hub_repo_id(name, args.org)} -> {staged} (0 bytecode files)")
     return 0
 
 

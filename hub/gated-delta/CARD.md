@@ -7,7 +7,7 @@ tags:
 - tensix
 ---
 
-# gated-delta
+# gated-delta-Tenstorrent-Tensix
 
 Linear-attention and SSM kernels for Tenstorrent Tensix devices: chunked prefill (`gated_delta_rule`), multi-row
 recurrent verify (`gated_delta_verify`), single-row decode (`gated_delta_decode`), causal depthwise convolution

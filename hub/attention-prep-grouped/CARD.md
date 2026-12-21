@@ -7,7 +7,7 @@ tags:
 - tensix
 ---
 
-# attention-prep-grouped
+# attention-prep-grouped-Tenstorrent-Tensix
 
 Decode attention head preparation, RoPE, paged KV cache update, gated output join, and paged GQA decode SDPA with
 optional attention sinks for Tenstorrent Tensix devices, from the `attention` package of

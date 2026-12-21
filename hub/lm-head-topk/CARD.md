@@ -7,7 +7,7 @@ tags:
 - tensix
 ---
 
-# lm-head-topk
+# lm-head-topk-Tenstorrent-Tensix
 
 An LM head for Tenstorrent Tensix devices that returns token ids instead of logits, from the `lm_head_topk` and
 `dense_reader` packages of [tensix-kernels](https://github.com/XylolabsInc/tensix-kernels). Includes both chunked

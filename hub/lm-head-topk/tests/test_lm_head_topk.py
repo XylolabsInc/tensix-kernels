@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
-"""The kernel Xylolabs/lm-head-topk, loaded with kernels.get_kernel, on a Tensix device or ttsim.
+"""The kernel Xylolabs/lm-head-topk-Tenstorrent-Tensix, loaded with kernels.get_kernel, on a Tensix device or ttsim.
 
-  LOCAL_KERNELS=Xylolabs/lm-head-topk=PATH pytest -s tests     # PATH: the kernel-builder build (build/torch-cpu)
+  LOCAL_KERNELS=Xylolabs/lm-head-topk-Tenstorrent-Tensix=PATH pytest -s tests     # PATH: the kernel-builder build (build/torch-cpu)
 
 A random bf16 head [8192, 1024] as four bfloat4_b blocks, and random x rows. Every check is exact, as in the
 repository's lm_head_topk tests:
@@ -18,7 +18,7 @@ import kernels
 import pytest
 import torch
 
-REPO = "Xylolabs/lm-head-topk"
+REPO = "Xylolabs/lm-head-topk-Tenstorrent-Tensix"
 # kernels 0.19 and later load a kernel of an untrusted Hub publisher only when trust_remote_code names it
 lm_head_topk = kernels.get_kernel(REPO, version=1, backend="cpu", trust_remote_code=[REPO])
 

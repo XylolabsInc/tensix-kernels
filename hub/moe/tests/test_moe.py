@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
-"""The kernel Xylolabs/moe, loaded with kernels.get_kernel, on a Tensix device or ttsim.
+"""The kernel Xylolabs/moe-Tenstorrent-Tensix, loaded with kernels.get_kernel, on a Tensix device or ttsim.
 
-  LOCAL_KERNELS=Xylolabs/moe=PATH pytest -s tests     # PATH: the kernel-builder build (build/torch-cpu)
+  LOCAL_KERNELS=Xylolabs/moe-Tenstorrent-Tensix=PATH pytest -s tests     # PATH: the kernel-builder build (build/torch-cpu)
 
 32 experts, H 1024, I 512, top 4, random experts on the BFP4_b grid (so the packed weights hold them exactly) and x
 with a few outlier channels. Bars, as in the repository's moe tests:
@@ -19,7 +19,7 @@ import kernels
 import pytest
 import torch
 
-REPO = "Xylolabs/moe"
+REPO = "Xylolabs/moe-Tenstorrent-Tensix"
 # kernels 0.19 and later load a kernel of an untrusted Hub publisher only when trust_remote_code names it
 moe = kernels.get_kernel(REPO, version=1, backend="cpu", trust_remote_code=[REPO])
 

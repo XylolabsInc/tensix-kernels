@@ -7,7 +7,7 @@ tags:
 - tensix
 ---
 
-# fast-linear
+# fast-linear-Tenstorrent-Tensix
 
 A subblock-major TRID-ring linear operator for Tenstorrent Tensix devices (`y = x @ W^T`, optional fused residual add,
 SwiGLU, GeGLU, or ReLU-squared activation, decode and K-chunked M-blocked prefill over the same packed DRAM layout,

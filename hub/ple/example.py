@@ -13,7 +13,7 @@
 import torch
 from kernels import get_kernel
 
-REPO = "Xylolabs/ple"
+REPO = "Xylolabs/ple-Tenstorrent-Tensix"
 ple = get_kernel(REPO, version=1, backend="cpu", trust_remote_code=[REPO])
 
 g = torch.Generator().manual_seed(0)

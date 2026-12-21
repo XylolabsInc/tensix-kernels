@@ -7,7 +7,7 @@ tags:
 - tensix
 ---
 
-# ple
+# ple-Tenstorrent-Tensix
 
 Per-Layer Embedding (PLE) decode kernels for Tenstorrent Tensix devices: symmetric INT2-b32 packing and gather with
 n-gram hashing (`PleTable`, `ple_gather_int2`), fused PLE gate and dilated-conv ring decode (`ple_gate_fused`,

@@ -10,13 +10,13 @@
 # Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """dense-reader: one token through a bfloat8_b matmul on a Tensix device (or ttsim), against torch.
 
-  python example.py      # before the kernel is on the Hub: LOCAL_KERNELS=Xylolabs/dense-reader=build python example.py
+  python example.py      # before the kernel is on the Hub: LOCAL_KERNELS=Xylolabs/dense-reader-Tenstorrent-Tensix=build python example.py
 """
 
 import torch
 from kernels import get_kernel
 
-REPO = "Xylolabs/dense-reader"
+REPO = "Xylolabs/dense-reader-Tenstorrent-Tensix"
 # kernels 0.19 and later load a kernel of an untrusted Hub publisher only when trust_remote_code names it
 dense_reader = get_kernel(REPO, version=1, backend="cpu", trust_remote_code=[REPO])
 

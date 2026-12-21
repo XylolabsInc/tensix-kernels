@@ -7,7 +7,7 @@ tags:
 - tensix
 ---
 
-# moe
+# moe-Tenstorrent-Tensix
 
 A mixture-of-experts layer for Tenstorrent Tensix devices that routes on the device and reads only the chosen experts'
 weights from DRAM, from the `moe` package of [tensix-kernels](https://github.com/XylolabsInc/tensix-kernels). Supports

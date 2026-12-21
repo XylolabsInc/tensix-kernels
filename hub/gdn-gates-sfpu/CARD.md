@@ -7,9 +7,9 @@ tags:
 - tensix
 ---
 
-# gdn-gates-sfpu
+# gdn-gates-sfpu-Tenstorrent-Tensix
 
-Auxiliary fused kernels for linear-attention (GDN/KDA), MLA prep, MoE routing, multi-chip reduction, and
+Fused kernels for linear attention (GDN/KDA), MLA prep, MoE routing, multi-chip reduction, and
 160-dim per-layer embeddings on Tenstorrent Tensix devices, from the `strata` package of
 [tensix-kernels](https://github.com/XylolabsInc/tensix-kernels).
 
@@ -44,7 +44,7 @@ when `trust_remote_code` names it, as above.
 |---|---|---|---|
 | `open_device(device_id=0)` | int | ttnn device | Open a Tensix device or ttsim |
 | `close_device(device)` | ttnn device | None | Close a device from `open_device` |
-| `gdn_gates_fused_sfpu(ab_bf16, dt_bias_rm, a_neg_rm, ...)` | BF16 gate logits, dt bias, negative A | `(gdec_f32, beta_f32)` | SFPU-accelerated fused GDN decay and beta gates |
+| `gdn_gates_fused_sfpu(ab_bf16, dt_bias_rm, a_neg_rm, ...)` | BF16 gate logits, dt bias, negative A | `(gdec_f32, beta_f32)` | SFPU fused GDN decay and beta gates |
 | `gdn_gates_fused(ab_bf16, dt_bias_rm, a_neg_rm, ...)` | BF16 gate logits, dt bias, negative A | `(gdec_f32, beta_f32)` | BRISC fused GDN decay and beta gates |
 | `kda_fscale_concat(conv_3d, f_raw, dt_rm, ea_rm, ...)` | conv output, raw f, dt bias, negative A | `x_kda` BF16 TILE | Fused KDA f-scale and 4-way concatenation |
 | `kda_step_1pass(...)`, `kda_step_fused(...)`, `pack_conv_taps_tiles(...)`, `pack_dt_ea_tiles(...)` | KDA inputs, states, packed params | `y` BF16 TILE | Hardware-FPU 1-pass and 2-pass KDA conv, recurrence, and gated RMSNorm |
@@ -53,7 +53,7 @@ when `trust_remote_code` names it, as above.
 | `softmax_topk_router(logits_f32, *, E, k, ...)` | `[1,1,R,E]` FP32 logits | `(ids_u16, w_bf16)` | Zero-semaphore softmax top-k MoE router |
 | `pack_ple_pages_160(codes_u8, scales_u16, is_int4)` | host uint8 codes and uint16 BF16 scales | uint32 SOA pages | Pack INT4/INT2 160-dim PLE rows into DRAM pages |
 | `pack_meta_host(multipliers, vocab_sizes, offsets)` | n-gram hash table metadata | `[1, 80]` int32 tensor | Pack 320 B host metadata for PLE-160 hashing |
-| `PleTable160` | device and packed PLE store | `PleTable160` | Single-chip or multi-chip PLE-160 gather table |
+| `PleTable160` | device and packed PLE store | `PleTable160` | Single- or multi-chip PLE-160 gather table |
 
 ## Supported dtypes
 

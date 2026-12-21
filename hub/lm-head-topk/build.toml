@@ -7,7 +7,7 @@ backends = ["cpu"]
 upstream = "https://github.com/XylolabsInc/tensix-kernels"
 
 [general.hub]
-repo-id = "Xylolabs/lm-head-topk"
+repo-id = "Xylolabs/lm-head-topk-Tenstorrent-Tensix"
 
 [torch-noarch]
 pyext = ["py", "pyi", "cpp", "h", "txt"]

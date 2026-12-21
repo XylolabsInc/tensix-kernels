@@ -13,7 +13,7 @@
 import torch
 from kernels import get_kernel
 
-REPO = "Xylolabs/gated-group-rmsnorm"
+REPO = "Xylolabs/gated-group-rmsnorm-Tenstorrent-Tensix"
 gnorm = get_kernel(REPO, version=1, backend="cpu", trust_remote_code=[REPO])
 
 device = gnorm.open_device(0)

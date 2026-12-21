@@ -13,7 +13,7 @@
 import torch
 from kernels import get_kernel
 
-REPO = "Xylolabs/fast-rmsnorm"
+REPO = "Xylolabs/fast-rmsnorm-Tenstorrent-Tensix"
 fast_rmsnorm = get_kernel(REPO, version=1, backend="cpu", trust_remote_code=[REPO])
 
 device = fast_rmsnorm.open_device(0)

@@ -7,7 +7,7 @@ backends = ["cpu"]
 upstream = "https://github.com/XylolabsInc/tensix-kernels"
 
 [general.hub]
-repo-id = "Xylolabs/dense-reader"
+repo-id = "Xylolabs/dense-reader-Tenstorrent-Tensix"
 
 [torch-noarch]
 pyext = ["py", "pyi", "cpp", "h", "txt"]

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
-"""The kernel Xylolabs/dense-reader, loaded with kernels.get_kernel, on a Tensix device or ttsim.
+"""The kernel Xylolabs/dense-reader-Tenstorrent-Tensix, loaded with kernels.get_kernel, on a Tensix device or ttsim.
 
-  LOCAL_KERNELS=Xylolabs/dense-reader=PATH pytest -s tests     # PATH: the kernel-builder build (build/torch-cpu)
+  LOCAL_KERNELS=Xylolabs/dense-reader-Tenstorrent-Tensix=PATH pytest -s tests     # PATH: the kernel-builder build (build/torch-cpu)
 
 Reference: x rounded to bf16 times the values the device weight holds, in float64 (dense_reader.reference). Bars, as
 in the repository's dense_reader tests: relative Frobenius error below 1 % and PCC above 0.9999 for bf16 outputs, 0.1 %
@@ -13,7 +13,7 @@ import kernels
 import pytest
 import torch
 
-REPO = "Xylolabs/dense-reader"
+REPO = "Xylolabs/dense-reader-Tenstorrent-Tensix"
 # kernels 0.19 and later load a kernel of an untrusted Hub publisher only when trust_remote_code names it
 dense_reader = kernels.get_kernel(REPO, version=1, backend="cpu", trust_remote_code=[REPO])
 

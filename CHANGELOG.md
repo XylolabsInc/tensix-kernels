@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Changed
+
+- `hub/`: each Kernel Hub repository now ends in `-Tenstorrent-Tensix` (`Xylolabs/moe` is now
+  `Xylolabs/moe-Tenstorrent-Tensix`, and the same for the other 12 projects), and `hub/upload.py` reads the repository
+  id from the project's `build.toml`. The Hub redirects the old ids.
+
 ### Fixed
 
 - `hub/sync.py`, `hub/upload.py`: disabled bytecode emission (`PYTHONDONTWRITEBYTECODE=1`), excluded and pruned `__pycache__` / `*.pyc` artifacts during sync and staging, and enforced `ignore_patterns` plus remote tree checks on Hub uploads.

@@ -7,7 +7,7 @@ tags:
 - tensix
 ---
 
-# gated-group-rmsnorm
+# gated-group-rmsnorm-Tenstorrent-Tensix
 
 Single-row decode gated group RMSNorm (`silu(z) * rms_norm_g(y, eps) * weight`) for Tenstorrent Tensix devices,
 assigning one independent worker core per group with zero inter-core semaphores, FP32 SiLU gating, HiFi4

@@ -13,7 +13,7 @@
 import torch
 from kernels import get_kernel
 
-REPO = "Xylolabs/fast-linear"
+REPO = "Xylolabs/fast-linear-Tenstorrent-Tensix"
 fast_linear = get_kernel(REPO, version=1, backend="cpu", trust_remote_code=[REPO])
 
 device = fast_linear.open_device(0)

@@ -11,13 +11,13 @@
 """lm-head-topk: token ids for two rows from a bfloat4_b head on a Tensix device (or ttsim), rescored and picked on
 the device, against a bf16 head in torch.
 
-  python example.py      # before the kernel is on the Hub: LOCAL_KERNELS=Xylolabs/lm-head-topk=build python example.py
+  python example.py      # before the kernel is on the Hub: LOCAL_KERNELS=Xylolabs/lm-head-topk-Tenstorrent-Tensix=build python example.py
 """
 
 import torch
 from kernels import get_kernel
 
-REPO = "Xylolabs/lm-head-topk"
+REPO = "Xylolabs/lm-head-topk-Tenstorrent-Tensix"
 # kernels 0.19 and later load a kernel of an untrusted Hub publisher only when trust_remote_code names it
 lm_head_topk = get_kernel(REPO, version=1, backend="cpu", trust_remote_code=[REPO])
 
