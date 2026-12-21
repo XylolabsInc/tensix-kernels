@@ -13,6 +13,7 @@ import pytest
 
 ROOT = __import__("pathlib").Path(__file__).resolve().parents[1]
 PACKAGES = (
+    "attention",
     "common",
     "dense_reader",
     "lm_head_topk",
@@ -1242,3 +1243,68 @@ def test_moe8_bfp8_weight_tile_bytes_invariants(load):
     assert "(4, ttnn.bfloat4_b, TB," not in m8_src
 
 
+def test_sink_program_cache_rebinds_addresses_and_rechecks_l1(load):
+    from collections import defaultdict
+
+    sdpa = load("attention.sdpa_sink")
+    tt = sdpa.ttnn
+    dev = SimpleNamespace(
+        compute_with_storage_grid_size=lambda: SimpleNamespace(x=11, y=10)
+    )
+    tt.CoreCoord.side_effect = lambda x, y: SimpleNamespace(x=x, y=y)
+    tt.RuntimeArgs.side_effect = lambda: defaultdict(dict)
+    for ctor in (tt.ProgramDescriptor, tt.ComputeConfigDescriptor, tt.KernelDescriptor):
+        ctor.side_effect = SimpleNamespace
+    tt.generic_op.side_effect = lambda io, prog: io[-1]
+
+    def alloc(shape, dtype, layout, device, mc):
+        t = tensor(tt, shape, dtype, layout)
+        t.memory_config = lambda: mc
+        t.buffer_address = lambda: id(t)
+        return t
+
+    tt.allocate_tensor_on_device.side_effect = alloc
+    q = tensor(tt, (1, 1, 8, 64), tt.bfloat16, tt.TILE_LAYOUT)
+    q.device = lambda: dev
+    kv = tensor(tt, (8, 1, 32, 64), tt.bfloat16, tt.TILE_LAYOUT)
+    pos, pt = tensor(tt, (1,)), tensor(tt, (1, 8))
+
+    def run(limit, mc):
+        with sdpa.cdev.decode_l1(limit):
+            return sdpa.paged_sdpa_sink_decode(
+                q,
+                kv,
+                kv,
+                pos,
+                pt,
+                heads=8,
+                kv_heads=1,
+                head_dim=64,
+                scale=0.125,
+                splits=3,
+                memory_config=mc,
+            )
+
+    with pytest.raises(ValueError, match="stage-1"):
+        run(100, tt.L1_MEMORY_CONFIG)
+    for mc in (tt.L1_MEMORY_CONFIG, tt.DRAM_MEMORY_CONFIG):
+        first = run(900000, mc)
+        a, b = (call.args[1] for call in tt.generic_op.call_args_list[-2:])
+        q.buffer_address = lambda: 0xABCD
+        last = run(900000, mc)
+        assert first is not last and last.memory_config() is mc
+        assert tt.generic_op.call_args_list[-2].args[1] is a
+        assert tt.generic_op.call_args_list[-1].args[1] is b
+        assert a.kernels[0].runtime_args[0][0][0] == q.buffer_address()
+        assert b.kernels[1].runtime_args[0][0][0] == last.buffer_address()
+        for prog in (a, b):
+            cfg = prog.kernels[2].config
+            assert cfg.fp32_dest_acc_en and not cfg.math_approx_mode
+            assert cfg.math_fidelity == tt.MathFidelity.HiFi4
+        modes = a.kernels[2].config.unpack_to_dest_mode
+        for name in ("acc_a", "acc_b"):
+            assert modes[sdpa.S1_CB[name]] == tt.UnpackToDestMode.UnpackToDestFp32
+        with pytest.raises(ValueError, match="stage-1"):
+            run(100, mc)
+    assert len(sdpa._S1_PROGS) == 1 and len(sdpa._S2_PROGS) == 2
+    assert tt.generic_op.call_count == 8

@@ -238,3 +238,50 @@ def test_sdpa_sink_stage2_d_splits(device, H, G, D, sp):
     assert pcc > 0.9995 and diff < 0.05, f"H={H} G={G} D={D} sp={sp}: diff={diff} pcc={pcc}"
     for t in (o_t, cur_t, pt, k_dev, v_dev, q_t):
         ttnn.deallocate(t)
+
+
+@pytest.mark.skipif(
+    os.environ.get("TENSIX_RUN_SILICON", "0") != "1",
+    reason="silicon test (set TENSIX_RUN_SILICON=1 on a TT host)",
+)
+def test_sdpa_sink_three_independent_pages(device):
+    """With uniform attention each of three active splits supplies a separate output lane."""
+    import ttnn
+
+    def upload(host, tiled=True):
+        return ttnn.from_torch(
+            host,
+            device=device,
+            dtype=ttnn.bfloat16 if tiled else ttnn.int32,
+            layout=ttnn.TILE_LAYOUT if tiled else ttnn.ROW_MAJOR_LAYOUT,
+            memory_config=ttnn.DRAM_MEMORY_CONFIG,
+        )
+
+    q = upload(torch.zeros(1, 1, 8, 64))
+    k = upload(torch.zeros(3, 1, 32, 64))
+    values = torch.zeros(3, 1, 32, 64)
+    for i, value in enumerate((3.0, -6.0, 9.0)):
+        values[i, :, :, i::3] = value
+    v = upload(values)
+    pos = upload(torch.tensor([95], dtype=torch.int32), False)
+    table = upload(torch.arange(3, dtype=torch.int32).reshape(1, 3), False)
+    expected = values.mean(dim=(0, 1, 2)).expand(8, 64)
+    for splits in (3, 5, 3):
+        out = sdpa_sink.paged_sdpa_sink_decode(
+            q,
+            k,
+            v,
+            pos,
+            table,
+            heads=8,
+            kv_heads=1,
+            head_dim=64,
+            scale=0.125,
+            splits=splits,
+        )
+        torch.testing.assert_close(
+            ttnn.to_torch(out).float().reshape(8, 64), expected, atol=0.01, rtol=0
+        )
+        ttnn.deallocate(out)
+    for t in (q, k, v, pos, table):
+        ttnn.deallocate(t)

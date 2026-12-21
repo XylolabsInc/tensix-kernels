@@ -173,20 +173,35 @@ void kernel_main() {
     cb_pop_front(cb_M, 1);
     cb_pop_front(cb_l, n_active);
 
-    // 3. Accumulate ACC[d] = sum_{s=0..n_active-1} acc_s[d] * w_s in FP32 Dst (4 output tiles per acquire;
-    //    with fp32_dest_acc_en=true, mul_tiles_bcast_cols accumulates directly into dst[k])
+    // Keep sums in Dst 0..1. A broadcast multiply may clear its output, so
+    // each later split gets a separate product in Dst 2..3 and an FP32 add.
     cb_wait_front(cb_w, n_active);
     cb_wait_front(cb_acc, n_active * D_T);
     cb_reserve_back(cb_acc_a, D_T);
     pack_reconfig_data_format(cb_acc_a);
     reconfig_data_format(cb_acc, cb_w);
-    mul_bcast_cols_init(cb_acc, cb_w);
-    for (uint32_t d0 = 0; d0 < D_T; d0 += 4) {
-        const uint32_t cnt = (D_T - d0 < 4) ? (D_T - d0) : 4;
+    for (uint32_t d0 = 0; d0 < D_T; d0 += 2) {
+        const uint32_t cnt = (D_T - d0 < 2) ? (D_T - d0) : 2;
         tile_regs_acquire();
-        for (uint32_t s = 0; s < n_active; ++s) {
+        mul_bcast_cols_init(cb_acc, cb_w);
+        for (uint32_t k = 0; k < cnt; ++k) {
+            mul_tiles_bcast_cols(cb_acc, cb_w, d0 + k, 0, k);
+        }
+        for (uint32_t s = 1; s < n_active; ++s) {
+            mul_bcast_cols_init(cb_acc, cb_w);
             for (uint32_t k = 0; k < cnt; ++k) {
-                mul_tiles_bcast_cols(cb_acc, cb_w, s * D_T + d0 + k, s, k);
+                mul_tiles_bcast_cols(cb_acc, cb_w, s * D_T + d0 + k, s, 2 + k);
+            }
+            add_binary_tile_init();
+            for (uint32_t k = 0; k < cnt; ++k) {
+                add_binary_tile(k, 2 + k, k);
+            }
+            if (s + 1 < n_active) {
+                // Also handle an accumulating multiply implementation.
+                sub_binary_tile_init();
+                for (uint32_t k = 0; k < cnt; ++k) {
+                    sub_binary_tile(2 + k, 2 + k, 2 + k);
+                }
             }
         }
         tile_regs_commit();

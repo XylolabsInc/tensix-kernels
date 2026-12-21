@@ -25,6 +25,21 @@ ALWI void load_fp32(uint32_t cb, uint32_t idx, uint32_t dst) {
     copy_tile(cb, idx, dst);
 }
 
+// Broadcast the row scale once. Unpack the running numerator directly
+// to FP32 Dst instead of converting it to a matmul input on every block.
+ALWI void scale_numerator(uint32_t acc, uint32_t scale, uint32_t d0, uint32_t cnt) {
+    reconfig_data_format(cb_one, scale);
+    mul_bcast_cols_init(cb_one, scale);
+    mul_tiles_bcast_cols(cb_one, scale, 0, 0, 3);
+    for (uint32_t k = 0; k < cnt; ++k) {
+        load_fp32(acc, d0 + k, k);
+    }
+    mul_binary_tile_init();
+    for (uint32_t k = 0; k < cnt; ++k) {
+        mul_binary_tile(k, 3, k);
+    }
+}
+
 void kernel_main() {
     constexpr uint32_t D_T = get_compile_time_arg_val(0);
     constexpr uint32_t SCALE_BITS = get_compile_time_arg_val(1);
@@ -263,14 +278,10 @@ void kernel_main() {
         } else {
             cb_wait_front(cur_acc, D_T);
             cb_reserve_back(nxt_acc, D_T);
-            for (uint32_t d0 = 0; d0 < D_T; d0 += 4) {
-                const uint32_t cnt = (D_T - d0 < 4) ? (D_T - d0) : 4;
+            for (uint32_t d0 = 0; d0 < D_T; d0 += 3) {
+                const uint32_t cnt = (D_T - d0 < 3) ? (D_T - d0) : 3;
                 tile_regs_acquire();
-                reconfig_data_format(cur_acc, cb_alpha_fpu);
-                mul_bcast_cols_init(cur_acc, cb_alpha_fpu);
-                for (uint32_t k = 0; k < cnt; ++k) {
-                    mul_tiles_bcast_cols(cur_acc, cb_alpha_fpu, d0 + k, 0, k);
-                }
+                scale_numerator(cur_acc, cb_alpha_fpu, d0, cnt);
                 reconfig_data_format(cb_v, cb_p);
                 matmul_init(cb_p, cb_v, 0);
                 for (uint32_t k = 0; k < cnt; ++k) {
@@ -313,13 +324,11 @@ void kernel_main() {
         pack_tile(0, cb_out);
         pack_tile(1, cb_out);
         tile_regs_release();
-        reconfig_data_format(cur_acc, cb_one);
-        mul_init(cur_acc, cb_one);
         for (uint32_t d0 = 0; d0 < D_T; d0 += 4) {
             const uint32_t cnt = (D_T - d0 < 4) ? (D_T - d0) : 4;
             tile_regs_acquire();
             for (uint32_t k = 0; k < cnt; ++k) {
-                mul_tiles(cur_acc, cb_one, d0 + k, 0, k);
+                load_fp32(cur_acc, d0 + k, k);
             }
             tile_regs_commit();
             tile_regs_wait();
@@ -345,14 +354,10 @@ void kernel_main() {
         cb_wait_front(cb_inv_l, 1);
         cb_reserve_back(cb_out, D_T);
         pack_reconfig_data_format(cb_out);
-        reconfig_data_format(cur_acc, cb_inv_l);
-        for (uint32_t d0 = 0; d0 < D_T; d0 += 4) {
-            const uint32_t cnt = (D_T - d0 < 4) ? (D_T - d0) : 4;
-            mul_bcast_cols_init(cur_acc, cb_inv_l);
+        for (uint32_t d0 = 0; d0 < D_T; d0 += 3) {
+            const uint32_t cnt = (D_T - d0 < 3) ? (D_T - d0) : 3;
             tile_regs_acquire();
-            for (uint32_t k = 0; k < cnt; ++k) {
-                mul_tiles_bcast_cols(cur_acc, cb_inv_l, d0 + k, 0, k);
-            }
+            scale_numerator(cur_acc, cb_inv_l, d0, cnt);
             binop_with_scalar_tile_init();
             for (uint32_t k = 0; k < cnt; ++k) {
                 tk::round_full(k);

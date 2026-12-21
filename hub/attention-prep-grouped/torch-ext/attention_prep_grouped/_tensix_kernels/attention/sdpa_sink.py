@@ -91,6 +91,13 @@ def _make_cbs(specs, grid):
     return out
 
 
+def _check_fit(stage, needed, limit, *outputs):
+    if limit is not None and needed > limit:
+        for out in outputs:
+            ttnn.deallocate(out)
+        raise ValueError(f"sdpa_sink: stage-{stage} CBs {needed} B exceed device L1 {limit} B")
+
+
 def _cores_list(device, n: int):
     g = cdev.worker_grid(device)
     cap = g.x * g.y
@@ -201,7 +208,7 @@ def paged_sdpa_sink_decode(
     )
 
     k1 = (
-        dev.id(),
+        cdev.cache_device_id(dev),
         kv_heads,
         gqa,
         d_t,
@@ -254,9 +261,7 @@ def paged_sdpa_sink_decode(
             s1_specs.append((S1_CB["out"], d_t, ttnn.bfloat16))
             s1_specs.append((S1_CB["wscr"], 4, ttnn.bfloat16))
         s1_bytes = sum(n * _tile_bytes(dt) for _, n, dt in s1_specs)
-        if l1_limit is not None and s1_bytes > l1_limit:
-            ttnn.deallocate(out1)
-            raise ValueError(f"sdpa_sink: stage-1 CBs {s1_bytes} B exceed device L1 {l1_limit} B")
+        _check_fit(1, s1_bytes, l1_limit, out1)
 
         coords, grid = _cores_list(dev, n_cores)
         r_cta = (
@@ -277,7 +282,7 @@ def paged_sdpa_sink_decode(
             w_rta[c.x][c.y] = [o1_a, i // splits, i % splits]
 
         utd1 = [ttnn.UnpackToDestMode.Default] * 64
-        for name in ("m0", "l0", "mask", "m_cur", "m_a", "m_b", "alpha", "l_a", "l_b"):
+        for name in ("m0", "l0", "mask", "m_cur", "m_a", "m_b", "alpha", "l_a", "l_b", "acc_a", "acc_b"):
             utd1[S1_CB[name]] = ttnn.UnpackToDestMode.UnpackToDestFp32
 
         k_r1 = ttnn.KernelDescriptor(
@@ -310,9 +315,10 @@ def paged_sdpa_sink_decode(
             config=ccfg1,
         )
         prog1 = ttnn.ProgramDescriptor(kernels=[k_r1, k_w1, k_c1], semaphores=[], cbs=_make_cbs(s1_specs, grid))
-        _S1_PROGS[k1] = (prog1, coords)
+        _S1_PROGS[k1] = (prog1, coords, s1_bytes)
     else:
-        prog1, coords = entry1
+        prog1, coords, s1_bytes = entry1
+        _check_fit(1, s1_bytes, l1_limit, out1)
         r_rta, w_rta = prog1.kernels[0].runtime_args, prog1.kernels[1].runtime_args
         for c in coords:
             ra = r_rta[c.x][c.y]
@@ -342,7 +348,7 @@ def paged_sdpa_sink_decode(
     io2 = [res1, cur_pos, out2]
     p_a2, o2_a = res1.buffer_address(), out2.buffer_address()
     k2 = (
-        dev.id(),
+        cdev.cache_device_id(dev),
         kv_heads,
         gqa,
         d_t,
@@ -372,10 +378,7 @@ def paged_sdpa_sink_decode(
             (S2_CB["wscr"], 4, ttnn.bfloat16),
         ]
         s2_bytes = sum(n * _tile_bytes(dt) for _, n, dt in s2_specs)
-        if l1_limit is not None and s2_bytes > l1_limit:
-            ttnn.deallocate(res1)
-            ttnn.deallocate(out2)
-            raise ValueError(f"sdpa_sink: stage-2 CBs {s2_bytes} B exceed device L1 {l1_limit} B")
+        _check_fit(2, s2_bytes, l1_limit, res1, out2)
 
         coords2, grid2 = _cores_list(dev, kv_heads * d_splits)
         r2_cta = (
@@ -425,9 +428,10 @@ def paged_sdpa_sink_decode(
             config=ccfg2,
         )
         prog2 = ttnn.ProgramDescriptor(kernels=[k_r2, k_w2, k_c2], semaphores=[], cbs=_make_cbs(s2_specs, grid2))
-        _S2_PROGS[k2] = (prog2, coords2)
+        _S2_PROGS[k2] = (prog2, coords2, s2_bytes)
     else:
-        prog2, coords2 = entry2
+        prog2, coords2, s2_bytes = entry2
+        _check_fit(2, s2_bytes, l1_limit, res1, out2)
         r2_rta, w2_rta = prog2.kernels[0].runtime_args, prog2.kernels[1].runtime_args
         for c in coords2:
             r2_rta[c.x][c.y][0] = p_a2
