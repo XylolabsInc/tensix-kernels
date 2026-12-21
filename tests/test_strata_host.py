@@ -230,3 +230,23 @@ def test_hub_sync_and_upload_exclude_bytecode(tmp_path):
     staged = hub_upload.build_project("strata-moe", tmp_path, "46b0adeec98bfb231b4d215c223f987210795b1c")
     hub_upload.assert_no_bytecode(staged)
     assert not any(hub_upload.is_bytecode(p) for p in staged.rglob("*"))
+
+
+def test_hub_kernels_looks_past_kernel_source_dirs(monkeypatch):
+    # With a package directory on sys.path, its kernels/ sources import as an empty namespace package
+    # named `kernels`; hub_kernels() must return Hugging Face's package or raise ImportError, never that.
+    monkeypatch.syspath_prepend(str(ROOT / "hub"))
+    monkeypatch.syspath_prepend(str(ROOT / "gated_delta"))
+    monkeypatch.delitem(sys.modules, "kernels", raising=False)
+    shadow = importlib.import_module("kernels")
+    assert getattr(shadow, "__file__", None) is None
+    import upload as hub_upload
+
+    path = sys.path[:]
+    try:
+        hub = hub_upload.hub_kernels()
+    except ImportError:
+        assert sys.modules["kernels"] is shadow
+    else:
+        assert hasattr(hub, "get_local_kernel")
+    assert sys.path == path

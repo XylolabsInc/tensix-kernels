@@ -10,6 +10,7 @@ Usage:
 import argparse
 import base64
 import hashlib
+import importlib
 import importlib.util
 import inspect
 import json
@@ -41,6 +42,40 @@ def hub_repo_id(name: str, org: str = "Xylolabs") -> str:
     if not m:
         raise RuntimeError(f"hub/{name}/build.toml has no [general.hub] repo-id")
     return f"{org}/{m.group(1)}"
+
+
+def hub_kernels():
+    """Hugging Face's `kernels` package (ImportError when it is not installed).
+
+    Each package here keeps its device sources in a `kernels/` directory without `__init__.py`. With a
+    package directory on sys.path (the gated_delta tests put one there), `import kernels` finds that
+    directory as an empty namespace package, so look past such entries and past a cached namespace module.
+    """
+    cached = sys.modules.get("kernels")
+    if cached is not None and getattr(cached, "__file__", None) is not None:
+        return cached
+
+    def sources(entry: str) -> bool:
+        d = Path(entry or ".") / "kernels"
+        return d.is_dir() and not (d / "__init__.py").is_file()
+
+    saved = sys.path[:]
+    sys.modules.pop("kernels", None)
+    try:
+        sys.path[:] = [entry for entry in saved if not sources(entry)]
+        module = importlib.import_module("kernels")
+    except ImportError:
+        if cached is not None:
+            sys.modules["kernels"] = cached
+        raise
+    finally:
+        sys.path[:] = saved
+    if getattr(module, "__file__", None) is None:
+        sys.modules.pop("kernels", None)
+        if cached is not None:
+            sys.modules["kernels"] = cached
+        raise ImportError("kernels: only a namespace package of kernel sources is on sys.path")
+    return module
 
 
 def is_bytecode(path: Path | str) -> bool:
@@ -236,9 +271,7 @@ def build_project(name: str, out_root: Path, commit: str, org: str = "Xylolabs")
     prune_bytecode(dst)
     assert_no_bytecode(dst)
     try:
-        import kernels as _kernels
-
-        _kernels.get_local_kernel(dst / "build", backend="cpu", trust_remote_code=True)
+        hub_kernels().get_local_kernel(dst / "build", backend="cpu", trust_remote_code=True)
     except ImportError:
         pass
     prune_bytecode(dst)
