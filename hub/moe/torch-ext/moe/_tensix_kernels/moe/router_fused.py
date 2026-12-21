@@ -263,7 +263,7 @@ def moe_router_fused(
             raise ValueError(f"moe_router_fused: score_bias width {score_bias.padded_shape[-1]} < {E}")
     G = banks * cores_per_bank
     g_sum = G + (1 if has_bias else 0)
-    grid = device.compute_with_storage_grid_size()
+    grid = dev.worker_grid(device)
     if G > grid.x * grid.y:
         raise ValueError(f"moe_router_fused: G={G} exceeds compute grid {grid.x}x{grid.y}")
     if G < nt:

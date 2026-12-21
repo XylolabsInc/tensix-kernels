@@ -142,7 +142,7 @@ def attn_prep_kv(
     g_per = dt if q_then_gate else 2 * dt
     g_src0 = heads * dt if q_then_gate else dt
 
-    grid = device.compute_with_storage_grid_size()
+    grid = dev_mod.worker_grid(device)
     max_cores = grid.x * grid.y
     base_cores = 1 + 2 * kv_heads
     if base_cores > max_cores:

@@ -160,7 +160,7 @@ def _rms_norm_impl(
     out_fp32 = out_dtype == ttnn.float32
     out_tb = FP32_TILE if out_fp32 else BF_TILE
 
-    g = device.compute_with_storage_grid_size()
+    g = dev_mod.worker_grid(device)
     use_cores = 32 if cores is None else int(cores)
     nc = max(1, min(use_cores, kt, g.x * g.y))
     coords = [ttnn.CoreCoord(i % g.x, i // g.x) for i in range(nc)]
@@ -508,7 +508,7 @@ def gated_group_rmsnorm(y, z, weight, groups, eps=1e-5, *, memory_config=None, o
     gsize = K // groups
     tg = gsize // TILE
     np_tiles = (tg + TILE - 1) // TILE
-    grid = device.compute_with_storage_grid_size()
+    grid = dev_mod.worker_grid(device)
     if groups > grid.x * grid.y:
         raise ValueError(f"gated_group_rmsnorm: groups={groups} exceeds grid cores {grid.x * grid.y}")
 
@@ -774,7 +774,7 @@ def reduce2_add_rmsnorm(
     if mc.buffer_type != ttnn.BufferType.L1 or mc.is_sharded():
         raise ValueError("reduce2_add_rmsnorm: output memory_config must be L1 interleaved")
 
-    grid = device.compute_with_storage_grid_size()
+    grid = dev_mod.worker_grid(device)
     max_cores = grid.x * grid.y
     slices = _partition_dense_slices(kt, max_cores, cores)
     max_own = max(cnt for _, cnt in slices)
@@ -932,7 +932,7 @@ def reduce2_unpack(
     if mc.buffer_type != ttnn.BufferType.L1 or mc.is_sharded():
         raise ValueError("reduce2_unpack: output memory_config must be L1 interleaved")
 
-    grid = device.compute_with_storage_grid_size()
+    grid = dev_mod.worker_grid(device)
     max_cores = grid.x * grid.y
     nc_target = min(kt, max_cores) if cores is None else max(1, min(int(cores), kt, max_cores))
     base, extra = divmod(kt, nc_target)
@@ -1114,7 +1114,7 @@ def reduce2_rmsnorm(
         raise ValueError("reduce2_rmsnorm: dense_out requires BF16 L1 interleaved output")
     out_dram = mc.buffer_type == ttnn.BufferType.DRAM
 
-    grid = device.compute_with_storage_grid_size()
+    grid = dev_mod.worker_grid(device)
     max_cores = grid.x * grid.y
     slices = _partition_dense_slices(kt, max_cores, cores)
     max_own = max(cnt for _, cnt in slices)

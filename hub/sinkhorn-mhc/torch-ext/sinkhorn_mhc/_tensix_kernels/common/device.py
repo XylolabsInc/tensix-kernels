@@ -14,6 +14,7 @@ or a module attribute.
 import math
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from fractions import Fraction
 
 import ttnn
@@ -36,10 +37,42 @@ MAX_BANKS = None
 PLACE = "optimal"
 
 
+@dataclass(frozen=True)
+class DecodeTopology:
+    grid: object
+    banks: int
+    preferred: object
+
+
+_topology = ContextVar("decode_topology", default=None)
+
+
+def _preferred(device):
+    try:
+        return device.get_optimal_dram_bank_to_logical_worker_assignment(ttnn.NOC.NOC_1)
+    except (RuntimeError, AttributeError):
+        return None
+
+
+def decode_topology(device):
+    """Read the model mesh's worker and bank placement once, before warmup."""
+    dram = device.dram_grid_size()
+    return DecodeTopology(device.compute_with_storage_grid_size(), dram.x * dram.y, _preferred(device))
+
+
+def worker_grid(device):
+    topology = _topology.get()
+    return topology.grid if topology is not None else device.compute_with_storage_grid_size()
+
+
 def dram_banks(device, max_banks=None):
     """The DRAM banks weights are sharded over: the device's, at most max_banks (default MAX_BANKS)."""
-    g = device.dram_grid_size()
-    n = g.x * g.y
+    topology = _topology.get()
+    if topology is None:
+        g = device.dram_grid_size()
+        n = g.x * g.y
+    else:
+        n = topology.banks
     cap = max_banks if max_banks is not None else MAX_BANKS
     return min(n, cap) if cap else n
 
@@ -98,15 +131,13 @@ def cache_device_id(device):
 def place(device, banks, sharded):
     """A logical core per work item, banks[i] being item i's DRAM bank: with sharded weights each bank's items on the
     free cores nearest to the device's preferred worker of that bank (NoC 1, the reader's), else row-major."""
-    g = device.compute_with_storage_grid_size()
+    g = worker_grid(device)
     if not sharded or PLACE != "optimal":
         return [ttnn.CoreCoord(i % g.x, i // g.x) for i in range(len(banks))]
     key = (cache_device_id(device), tuple(banks))
     if key not in _PLACE:
-        try:
-            best = device.get_optimal_dram_bank_to_logical_worker_assignment(ttnn.NOC.NOC_1)
-        except (RuntimeError, AttributeError):  # no assignment for this compute grid
-            best = None
+        topology = _topology.get()
+        best = topology.preferred if topology is not None else _preferred(device)
         if best is None or len(best) <= max(banks):
             _PLACE[key] = [(i % g.x, i // g.x) for i in range(len(banks))]
             return [ttnn.CoreCoord(cx, cy) for cx, cy in _PLACE[key]]
@@ -157,7 +188,7 @@ _decode_span = ContextVar("decode_span", default=None)
 
 
 @contextmanager
-def decode_l1(available):
+def decode_l1(available, *, topology=None):
     """Bind the model's per-worker L1 span after reserving its decode activations.
 
     Use the same span for warmup and capture on one mesh. Keep each op's CB
@@ -166,9 +197,11 @@ def decode_l1(available):
     if type(available) is not int or available <= 0:
         raise ValueError("decode_l1 requires a positive byte count")
     token = _decode_span.set(available)
+    grid_token = _topology.set(topology if topology is not None else _topology.get())
     try:
         yield
     finally:
+        _topology.reset(grid_token)
         _decode_span.reset(token)
 
 

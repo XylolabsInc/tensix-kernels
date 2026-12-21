@@ -138,7 +138,7 @@ def pick(records, x, rows_t, nrows, k, top=16, logits="bf16", out=None, valid=No
     vocab = rows_t.shape[-2] if valid is None else int(valid)  # ids at or past it: empty slots (the reader's VOCAB)
     assert 1 <= vocab <= rows_t.shape[-2], (valid, rows_t.shape)
     assert records.shape[-1] * (2 if records.dtype == ttnn.bfloat16 else 4) == page, (records.shape, nrows, k)
-    grid = device.compute_with_storage_grid_size()
+    grid = dev_mod.worker_grid(device)
     assert nrows <= grid.x * grid.y, nrows
     cores = [ttnn.CoreCoord(i % grid.x, i // grid.x) for i in range(nrows)]
     if out is None:

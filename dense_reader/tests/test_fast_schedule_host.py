@@ -459,3 +459,45 @@ def test_planned_decode_uses_the_same_tiles_without_allocator_reads(host, monkey
     assert fl.dev_mod.l1_free(host) == host.free
     with pytest.raises(ValueError, match="positive"), fl.dev_mod.decode_l1(0):
         pytest.fail("invalid span accepted")
+
+
+@pytest.mark.parametrize("optimal", [False, True])
+def test_decode_mesh_has_identical_placement_on_cold_and_cached_launches(host, monkeypatch, optimal):
+    dev = fl.dev_mod
+    monkeypatch.setattr(dev, "PLACE", "optimal")
+    monkeypatch.setattr(fl.ttnn, "NOC", SimpleNamespace(NOC_1=1), raising=False)
+    if optimal:
+        host.get_optimal_dram_bank_to_logical_worker_assignment = lambda noc: [
+            fl.ttnn.CoreCoord(10 - i, 9) for i in range(8)
+        ]
+    topology = dev.decode_topology(host)
+    p = _metadata(host, ttnn.bfloat8_b, 2048, 3072, 4, False)
+    original = _launch(host, 1, p, out32=True)
+    ref = host.calls[0][1]
+    monkeypatch.setattr(dev, "_PLACE", {})
+    monkeypatch.setattr(fl, "_PROGRAMS", {})
+
+    def forbidden(*args):
+        pytest.fail("queried live mesh during decode")
+
+    monkeypatch.setattr(host, "get_optimal_dram_bank_to_logical_worker_assignment", forbidden, raising=False)
+    host.compute_with_storage_grid_size = host.dram_grid_size = forbidden
+    monkeypatch.setattr(fl.ttnn, "get_memory_view", forbidden)
+    with dev.decode_l1(host.free, topology=topology):
+        assert dev.dram_banks(host) == 8 and dev.dram_banks(host, 4) == 4
+        assert fl._l1_limit(host, launch=True) == host.free - fl.L1_MARGIN
+        for _ in range(2):
+            actual = _launch(host, 1, p, out32=True)
+            assert host.calls[0][1] == ref
+            for a, b in zip(actual.kernels, original.kernels, strict=True):
+                assert a.core_ranges == b.core_ranges
+                assert a.compile_time_args == b.compile_time_args
+                assert a.runtime_args == b.runtime_args
+            # Reconstruct output tile order from the real writer slots.
+            x = np.arange(p["kt"], dtype=np.int64)
+            w = np.arange(p["kt"] * p["nt_out"]).reshape(p["kt"], -1)
+            y = np.zeros(p["nt_out"], dtype=np.int64)
+            for _, _, col, width, *_ in host.calls[0][1]:
+                y[col : col + width] += x @ w[:, col : col + width]
+            np.testing.assert_array_equal(y, x @ w)
+    assert dev._topology.get() is None

@@ -284,7 +284,7 @@ def lmhead_topk_op(
 
     n_sb_core = bank_nsb // cpb
     n_cores = banks * cpb
-    g = device.compute_with_storage_grid_size()
+    g = dev_mod.worker_grid(device)
     if n_cores > g.x * g.y:
         raise ValueError(f"lmhead_topk_op: need {n_cores} cores (banks={banks} * cpb={cpb}), grid has {g.x * g.y}")
 

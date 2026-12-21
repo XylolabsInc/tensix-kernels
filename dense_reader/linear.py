@@ -248,7 +248,7 @@ def plan(
     M = x.shape[-2]
     MT = mt or -(-M // TILE)
     assert K % TILE == 0 and x.shape[-1] == K, (x.shape, w.shape)
-    g = device.compute_with_storage_grid_size()
+    g = dev.worker_grid(device)
     ncores = g.x * g.y
     sharded = is_dram_sharded(w)
     seg_layout = []  # SEGS > 1: each block's (pitch, ns, groups)
@@ -423,7 +423,7 @@ def _configs(w, mt_all, forced, device=None, fidelity="hifi2"):
         and "cores_per_bank" not in forced
         and fidelity in ("hifi3", "hifi4")
     ):
-        g = device.compute_with_storage_grid_size()
+        g = dev.worker_grid(device)
         banks = dev.dram_banks(device)
         if banks >= 8 and (g.x * g.y) // banks >= 12:
             k_dim, n_dim = int(w.shape[-2]), int(w.shape[-1])

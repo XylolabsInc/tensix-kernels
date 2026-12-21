@@ -37,7 +37,7 @@ def _float_bits(x):
 
 def _select_grid(device, wt):
     """Pick the largest rectangular grid (gx, gy) with G = gx * gy <= min(wt, grid.x*grid.y, 32) dividing wt."""
-    g = device.compute_with_storage_grid_size()
+    g = dev.worker_grid(device)
     cap = min(wt, g.x * g.y, 32)
     for n in range(cap, 0, -1):
         if wt % n != 0:

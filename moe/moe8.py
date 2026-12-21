@@ -666,7 +666,7 @@ def pack_upload(device, host):
     banks, cpb = host["banks"], host["cpb"]
     assert host["version"] == PACK_VERSION, (host["version"], PACK_VERSION)
     assert banks <= dram_banks(device), (banks, dram_banks(device))
-    g = device.compute_with_storage_grid_size()
+    g = dev.worker_grid(device)
     assert cpb == max(1, min(cpb, (g.x * g.y) // banks)), (cpb, g)
     gu_data, dn_data = host["gu_data"], host["dn_data"]
     tt = ttnn.from_torch(
@@ -705,7 +705,7 @@ def pack_upload_mesh(device, hosts):
     banks, cpb = h0["banks"], h0["cpb"]
     assert h0["version"] == PACK_VERSION, (h0["version"], PACK_VERSION)
     assert banks <= dram_banks(device), (banks, dram_banks(device))
-    g = device.compute_with_storage_grid_size()
+    g = dev.worker_grid(device)
     assert cpb == max(1, min(cpb, (g.x * g.y) // banks)), (cpb, g)
     for r, h in enumerate(hosts[1:], 1):
         for k in ("version", "E", "H", "I", "banks", "cpb", "dn_cols", "dn_core", "dn_width"):
@@ -747,7 +747,7 @@ def pack_upload_mesh(device, hosts):
 
 
 def _clamp_cpb(device, banks, cores_per_bank):
-    g = device.compute_with_storage_grid_size()
+    g = dev.worker_grid(device)
     return max(1, min(cores_per_bank, (g.x * g.y) // banks))
 
 
@@ -944,7 +944,7 @@ def _work(device, P, cpb=None):
 def _gu_cpb(device, P, cpb, default=0):
     """gate_up's cores per bank: cpb, else default (capped at the grid's cores per bank), else P's (the pack's). Its
     work split only, not the packed layout (each bank holds every expert's pairs whatever the cores)."""
-    g = device.compute_with_storage_grid_size()
+    g = dev.worker_grid(device)
     most = (g.x * g.y) // P["banks"]
     if not cpb:
         return max(1, min(default, most)) if default else P["cpb"]

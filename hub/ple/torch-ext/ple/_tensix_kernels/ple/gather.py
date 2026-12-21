@@ -397,7 +397,7 @@ def ple_gather_int2(table, ids_or_tok, *, seq_len=1, hash_mode=False, to_tile=Tr
             )
         out_rm = out_buf
 
-    grid = device.compute_with_storage_grid_size()
+    grid = dev.worker_grid(device)
     if hash_mode:
         cores = [ttnn.CoreCoord(0, 0)]
         counts = [(0, 1)]

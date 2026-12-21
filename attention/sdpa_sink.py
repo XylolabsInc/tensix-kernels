@@ -93,7 +93,7 @@ def _make_cbs(specs, grid):
 
 
 def _cores_list(device, n: int):
-    g = device.compute_with_storage_grid_size()
+    g = cdev.worker_grid(device)
     cap = g.x * g.y
     if n > cap:
         raise ValueError(f"sdpa_sink: requested {n} cores, device grid has {cap}")
@@ -332,7 +332,7 @@ def paged_sdpa_sink_decode(
         dev,
         mc_out,
     )
-    g2 = dev.compute_with_storage_grid_size()
+    g2 = cdev.worker_grid(dev)
     cap2 = min(g2.x * g2.y, 64)
     d_splits = 1
     for ds in range(d_t, 0, -1):

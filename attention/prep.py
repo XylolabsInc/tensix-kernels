@@ -85,7 +85,7 @@ def _rows_shape(op, name, t, T=None, width=None):
 
 
 def _grid(device):
-    g = device.compute_with_storage_grid_size()
+    g = cdev.worker_grid(device)
     return g.x, g.y
 
 
@@ -500,7 +500,7 @@ def gated_join(
             raise ValueError(f"{op}: the gate is {wg} wide, {need} columns are read")
     device = o.device()
     ntiles = H * nt
-    g = device.compute_with_storage_grid_size()
+    g = cdev.worker_grid(device)
     n = int(cores) if cores else min(ntiles, 64, int(g.x) * int(g.y))
     if not 1 <= n <= ntiles:
         raise ValueError(f"{op}: cores {n} over {ntiles} output tiles")
@@ -730,7 +730,7 @@ def gated_join_grouped(o_list, *, heads, head_dim, memory_config=ttnn.L1_MEMORY_
     nt = D // TILE
     gtiles = gqa * nt
     # Split each group across up to 2 cores when grid allows to maximize join parallelism
-    grid = device.compute_with_storage_grid_size()
+    grid = cdev.worker_grid(device)
     per_grp = 2 if (gtiles >= 2 and 2 * G <= grid.x * grid.y) else 1
     cl = _cores(device, G * per_grp, op)
     _fit(device, op, (2 * 2 + 2 + 4) * TB)

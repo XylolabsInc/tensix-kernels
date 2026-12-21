@@ -53,6 +53,9 @@ _PF_PROGRAMS = {}
 
 def _l1_limit(device, *, launch=False):
     """Bound static CBs by the low-address free span. Only offline planning may estimate it."""
+    span = dev_mod.decode_span()
+    if span is not None:
+        return min(MAX_CB_BYTES, max(0, span - L1_MARGIN))
     try:
         view = ttnn.get_memory_view(device, ttnn.BufferType.L1)
         free = int(view.largest_contiguous_bytes_free_per_bank)
@@ -394,7 +397,7 @@ def _choose_config(
     out_dtype = ttnn.float32 if out32 else ttnn.bfloat16
 
     mt_all = math.ceil(m_rows / TILE)
-    g = device.compute_with_storage_grid_size()
+    g = dev_mod.worker_grid(device)
     max_cores = g.x * g.y
     if max_cores < banks or mt_all < 1:
         raise ValueError("fast_linear: need positive M and at least one worker per bank")
@@ -611,7 +614,7 @@ def _choose_prefill_config(device, packed, chunk_mt, has_res, out32, fidelity="h
     if kt < 2 or chunk_mt <= mt_sub or packed["bank_nsb"] < 2:
         return None
 
-    g = device.compute_with_storage_grid_size()
+    g = dev_mod.worker_grid(device)
     limit = _l1_limit(device) if l1_limit is None else l1_limit
     widths = _bank_widths(packed)
     ratio = (
@@ -976,11 +979,7 @@ def matmul(
                 raise ValueError(f"fast_linear: out shape {tuple(y.shape)} != (1, 1, {m_rows}, {n_out})")
 
     # None asks _choose_config to query the allocator, including on a cache hit.
-    span = dev_mod.decode_span()
-    if span is not None:
-        l1_limit = min(MAX_CB_BYTES, max(0, span - L1_MARGIN))
-    else:
-        l1_limit = _l1_limit(device, launch=mt_all >= 2)
+    l1_limit = _l1_limit(device, launch=mt_all >= 2)
     if (
         mt_all >= 2
         and packed["kt"] >= 2
