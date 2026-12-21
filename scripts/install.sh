@@ -64,7 +64,7 @@ if ! grep -Fxq "Version: $SFPI_VERSION" "$RT/sfpi/README.md" 2>/dev/null; then
     sfpi_hash=$(sed -n "s/^sfpi_x86_64_debian_txz_hash='\\([0-9a-f]*\\)'\$/\\1/p" "$SV")
     [[ "$sfpi_ver" == "$SFPI_VERSION" ]] || { echo "Unexpected SFPI version in wheel: ${sfpi_ver:-?}" >&2; exit 1; }
     [[ "$sfpi_hash" == "$SFPI_SHA256" ]] || { echo "Unexpected SFPI hash in wheel." >&2; exit 1; }
-    TMP_DL=$(mktemp -d /tmp/tensix-kernels-sfpi.XXXXXX)
+    TMP_DL=$(mktemp -d "${TMPDIR:-/tmp}/tensix-kernels-sfpi.XXXXXX")
     trap 'rm -rf "$TMP_DL"' EXIT
     TXZ="sfpi_${SFPI_VERSION}_x86_64_debian.txz"
     curl -fsSL -o "$TMP_DL/$TXZ" "https://github.com/tenstorrent/sfpi/releases/download/$SFPI_VERSION/$TXZ"
