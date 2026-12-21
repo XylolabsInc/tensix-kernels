@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
 import torch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -119,3 +120,119 @@ def test_gdn_pconv_wrep_and_gconsts_shard_each_chip():
         for r in range(4):
             assert float(gc[r * 128, 0]) == float(r + 1)
             assert float(gc[r * 128 + 32, 0]) == float(-(r + 1))
+
+
+@pytest.mark.parametrize("chips, split", [(1, False), (2, True), (4, True)])
+def test_prepared_decode_matches_rank_pages_and_programs(monkeypatch, chips, split):
+    from collections import defaultdict
+    from unittest.mock import MagicMock
+
+    monkeypatch.syspath_prepend(str(GDN_DIR))
+    monkeypatch.setenv("GDN_FOLD_SPLIT", str(int(split)))
+    h, hv, k = 8 // chips, 16 // chips, 128
+    width = (2 * h + hv) * k
+    w = torch.randn(chips * width, 4, generator=torch.Generator().manual_seed(42))
+    dev = SimpleNamespace(
+        get_num_devices=lambda: chips,
+        compute_with_storage_grid_size=lambda: SimpleNamespace(x=11, y=10),
+    )
+    fake = MagicMock()
+    fake.bfloat16, fake.float32, fake.TILE_LAYOUT = "bf16", "fp32", "tile"
+    fake.CoreCoord.side_effect = lambda x, y: SimpleNamespace(x=x, y=y)
+    fake.get_dram_alignment.return_value = 64
+    fake.get_memory_view.return_value.largest_contiguous_bytes_free_per_bank = 1400000
+    fake.RuntimeArgs.side_effect = lambda: defaultdict(dict)
+    for name in (
+        "CBDescriptor",
+        "KernelDescriptor",
+        "ComputeConfigDescriptor",
+        "ProgramDescriptor",
+    ):
+        getattr(fake, name).side_effect = lambda **kw: SimpleNamespace(**kw)
+    fake.TensorAccessorArgs.side_effect = lambda t: SimpleNamespace(
+        get_compile_time_args=lambda: [t.dtype]
+    )
+
+    def tensor(shape, dtype="bf16", address=1024):
+        return SimpleNamespace(
+            shape=shape,
+            padded_shape=(*shape[:-2], 32, shape[-1]),
+            layout="tile",
+            dtype=dtype,
+            buffer_address=lambda: address,
+            device=lambda: dev,
+        )
+
+    def upload(host, **kw):
+        out = tensor(host.shape, kw["dtype"], 2048)
+        out.pages = host.bfloat16()
+        return out
+
+    fake.from_torch.side_effect = upload
+    fake.allocate_tensor_on_device.side_effect = lambda *a: tensor((1, 1, hv * k))
+    with patch.dict(sys.modules, {"ttnn": fake}):
+        for name in ("gdn_verify", "gdn_scan", "gdn_decode"):
+            sys.modules.pop(name, None)
+        gd = importlib.import_module("gdn_decode")
+        gv = gd.gdn_verify
+        state = tensor((1, hv, k, k), "fp32")
+        hist = tensor((1, 3, width))
+        args = tensor((1, 1, width)), tensor((1, 1, 32)), tensor((1, 1, 32)), state
+        kw = {
+            "num_heads": h,
+            "num_v_heads": hv,
+            "cols": (0, h * 4, h * 8),
+            "gate": tensor((1, 1, hv * k)),
+            "norm_weight": tensor((1, 1, k)),
+            "raw_gates": ([-1.0] * hv, [0.25] * hv),
+        }
+        taps = [tensor((1, 1, width)) for _ in range(4)]
+        for j, t in enumerate(taps):
+            t.data = w[:, j].bfloat16().reshape(chips, 1, width)
+        fake.to_torch.side_effect = lambda t: t.data if hasattr(t, "data") else t
+        fake.get_device_tensors.side_effect = lambda t: list(t.data.unbind(0))
+        legacy = hist, taps, None, None
+        gd.gated_delta_decode(*args, conv=legacy, **kw)
+        ref = fake.generic_op.call_args.args[1]
+        prepared = gd.prepare_folded_decode(
+            dev, state, hist, w, num_heads=h, mesh_chips=chips
+        )
+        original = gv._fold_taps(dev, taps, None, prepared.chans)
+        assert torch.equal(
+            original.pages.view(torch.int16), prepared.packed.pages.view(torch.int16)
+        )
+        assert len(prepared.plan) == (hv if split else h)
+        assert gv.fast_calls == 1
+
+        def forbidden(*a, **kw):
+            pytest.fail("device query or transfer during decode")
+
+        for op in (
+            "to_torch",
+            "get_device_tensors",
+            "from_torch",
+            "get_memory_view",
+            "get_dram_alignment",
+        ):
+            getattr(fake, op).side_effect = forbidden
+        dev.compute_with_storage_grid_size = dev.get_num_devices = forbidden
+        for _ in range(2):
+            gd.gated_delta_decode(*args, conv=prepared, decode_l1_bytes=1400000, **kw)
+            actual = fake.generic_op.call_args.args[1]
+            assert [c.total_size for c in actual.cbs] == [c.total_size for c in ref.cbs]
+            for a, b in zip(actual.kernels, ref.kernels, strict=True):
+                assert a.kernel_source == b.kernel_source
+                assert a.compile_time_args == b.compile_time_args
+                assert a.runtime_args == b.runtime_args
+            config = actual.kernels[2].config
+            assert config.math_fidelity == fake.MathFidelity.HiFi4
+            assert config.fp32_dest_acc_en and not config.math_approx_mode
+        with pytest.raises(ValueError, match="does not match"):
+            gd.gated_delta_decode(
+                *args[:3], tensor(state.shape, "fp32"), conv=prepared, **kw
+            )
+        with pytest.raises(ValueError, match="positive L1"):
+            gd.gated_delta_decode(*args, conv=prepared, **kw)
+        with pytest.raises(ValueError, match="margin"):
+            gd.gated_delta_decode(*args, conv=prepared, decode_l1_bytes=1024, **kw)
+        assert fake.generic_op.call_count == 3

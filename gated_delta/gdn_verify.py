@@ -36,6 +36,7 @@ raises ValueError.
 
 import math
 import os
+from dataclasses import dataclass
 
 import gdn_scan
 import ttnn
@@ -450,7 +451,104 @@ def pack_gate_tensor(device, a_neg, dt_bias, ssm_d=None, mesh_chips=1):
     return ttnn.from_torch(buf.contiguous(), **kw)
 
 
-def _fold_plan(x, conv, plan, H, HV, kt, vt, R, cols, ssm, tiles, fmt, rbuf, out_dtype, gnorm):
+@dataclass(frozen=True)
+class FoldedDecode:
+    """One layer's decode constants. The state and history are updated in place."""
+
+    state: object
+    history: object
+    signature: tuple
+    plan: tuple
+    chans: tuple
+    packed: object
+    ones: object
+    eligible: tuple
+    alignment: int
+
+
+def prepare_folded_decode(device, state, history, weights, *, num_heads, mesh_chips=1):
+    """Pack Qwen's rank-major [Q | K | V, 4] host coefficients before capture.
+
+    The prefill taps round to BF16 on upload. Round once here too, before
+    duplicating shared key channels for the split-core schedule.
+    """
+    import torch
+
+    batch, hv, k, v = state.shape
+    h = num_heads
+    if batch != 1 or h <= 0 or hv % h or k != v or k % TILE or mesh_chips < 1:
+        raise ValueError("folded decode needs one row and tile-aligned grouped heads")
+    width = (2 * h + hv) * k
+    if tuple(history.shape) != (1, 3, width) or tuple(weights.shape) != (
+        mesh_chips * width,
+        4,
+    ):
+        raise ValueError(
+            "folded decode needs three history rows and four taps per channel"
+        )
+    if weights.device.type != "cpu":
+        raise ValueError("pack the host weights before uploading the taps")
+    kt = k // TILE
+    cols = (0, h * kt, 2 * h * kt)
+    split = _can_split_fold(device, hv, hv // h, kt, kt)
+    plan = tuple(_plan(device, hv, hv // h, True, split_fold=split))
+    chans = tuple(map(tuple, _fold_chans(plan, h, hv, kt, kt, cols)))
+    # The reader addresses five consecutive pages per core, the fifth for bias.
+    tiles = weights.bfloat16().reshape(mesh_chips, -1, TILE, 4).permute(0, 3, 1, 2)
+    pages = torch.zeros(mesh_chips, len(plan), 5, TILE, TILE, dtype=torch.bfloat16)
+    for i, indices in enumerate(chans):
+        pages[:, i, :4, : len(indices)] = tiles[:, :, list(indices)]
+    kw = (
+        {"mesh_mapper": ttnn.ShardTensorToMesh(device, dim=0)} if mesh_chips > 1 else {}
+    )
+    packed = ttnn.from_torch(
+        pages.reshape(-1, TILE, TILE),
+        dtype=ttnn.bfloat16,
+        layout=ttnn.TILE_LAYOUT,
+        device=device,
+        memory_config=ttnn.DRAM_MEMORY_CONFIG,
+        **kw,
+    )
+    eligible = fast_takes(device, 1, 1, h, hv, k, v, state.dtype, conv=True)
+    for name in (
+        "fast_reader",
+        "fast_writer",
+        "verify_reader",
+        "verify_writer",
+        "verify_compute",
+    ):
+        source(f"gdn_{name}.cpp")
+    return FoldedDecode(
+        state,
+        history,
+        (h, hv, k, v, cols),
+        plan,
+        chans,
+        packed,
+        _ones(device),
+        eligible,
+        int(ttnn.get_dram_alignment()),
+    )
+
+
+def _fold_plan(
+    x,
+    conv,
+    plan,
+    H,
+    HV,
+    kt,
+    vt,
+    R,
+    cols,
+    ssm,
+    tiles,
+    fmt,
+    rbuf,
+    out_dtype,
+    gnorm,
+    prepared=None,
+):
     """Validate fused convolution, update its CB plan in place, and build kernel arguments.
 
     cb_qg first holds the packed window (WP tiles, a multiple of Kt so gathers start
@@ -463,7 +561,7 @@ def _fold_plan(x, conv, plan, H, HV, kt, vt, R, cols, ssm, tiles, fmt, rbuf, out
         f"gdn_verify conv fold: x (the mega output) in bf16, got {x.dtype}"
     )
     assert R <= TILE - 3, f"gdn_verify conv fold: at most {TILE - 3} rows, got {R}"
-    assert len(taps) == 4, f"gdn_verify conv fold: kernel size 4, got {len(taps)} taps"
+    assert prepared is not None or len(taps) == 4, f"gdn_verify conv fold: kernel size 4, got {len(taps)} taps"
     assert C % TILE == 0 and list(state.shape) == [B, 3, C], f"conv state {state.shape}"
     if window is not None:
         assert list(window.shape) == [B, 3 + R, C], f"conv window {window.shape}"
@@ -471,11 +569,11 @@ def _fold_plan(x, conv, plan, H, HV, kt, vt, R, cols, ssm, tiles, fmt, rbuf, out
         (state, *taps) + (() if bias is None else (bias,)) + (() if window is None else (window,))
     ):
         assert t.dtype == ttnn.bfloat16 and t.layout == ttnn.TILE_LAYOUT, (t.shape, t.dtype)
-    chans = _fold_chans(plan, H, HV, kt, vt, cols)
+    chans = prepared.chans if prepared else _fold_chans(plan, H, HV, kt, vt, cols)
     assert max(max(ch) for ch in chans) < C // TILE, (
         "gdn_verify conv fold: q, k and v inside the conv's channels"
     )
-    packed = _fold_taps(x.device(), taps, bias, chans)
+    packed = prepared.packed if prepared else _fold_taps(x.device(), taps, bias, chans)
     ncmax = max(len(ch) for ch in chans)
     wp = max(kt, -(-(3 + R) // kt) * kt)
     wt = max(kt, -(-5 // kt) * kt)
@@ -571,6 +669,7 @@ def gated_delta_verify(
     output_gate_type="silu",
     cold_os=None,
     gate_tensor=None,
+    decode_l1_bytes=None,
 ):
     """Run DeltaNet, KDA, or Mamba-2 updates with optional fused convolution.
 
@@ -612,6 +711,18 @@ def gated_delta_verify(
     )
     B = math.prod(shape[:-2])
     BH = B * HV
+    prepared = conv if isinstance(conv, FoldedDecode) else None
+    if prepared:
+        if (
+            B != 1 or R != 1 or ssm or kda is not None or state is not prepared.state
+            or prepared.signature != (H, HV, K, V, tuple(cols))
+        ):
+            raise ValueError("folded decode plan does not match this layer or row")
+        if type(decode_l1_bytes) is not int or decode_l1_bytes <= 0:
+            raise ValueError("folded decode requires a positive L1 budget")
+        conv = (prepared.history, (), None, None)
+    elif decode_l1_bytes is not None:
+        raise ValueError("decode_l1_bytes requires a folded decode plan")
     global fast_calls, fast_fallbacks
     if fast not in (None, True, False):
         raise ValueError(f"gdn_verify: fast={fast!r} (None, True or False)")
@@ -622,7 +733,9 @@ def gated_delta_verify(
     take = False
     if fast is not False:
         mode = "ssm" if ssm else ("kda" if kda is not None else "gdn")
-        take, why = fast_takes(device, B, R, H, HV, K, V, state.dtype, mode, conv is not None)
+        take, why = prepared.eligible if prepared else fast_takes(
+            device, B, R, H, HV, K, V, state.dtype, mode, conv is not None
+        )
         if fast and not take:
             raise ValueError(f"gdn_verify: the fast path does not take this call: {why}")
     for t in (a, b) + (() if gate is None else (gate,)):
@@ -722,17 +835,19 @@ def gated_delta_verify(
         )
     if gnorm:  # the reader lands the weight's tiles in rbuf together, before the gather
         assert vt * tile_bytes(norm_weight.dtype) <= rbuf, "gdn_verify: rbuf too small for w"
-    fast_plan = None
-    if take:
-        fold = conv is not None
+    fold = conv is not None
+    if prepared:
+        plan = prepared.plan
+    else:
         split_fold = fold and _can_split_fold(device, BH, HV // H, kt, vt)
-        fast_plan = _plan(device, BH, HV // H, fold, split_fold=split_fold)
-        eff_ring = min(state_ring, max(n for _, _, n in fast_plan))
-        align = int(ttnn.get_dram_alignment())
+        plan = _plan(device, BH, HV // H, fold, split_fold=split_fold)
+    if take:
+        eff_ring = min(state_ring, max(n for _, _, n in plan))
+        align = prepared.alignment if prepared else int(ttnn.get_dram_alignment())
         assert (SPAN * 2) % align == 0 and align & (align - 1) == 0, f"gdn_verify: DRAM alignment {align}"
         esz = {ttnn.bfloat16: 2, ttnn.float32: 4}
         fast_off, fast_rbuf = _fast_layout(
-            fast_plan, H, HV, kt, vt, R, a_col, b_col, _pitch(a), _pitch(b), fold, fold and conv[3] is not None, gnorm,
+            plan, H, HV, kt, vt, R, a_col, b_col, _pitch(a), _pitch(b), fold, fold and conv[3] is not None, gnorm,
             esz[x.dtype], esz[a.dtype], esz[b.dtype], esz[fmt["gg"]], esz[norm_weight.dtype] if gnorm else 2,
             esz[out_dtype], align, gp_bytes=gp_bytes,
         )
@@ -746,7 +861,7 @@ def gated_delta_verify(
         else:
             ftiles["stage"] = 1  # the fast writer stages in cb_rbuf
         need = sum(ftiles[n] * tile_bytes(ffmt[n]) for n in CB)
-        free = _l1_free(device)
+        free = decode_l1_bytes if prepared else _l1_free(device)
         if free is not None and need > free - FAST_MARGIN:
             if fast:
                 raise ValueError(f"gdn_verify: the fast path's {need} bytes of circular buffers do not fit the free L1 "
@@ -756,22 +871,20 @@ def gated_delta_verify(
     o = ttnn.allocate_tensor_on_device(
         ttnn.Shape([B, R, HV * V]), out_dtype, ttnn.TILE_LAYOUT, device, mc
     )
-    ones = _ones(device)
-    fold = conv is not None
-    if take and fast_plan is not None:
-        plan = fast_plan
+    ones = prepared.ones if prepared else _ones(device)
+    if take:
         state_ring = eff_ring
-    else:
-        split_fold = fold and _can_split_fold(device, BH, HV // H, kt, vt)
-        plan = _plan(device, BH, HV // H, fold, split_fold=split_fold)
     if fold:
         fx = _fold_plan(
-            x, conv, plan, H, HV, kt, vt, R, cols, ssm, tiles, fmt, rbuf, out_dtype, gnorm
+            x, conv, plan, H, HV, kt, vt, R, cols, ssm, tiles, fmt, rbuf, out_dtype, gnorm, prepared
         )
-    o_gp = 0
     if use_gt:
         o_gp = tiles["rbuf"] * tile_bytes(ttnn.float32)
         tiles["rbuf"] += -(-gp_bytes // tile_bytes(ttnn.float32))
+    if prepared and not take:
+        need = sum(tiles[n] * tile_bytes(fmt[n]) for n in CB)
+        if need > decode_l1_bytes - FAST_MARGIN:
+            raise ValueError(f"folded decode needs {need} bytes plus {FAST_MARGIN} bytes of margin")
     cores = ttnn.CoreRangeSet([ttnn.CoreRange(c, c) for c, _, _ in plan])
     cbs = [
         ttnn.CBDescriptor(

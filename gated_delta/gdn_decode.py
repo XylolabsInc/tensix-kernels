@@ -24,6 +24,8 @@ import gdn_verify
 import ttnn
 from gdn_verify import CB, DST, UNPACK_TO_DEST, _ones, _pitch  # noqa: F401 (re-exported helpers)
 
+prepare_folded_decode = gdn_verify.prepare_folded_decode
+
 
 def gated_delta_decode(
     x,
@@ -51,6 +53,7 @@ def gated_delta_decode(
     output_gate_type="silu",
     cold_os=None,
     gate_tensor=None,
+    decode_l1_bytes=None,
 ):
     gdn_scan._check_output_gate_type(output_gate_type)
     assert list(x.shape)[-2] == 1, f"gdn_decode: one token, got {x.shape}"
@@ -80,4 +83,5 @@ def gated_delta_decode(
         output_gate_type=output_gate_type,
         cold_os=cold_os,
         gate_tensor=gate_tensor,
+        decode_l1_bytes=decode_l1_bytes,
     )
