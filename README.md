@@ -47,16 +47,79 @@ Using these kernels, packed BFP4 Qwen3-4B decoded [113.82 tokens/s](https://gith
 | `examples/`, `scripts/` | Per-package examples, `setup_ttsim.sh`, and `run_checks.sh` |
 | [`hub/`](hub/README.md) | 13 Hugging Face Kernel Hub (`kernel-builder`) packages (`dense-reader`, `fast-linear`, `fast-rmsnorm`, `gated-group-rmsnorm`, `lm-head-topk`, `moe`, `gated-delta`, `attention-prep-grouped`, `mhc`, `ple`, `strata-moe`, `sinkhorn-mhc`, `gdn-gates-sfpu`), published as `Xylolabs/<project>-Tenstorrent-Tensix` |
 
-## Setup
+## Quickstart (for agents)
 
-Requires Linux x86_64 (glibc 2.34+), Python 3.10 or 3.12, `torch`, `ttnn==0.83.0`, SFPI 7.96.0 unpacked under `ttnn/runtime/`, and either a Tenstorrent card or [ttsim](https://github.com/tenstorrent/ttsim) v1.16.0.
+The kernels need TT-NN `ttnn==0.83.0` (tt-metal v0.83.0), SFPI 7.96.0 and, without a card, ttsim v1.16.0. Prerequisites:
 
 ```sh
-./scripts/install.sh            # Python 3.12 venv + ttnn 0.83.0 + SFPI 7.96.0 for hardware hosts
-./scripts/install.sh --ttsim    # also installs Blackhole ttsim + .ttsim/env.sh (no card required)
+uname -sm                     # Linux x86_64 (ttnn 0.83.0 ships no other wheels)
+ldd --version | head -1       # glibc 2.34 or newer
+uv --version                  # uv 0.9.8 (tested); without uv, scripts/install.sh uses python3.12 -m venv
+python3.12 --version          # Python 3.12.x
+df -Pk . | awk 'NR==2 {print ($4 >= 8388608) ? "disk-ok" : "need 8 GiB"}'   # disk-ok
+cat /sys/module/tenstorrent/version                           # needs the device: TT-KMD version, e.g. 2.12.0
+cat '/sys/class/tenstorrent/tenstorrent!0/tt_fw_bundle_ver'   # needs the device: firmware bundle, e.g. 19.15.0.0
 ```
 
-For manual setup details, see [RUNNING.md](RUNNING.md).
+Install a host-only environment from `main` (tag v0.1.3 predates `scripts/install.sh` and `--host-only`). It has no ttnn and opens no device:
+
+```sh
+git clone https://github.com/XylolabsInc/tensix-kernels.git && cd tensix-kernels
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+uv pip install --python .venv/bin/python pytest==9.2.0 numpy==2.5.5
+```
+
+Smoke test without a device: the host guard tests import every package against a stand-in ttnn (`conftest.py`) and check the argument and cache guards that run before any device call.
+
+```sh
+.venv/bin/python -m pytest -q -p no:cacheprovider --host-only tests/test_host_guards.py 2>&1 | tail -n 1 | sed 's/ in .*//'
+# expected: 65 passed
+```
+
+Needs the device (or ttsim). These steps install and import ttnn:
+
+```sh
+./scripts/install.sh            # .venv: Python 3.12, torch 2.15.0 (CPU), ttnn 0.83.0, pytest, SFPI 7.96.0
+source .venv/bin/activate
+python -c "import importlib.metadata as m; print(m.version('ttnn'))"   # 0.83.0
+python -s dense_reader/tests/test_dense_reader.py
+```
+
+Without a card, use Blackhole ttsim:
+
+```sh
+./scripts/install.sh --ttsim    # .ttsim/: venv, ttnn 0.83.0, torch 2.15.0, ttsim v1.16.0, SFPI 7.96.0, env.sh
+source .ttsim/env.sh
+python -s dense_reader/tests/test_dense_reader.py
+```
+
+`--ttsim` builds its venv with `python3.12 -m venv`; if a uv-managed CPython 3.12 comes first on `PATH`, give `PYTHON=/usr/bin/python3.12`. One process holds device 0 at a time; check for other holders with `tt-smi` before running on a card. The full suites are under [Tests](#tests), and the rules for changing a kernel are in [AGENTS.md](AGENTS.md).
+
+Common failures:
+
+- `AttributeError: module 'torch._C' has no attribute '_dlpack_exchange_api'` → another torch is on `LD_LIBRARY_PATH` or `PYTHONPATH`; `unset LD_LIBRARY_PATH PYTHONPATH`.
+- `OSError: [Errno 39] Directory not empty: '.../bfp8_cache.old'` → `TMPDIR` is on NFS; point it at a local disk.
+- `install.sh: ttnn 0.83.0 ships wheels for Linux x86_64 only.` → install on a Linux x86_64 host.
+- `Missing python3.12 (or install uv).` → install uv or Python 3.12.
+- `run_checks.sh: failed: ...` → rerun each named check alone (`python -s <package>/tests/test_<name>.py`) for its full output.
+
+Outputs:
+
+- `.venv/`: the environment from `scripts/install.sh`, with SFPI in `.venv/lib/python3.12/site-packages/ttnn/runtime/sfpi/`.
+- `.ttsim/`: `venv/`, `sim/` (`libttsim_bh.so`, `soc_descriptor.yaml`), `env.sh`, and tt-metal's and TT-NN's caches (`cache/`) and temporary files (`tmp/`).
+- `generated/` in the working directory: tt-metal's logs (`WORKDIR=...` moves them for `run_checks.sh`).
+- `gated_delta/logs/`: the output of each `gated_delta/run_tests.sh` run.
+
+### Slow start (for humans)
+
+tensix-kernels holds device kernels for LLM inference on Tenstorrent chips: decode matmuls, top-k heads, MoE, attention prep and linear attention. Python launches them through `ttnn.generic_op`, and tt-metal compiles each one at its first call, so nothing is built ahead of time.
+
+1. `scripts/install.sh` builds `.venv` with ttnn 0.83.0, a CPU build of torch 2.15.0, pytest, and SFPI 7.96.0 (the kernel compiler, which the ttnn wheel leaves out).
+2. With no card, `scripts/install.sh --ttsim` puts Tenstorrent's simulator and an `env.sh` to source in `.ttsim/`.
+3. Each package's test compares its kernels against float64 references or bit for bit; `scripts/run_checks.sh` runs them all.
+
+[RUNNING.md](RUNNING.md) gives each step by hand, and each package's README gives its API, formats and test.
 
 ## Usage
 
@@ -80,26 +143,6 @@ pytest -s .                  # package suites and host guard tests
 scripts/run_checks.sh        # package suites plus seven examples (RUNNING.md)
 gated_delta/run_tests.sh     # gated_delta checks and four examples (gated_delta/README.md)
 ```
-
-## Quickstart for Agents
-
-Non-interactive simulator setup and kernel verification loop (no Tenstorrent card required; see [AGENTS.md](AGENTS.md)):
-
-```sh
-# 1. Provision Python 3.12 + ttnn 0.83.0 + SFPI 7.96.0 + Blackhole ttsim
-./scripts/install.sh --ttsim
-source .ttsim/env.sh
-
-# 2. Fast targeted package test or full suite
-python -s dense_reader/tests/test_dense_reader.py
-scripts/run_checks.sh
-
-# 3. Host-only guard tests (no device required)
-pytest -s tests/
-```
-
-- Run the affected package's `tests/test_*.py` script (and `gated_delta/run_tests.sh` when editing `gated_delta/`) on `ttsim` before touching hardware.
-- Only one process may hold device 0 at a time; check active holders (`tt-smi`) before running on silicon.
 
 ## License
 
