@@ -12,6 +12,8 @@ or a module attribute.
 """
 
 import math
+from contextlib import contextmanager
+from contextvars import ContextVar
 from fractions import Fraction
 
 import ttnn
@@ -151,9 +153,36 @@ def split_arg(split, share=0.5):
     return (P << 24) | mask
 
 
+_decode_span = ContextVar("decode_span", default=None)
+
+
+@contextmanager
+def decode_l1(available):
+    """Bind the model's per-worker L1 span after reserving its decode activations.
+
+    Use the same span for warmup and capture on one mesh. Keep each op's CB
+    margin and fit checks. Exiting restores live planning for prompt batches.
+    """
+    if type(available) is not int or available <= 0:
+        raise ValueError("decode_l1 requires a positive byte count")
+    token = _decode_span.set(available)
+    try:
+        yield
+    finally:
+        _decode_span.reset(token)
+
+
+def decode_span():
+    """Bytes below the decode allocations, or None outside a planned step."""
+    return _decode_span.get()
+
+
 def l1_free(device):
     """Bytes of L1 a core's circular buffers may take now: the largest free L1 span per bank (L1 tensors are
     allocated from the top), or None where the allocator does not say."""
+    span = decode_span()
+    if span is not None:
+        return span
     try:
         return ttnn.get_memory_view(device, ttnn.BufferType.L1).largest_contiguous_bytes_free_per_bank
     except (AttributeError, RuntimeError):

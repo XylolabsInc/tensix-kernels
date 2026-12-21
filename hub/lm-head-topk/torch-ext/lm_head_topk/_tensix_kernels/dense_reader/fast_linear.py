@@ -975,8 +975,12 @@ def matmul(
             if tuple(int(d) for d in y.shape) != (1, 1, m_rows, n_out):
                 raise ValueError(f"fast_linear: out shape {tuple(y.shape)} != (1, 1, {m_rows}, {n_out})")
 
-    # Query live L1 allocator view only for multi-tile prefill; decode uses static budget.
-    l1_limit = _l1_limit(device, launch=True) if mt_all >= 2 else None
+    # None asks _choose_config to query the allocator, including on a cache hit.
+    span = dev_mod.decode_span()
+    if span is not None:
+        l1_limit = min(MAX_CB_BYTES, max(0, span - L1_MARGIN))
+    else:
+        l1_limit = _l1_limit(device, launch=mt_all >= 2)
     if (
         mt_all >= 2
         and packed["kt"] >= 2

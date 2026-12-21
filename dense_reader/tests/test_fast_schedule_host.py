@@ -423,3 +423,39 @@ def test_decode_preload_spreads_only_when_needed(host):
     program, slots = host.calls[0]
     assert len(slots) == 8 * 7
     _audit(program, slots, p, host.free)
+
+
+@pytest.mark.parametrize("rows", [1, 32])
+def test_planned_decode_uses_the_same_tiles_without_allocator_reads(host, monkeypatch, rows):
+    p = _metadata(host, ttnn.bfloat8_b, 2048, 3072, 4, False)
+    reference = _launch(host, rows, p, out32=True)
+    baseline = host.calls[0][1]
+
+    def forbid(*args):
+        pytest.fail("queried the allocator during decode")
+
+    rng = np.random.default_rng(10)
+    # Check complete, ordered tile products, including accumulation tails.
+    x = rng.integers(-8, 8, size=(rows, p["kt"]))
+    w = rng.integers(-8, 8, size=(p["kt"], p["nt_out"]))
+    with monkeypatch.context() as mp:
+        mp.setattr(fl.ttnn, "get_memory_view", forbid)
+        for addr in (0x2000, 0x3000):
+            with fl.dev_mod.decode_l1(host.free):
+                assert fl.dev_mod.l1_free(host) == host.free
+                assert _launch(host, rows, p, addr=addr, out32=True) is reference
+                prog, slots = host.calls[0]
+                _audit(prog, slots, p, host.free)
+                assert [s[1:6] for s in slots] == [s[1:6] for s in baseline]
+                y = np.zeros((rows, p["nt_out"]), dtype=np.int64)
+                for _, _, col, width, *_ in slots:
+                    y[:, col : col + width] += x @ w[:, col : col + width]
+                np.testing.assert_array_equal(y, x @ w)
+                with pytest.raises(ValueError, match="L1 overflow"), fl.dev_mod.decode_l1(fl.L1_MARGIN):
+                    _launch(host, rows, p)
+                assert fl.dev_mod.decode_span() == host.free
+        assert fl.dev_mod.decode_span() is None
+    host.free = 500_000
+    assert fl.dev_mod.l1_free(host) == host.free
+    with pytest.raises(ValueError, match="positive"), fl.dev_mod.decode_l1(0):
+        pytest.fail("invalid span accepted")
