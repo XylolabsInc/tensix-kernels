@@ -42,7 +42,7 @@ FB = 4096
 S1_CB = {
     "q": 0, "k": 1, "v": 2, "m0": 3, "l0": 4, "mask": 5, "one": 6,
     "meta": 8, "scr": 9,
-    "s": 10, "m_cur": 11, "m_a": 12, "m_b": 13, "alpha": 14, "p": 15,
+    "s": 10, "m_cur": 11, "m_a": 12, "m_b": 13, "p": 15,
     "out": 16,
     "l_a": 18, "l_b": 19, "acc_a": 20, "acc_b": 21, "inv_l": 23,
     "wscr": 24, "m_fpu": 26, "alpha_fpu": 27,
@@ -246,7 +246,6 @@ def paged_sdpa_sink_decode(
             (S1_CB["m_cur"], 1, ttnn.float32),
             (S1_CB["m_a"], 1, ttnn.float32),
             (S1_CB["m_b"], 1, ttnn.float32),
-            (S1_CB["alpha"], 1, ttnn.float32),
             (S1_CB["p"], 1, ttnn.float32),
             (S1_CB["l_a"], 1, ttnn.float32),
             (S1_CB["l_b"], 1, ttnn.float32),
@@ -283,7 +282,7 @@ def paged_sdpa_sink_decode(
             w_rta[c.x][c.y] = [o1_a, i // splits, i % splits]
 
         utd1 = [ttnn.UnpackToDestMode.Default] * 64
-        for name in ("m0", "l0", "mask", "m_cur", "m_a", "m_b", "alpha", "l_a", "l_b", "acc_a", "acc_b"):
+        for name in ("m0", "l0", "mask", "m_cur", "m_a", "m_b", "l_a", "l_b", "acc_a", "acc_b"):
             utd1[S1_CB[name]] = ttnn.UnpackToDestMode.UnpackToDestFp32
 
         k_r1 = ttnn.KernelDescriptor(

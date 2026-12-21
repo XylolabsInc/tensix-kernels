@@ -14,7 +14,7 @@
 
 constexpr uint32_t cb_q = 0, cb_k = 1, cb_v = 2, cb_m0 = 3, cb_l0 = 4, cb_mask = 5, cb_one = 6;
 constexpr uint32_t cb_meta = 8;
-constexpr uint32_t cb_s = 10, cb_m_cur = 11, cb_m_a = 12, cb_m_b = 13, cb_alpha = 14, cb_p = 15;
+constexpr uint32_t cb_s = 10, cb_m_cur = 11, cb_m_a = 12, cb_m_b = 13, cb_p = 15;
 constexpr uint32_t cb_out = 16;
 constexpr uint32_t cb_l_a = 18, cb_l_b = 19, cb_acc_a = 20, cb_acc_b = 21, cb_inv_l = 23;
 constexpr uint32_t cb_m_fpu = 26, cb_alpha_fpu = 27;
@@ -189,7 +189,6 @@ void kernel_main() {
         cb_wait_front(cb_m_cur, 1);
         cb_reserve_back(nxt_m, 1);
         cb_reserve_back(cb_m_fpu, 1);
-        cb_reserve_back(cb_alpha, 1);
         cb_reserve_back(cb_alpha_fpu, 1);
         tile_regs_acquire();
         load_fp32(cur_m, 0, 0);
@@ -204,12 +203,10 @@ void kernel_main() {
         tile_regs_wait();
         pack_tile(2, nxt_m);
         pack_tile(2, cb_m_fpu);
-        pack_tile(3, cb_alpha);
         pack_tile(3, cb_alpha_fpu);
         tile_regs_release();
         cb_push_back(nxt_m, 1);
         cb_push_back(cb_m_fpu, 1);
-        cb_push_back(cb_alpha, 1);
         cb_push_back(cb_alpha_fpu, 1);
         cb_pop_front(cur_m, 1);
         cb_pop_front(cb_m_cur, 1);
@@ -231,17 +228,20 @@ void kernel_main() {
         cb_pop_front(cb_s, 1);
         cb_pop_front(cb_m_fpu, 1);
 
-        // 5. l_new = P @ ones + l_prev * alpha (fused in-Dst)
+        // 5. l_new = P @ ones + l_prev * alpha (fused in-Dst). alpha comes through the same
+        //    broadcast as in step 6, so l and the numerator are rescaled by the same value.
         cb_wait_front(cb_p, 1);
         cb_wait_front(cur_l, 1);
-        cb_wait_front(cb_alpha, 1);
+        cb_wait_front(cb_alpha_fpu, 1);
         cb_reserve_back(nxt_l, 1);
+        tile_regs_acquire();
+        reconfig_data_format(cb_one, cb_alpha_fpu);
+        mul_bcast_cols_init(cb_one, cb_alpha_fpu);
+        mul_tiles_bcast_cols(cb_one, cb_alpha_fpu, 0, 0, 2);
         reconfig_data_format(cb_one, cb_p);
         matmul_init(cb_p, cb_one, 0);
-        tile_regs_acquire();
         matmul_tiles(cb_p, cb_one, 0, 0, 0);
         load_fp32(cur_l, 0, 1);
-        load_fp32(cb_alpha, 0, 2);
         mul_binary_tile_init();
         mul_binary_tile(1, 2, 1);
         add_binary_tile_init();
@@ -252,7 +252,6 @@ void kernel_main() {
         tile_regs_release();
         cb_push_back(nxt_l, 1);
         cb_pop_front(cur_l, 1);
-        cb_pop_front(cb_alpha, 1);
 
         // 6. acc_new = (bi == 0 ? 0 : acc_prev * alpha) + P @ V (fused in-Dst, batched up to 4 tiles)
         cb_wait_front(cb_v, D_T);

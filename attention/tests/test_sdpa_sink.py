@@ -285,3 +285,45 @@ def test_sdpa_sink_three_independent_pages(device):
         ttnn.deallocate(out)
     for t in (q, k, v, pos, table):
         ttnn.deallocate(t)
+
+
+@pytest.mark.skipif(
+    os.environ.get("TENSIX_RUN_SILICON", "0") != "1",
+    reason="silicon test (set TENSIX_RUN_SILICON=1 on a TT host)",
+)
+@pytest.mark.parametrize("splits", [1, 8])
+def test_sdpa_sink_rising_max_keeps_unit_mass(device, splits):
+    """Scores rise with position, so the running max grows in every block. With V = 1 the output is
+    a convex combination of ones and must stay 1; a rescale factor that differs between the numerator
+    and l drifts it once per block."""
+    import ttnn
+
+    blocks, H, D = 128, 8, 64
+    t = blocks * 32
+    c = (0.5 * torch.arange(t, dtype=torch.float64) / t).to(torch.bfloat16)
+    k_rows = c.reshape(t, 1).expand(t, D)
+    k_paged = k_rows.reshape(blocks, 1, 32, D).contiguous()
+    v_paged = torch.ones(blocks, 1, 32, D, dtype=torch.bfloat16)
+
+    def upload(host, tiled=True):
+        return ttnn.from_torch(
+            host,
+            device=device,
+            dtype=ttnn.bfloat16 if tiled else ttnn.int32,
+            layout=ttnn.TILE_LAYOUT if tiled else ttnn.ROW_MAJOR_LAYOUT,
+            memory_config=ttnn.DRAM_MEMORY_CONFIG,
+        )
+
+    q = upload(torch.ones(1, 1, H, D, dtype=torch.bfloat16))
+    k = upload(k_paged)
+    v = upload(v_paged)
+    pos = upload(torch.tensor([t - 1], dtype=torch.int32), False)
+    table = upload(torch.arange(blocks, dtype=torch.int32).reshape(1, blocks), False)
+    out = sdpa_sink.paged_sdpa_sink_decode(
+        q, k, v, pos, table, heads=H, kv_heads=1, head_dim=D, scale=1.0 / math.sqrt(D), splits=splits
+    )
+    got = ttnn.to_torch(out).float().reshape(H, D)
+    err = (got - 1.0).abs().max().item()
+    assert err <= 2.0**-7, f"splits={splits}: max |out - 1| = {err} (mean {got.mean().item()})"
+    for x in (out, q, k, v, pos, table):
+        ttnn.deallocate(x)

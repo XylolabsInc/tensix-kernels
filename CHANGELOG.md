@@ -10,6 +10,9 @@
 
 ### Fixed
 
+- `attention/sdpa_sink`: stage 1 now rescales the running denominator `l` with the same broadcast alpha as the
+  numerator. `l` used the FP32 alpha while the numerator used its TF32 broadcast, so outputs drifted low each time the
+  running max rose: 1.6 % at 4,096 tokens with one split and steadily rising scores, on a Blackhole p300c.
 - `hub/sync.py`, `hub/upload.py`: disabled bytecode emission (`PYTHONDONTWRITEBYTECODE=1`), excluded and pruned `__pycache__` / `*.pyc` artifacts during sync and staging, and enforced `ignore_patterns` plus remote tree checks on Hub uploads.
 
 ### Added
