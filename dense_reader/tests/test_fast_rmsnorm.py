@@ -103,6 +103,42 @@ def test_add_rms_norm_scalar_and_round(device):
             ttnn.deallocate(t)
 
 
+def test_dram_out_written_and_l1_untouched(device):
+    """out= DRAM tensors (with the default L1 memory_config) must be written in DRAM; an L1 sentinel stays intact."""
+    g = torch.Generator().manual_seed(37)
+    eps = 1e-6
+    for k in (2048, 5120):
+        x = torch.randn(1, 1, 1, k, generator=g).to(torch.bfloat16)
+        w = torch.randn(k, generator=g).to(torch.bfloat16)
+        ref = _ref_rmsnorm(x, w, eps).to(torch.bfloat16)
+        pattern = torch.full((1, 1, 32, 4096), 7.0, dtype=torch.bfloat16)
+
+        sentinel = ttnn.as_tensor(
+            pattern, dtype=ttnn.bfloat16, layout=ttnn.TILE_LAYOUT, device=device, memory_config=ttnn.L1_MEMORY_CONFIG
+        )
+        tx = ttnn.as_tensor(
+            x, dtype=ttnn.bfloat16, layout=ttnn.TILE_LAYOUT, device=device, memory_config=ttnn.L1_MEMORY_CONFIG
+        )
+        tw = _norm_weight(device, w)
+        out = ttnn.as_tensor(
+            torch.full((1, 1, 1, k), 7.0, dtype=torch.bfloat16),
+            dtype=ttnn.bfloat16,
+            layout=ttnn.TILE_LAYOUT,
+            device=device,
+            memory_config=ttnn.DRAM_MEMORY_CONFIG,
+        )
+        got_t = fr.rms_norm(tx, tw, eps, out=out)
+        check(f"dram out= k={k}", ttnn.to_torch(out).float()[0, 0, 0, :k], ref.float()[0, 0, 0], rel=1e-2, pcc=0.9999)
+        assert got_t.memory_config().buffer_type == ttnn.BufferType.DRAM
+        assert torch.equal(ttnn.to_torch(sentinel), pattern), f"k={k}: L1 sentinel changed"
+        y = fr.rms_norm(tx, tw, eps, memory_config=ttnn.DRAM_MEMORY_CONFIG)
+        assert y.memory_config().buffer_type == ttnn.BufferType.DRAM
+        check(f"dram memory_config k={k}", ttnn.to_torch(y).float()[0, 0, 0, :k], ref.float()[0, 0, 0], rel=1e-2, pcc=0.9999)
+        assert torch.equal(ttnn.to_torch(sentinel), pattern), f"k={k}: L1 sentinel changed"
+        for t in (sentinel, tx, tw, out, y):
+            ttnn.deallocate(t)
+
+
 def _pack_dense_bf16(x_1k):
     """Pack [1, 1, 1, K] BF16 vector into dense [1, 1, 32, NP*32] BF16 tensor (row r of tile p = tile p*32+r)."""
     k = x_1k.shape[-1]
