@@ -904,13 +904,15 @@ def union(ids, E):
 _PROGRAMS = {}
 
 
-def _cbs(device, cores, specs, what):
-    """Circular buffers [(index, dtype, page, pages)] as descriptors, after a check that they fit the L1 free on the
-    device (less L1_MARGIN)."""
-    total = sum(page * pages for _, _, page, pages in specs)
+def _check_cbs(device, total, what):
     free = dev.l1_free(device)
     if free is not None and total > free - L1_MARGIN:
         raise RuntimeError(f"moe8 {what}: {total} B of circular buffers a core, {free} B of L1 free")
+
+
+def _cbs(device, cores, specs, what):
+    """Build descriptors for the circular buffers that fit below the L1 margin."""
+    _check_cbs(device, sum(page * pages for _, _, page, pages in specs), what)
     return [
         ttnn.CBDescriptor(
             total_size=page * pages,
@@ -1454,8 +1456,12 @@ def route(
         assert shared.dtype == ttnn.bfloat16 and shared.layout == ttnn.TILE_LAYOUT, shared.dtype
     b = bias if sig else logits
     gt = shared if shared is not None else w
+    device = logits.device()
+    stride = logits.padded_shape[-1] // TILE
     key = (
         "route",
+        dev.cache_device_id(device),
+        stride,
         R,
         E,
         k,
@@ -1475,10 +1481,9 @@ def route(
         tg,
     )
     addrs = [logits.buffer_address(), ids.buffer_address(), w.buffer_address(), b.buffer_address(), gt.buffer_address()]
-    prog = _PROGRAMS.get(key)
+    cached = _PROGRAMS.get(key)
     core = ttnn.CoreCoord(0, 0)
-    if prog is None:
-        device = logits.device()
+    if cached is None:
         cores = ttnn.CoreRangeSet([ttnn.CoreRange(core, core)])
         bf = ttnn.bfloat16
         specs = [
@@ -1492,7 +1497,7 @@ def route(
         cbs = _cbs(device, cores, specs, "route")
         # (WT: the logits' width in tiles; the kernel's run of row tiles is tile 0 alone here)
         ct = [E, k, R, int(ids32), kcode, int(shared is not None), flags, scale_q30, int(slot or 0), ng, tg]
-        ct.append(logits.padded_shape[-1] // TILE)
+        ct.append(stride)
         for t in (logits, ids, w, b, gt):
             ct.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())
         rt = ttnn.RuntimeArgs()
@@ -1502,8 +1507,10 @@ def route(
             semaphores=[],
             cbs=cbs,
         )
-        _PROGRAMS[key] = prog
+        _PROGRAMS[key] = prog, sum(page * pages for _, _, page, pages in specs)
     else:
+        prog, needed = cached
+        _check_cbs(device, needed, "route")
         rt = prog.kernels[0].runtime_args
         for i, v in enumerate(addrs):
             rt[core.x][core.y][i] = v

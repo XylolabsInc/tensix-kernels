@@ -1308,3 +1308,38 @@ def test_sink_program_cache_rebinds_addresses_and_rechecks_l1(load):
             run(100, mc)
     assert len(sdpa._S1_PROGS) == 1 and len(sdpa._S2_PROGS) == 2
     assert tt.generic_op.call_count == 8
+
+
+def test_route_program_tracks_device_stride_and_l1_limit(load):
+    from collections import defaultdict
+
+    m = load("moe.moe8")
+    tt = m.ttnn
+    tt.CoreCoord.side_effect = lambda x, y: SimpleNamespace(x=x, y=y)
+    tt.RuntimeArgs.side_effect = lambda: defaultdict(dict)
+    tt.ProgramDescriptor.side_effect = tt.KernelDescriptor.side_effect = SimpleNamespace
+    ids = tensor(tt, (1, 1, 1, 4), tt.uint16, tt.TILE_LAYOUT)
+    w = tensor(tt, ids.shape, tt.bfloat16, tt.TILE_LAYOUT)
+    a, b = object(), object()
+
+    def route(device, width, addr, limit=600000):
+        logits = tensor(tt, (1, 1, 1, 64), tt.float32, tt.TILE_LAYOUT)
+        logits.memory_config = lambda: tt.L1_MEMORY_CONFIG
+        logits.padded_shape = (1, 1, 32, width)
+        logits.device = lambda: device
+        logits.buffer_address = lambda: addr
+        with m.dev.decode_l1(limit):
+            assert m.route(logits, ids, w, 4) is w
+        return tt.generic_op.call_args.args[1]
+
+    first = route(a, 64, 0x1000)
+    assert route(a, 64, 0x2000) is first
+    assert first.kernels[0].runtime_args[0][0][0] == 0x2000
+    padded = route(a, 96, 0x3000)
+    assert padded is not first
+    assert first.kernels[0].compile_time_args[11] == 2
+    assert padded.kernels[0].compile_time_args[11] == 3
+    assert route(b, 64, 0x1000) is not first
+    with pytest.raises(RuntimeError, match="moe8 route"):
+        route(a, 64, 0x4000, 1)
+    assert tt.generic_op.call_count == 4
