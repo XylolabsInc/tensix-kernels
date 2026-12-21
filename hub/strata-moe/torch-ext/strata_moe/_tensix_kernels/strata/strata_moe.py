@@ -1541,10 +1541,14 @@ def pack_layer_from_bfp4_store(
         def _pad_w(arr, w):
             if arr.shape[1] == banks * w:
                 return arr
-            out = np.zeros((arr.shape[0], banks * w), dtype=np.uint8)
+            r_rows = arr.shape[0]
             old_w = arr.shape[1] // banks
-            out.reshape(arr.shape[0], banks, w)[:, :, :old_w] = arr.reshape(arr.shape[0], banks, old_w)
-            return out
+            src_b = arr.reshape(r_rows, banks, old_w).transpose(1, 0, 2).reshape(banks, r_rows * old_w)
+            dst_b = np.zeros((banks, r_rows * w), dtype=np.uint8)
+            dst_b[:, : r_rows * old_w] = src_b
+            return np.ascontiguousarray(
+                dst_b.reshape(banks, r_rows, w).transpose(1, 0, 2).reshape(r_rows, banks * w)
+            )
         gu_stack = np.stack([_pad_w(x[0], gu_wrow) for x in ranks], axis=0)
         gum_stack = np.stack([x[1] for x in ranks], axis=0)
         dn_stack = np.stack([_pad_w(x[2], dn_wrow) for x in ranks], axis=0)
@@ -2047,10 +2051,14 @@ def pack_layer_from_mixed_store(
         def _pad_w(arr, w):
             if arr.shape[1] == banks * w:
                 return arr
-            out = np.zeros((arr.shape[0], banks * w), dtype=np.uint8)
+            r_rows = arr.shape[0]
             old_w = arr.shape[1] // banks
-            out.reshape(arr.shape[0], banks, w)[:, :, :old_w] = arr.reshape(arr.shape[0], banks, old_w)
-            return out
+            src_b = arr.reshape(r_rows, banks, old_w).transpose(1, 0, 2).reshape(banks, r_rows * old_w)
+            dst_b = np.zeros((banks, r_rows * w), dtype=np.uint8)
+            dst_b[:, : r_rows * old_w] = src_b
+            return np.ascontiguousarray(
+                dst_b.reshape(banks, r_rows, w).transpose(1, 0, 2).reshape(r_rows, banks * w)
+            )
         gu_stack = np.stack([_pad_w(x[0], gu_wrow) for x in ranks], axis=0)
         gum_stack = np.stack([x[1] for x in ranks], axis=0)
         dn_stack = np.stack([_pad_w(x[2], dn_wrow) for x in ranks], axis=0)
