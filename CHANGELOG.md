@@ -1,22 +1,16 @@
 # Changelog
 
-## Unreleased
-
-### Changed
-
-- `hub/`: each Kernel Hub repository now ends in `-Tenstorrent-Tensix` (`Xylolabs/moe` is now
-  `Xylolabs/moe-Tenstorrent-Tensix`, and the same for the other 12 projects), and `hub/upload.py` reads the repository
-  id from the project's `build.toml`. The Hub redirects the old ids.
-
-### Fixed
-
-- `attention/sdpa_sink`: stage 1 now rescales the running denominator `l` with the same broadcast alpha as the
-  numerator. `l` used the FP32 alpha while the numerator used its TF32 broadcast, so outputs drifted low each time the
-  running max rose: 1.6 % at 4,096 tokens with one split and steadily rising scores, on a Blackhole p300c.
-- `hub/sync.py`, `hub/upload.py`: disabled bytecode emission (`PYTHONDONTWRITEBYTECODE=1`), excluded and pruned `__pycache__` / `*.pyc` artifacts during sync and staging, and enforced `ignore_patterns` plus remote tree checks on Hub uploads.
+## 0.2.0 (2026-12-22)
 
 ### Added
 
+- `scripts/install.sh` creates `.venv` with ttnn 0.83.0, a CPU build of torch 2.15.0, pytest and SFPI 7.96.0; `--ttsim`
+  sets up the simulator in `.ttsim/`.
+- `pytest --host-only` runs the guard and planner tests against a stand-in ttnn, with no device and no ttnn wheel.
+- `gated_delta`: `gdn_verify.prepare_folded_decode` packs a layer's decode coefficients before a trace capture, and
+  `common.device.decode_l1` holds one L1 budget across warmup and capture.
+- `moe/moe_relu2.py`: `clamp_limit` for the clamped squared ReLU, `relu(L * tanh(x / L))^2`, and `bfloat8_b` weights;
+  `moe_fast.down_fast` takes `ep_skip`.
 - `strata/`: added hardware-FPU 1-pass and 2-pass KDA recurrence (`bh_kda_fast.py`, `bh_kda_{1pass,step,gnorm}_*.cpp`), hardware-FPU 4x4 Sinkhorn reduction (`bh_sinkhorn_fpu_*.cpp`), fused 4-chip mHC injection (`mhc_inject_reduce4`), dual-NOC reduce-add-RMSNorm (`bh_rar_v2_*.cpp`, `bh_reduce_add_rmsnorm_*.cpp`, `reduce4`, `reduce_add_rmsnorm`, `reduce_add_rmsnorm_v2`), MLA Q/KV prep/pack (`bh_mla_prep_pack.cpp`), fused SFPU clamped SwiGLU (`bh_clamped_swiglu_*.cpp`), gated shared-expert add (`bh_gated_add.cpp`), per-chip vocabulary argmax (`bh_local_max16.cpp`), direct-logits group-limited router (`bh_group_router_logits.cpp`), fused shared-expert decode and `gu_ps` paired splitting in `strata_moe` / `strata_moe_prefill`, and updated `hub/{strata-moe,sinkhorn-mhc,gdn-gates-sfpu}`.
 - `dense_reader/fast_rmsnorm`, `moe/moe_fast`, `moe/kernels/moe_route.cpp`, `gated_delta/gdn_verify.py`, `lm_head_topk/{fast_head,head_pick}.py`: added two-RISC zero-modulo row-0 streaming in `fast_rmsnorm`, fused FP32 residual preload and weighted `down_bias` accumulation in `moe_fast.down_fast` (`moe_fast_dn_compute.cpp`), piecewise-linear sigmoid bounds in `moe_route.cpp`, one-head-per-core folded-convolution planning in `gated_delta`, multi-chip `1xN` mesh sharding in `FastDeviceHead` / `head_pick`, and symlink-safe `Path(__file__).parent` kernel path resolution.
 - `strata/`: added zero-semaphore Strata v1.2 mixed-precision MoE decode and batched prefill kernels (`strata_format.py`, `strata_moe.py`, `strata_moe_prefill.py`, `strata_fwht128.cpp`, `strata_moe_{gu,dn}*.cpp`, `bh_moe_{bucket,scatter}.cpp`), 4-stream Sinkhorn-Knopp mHC kernels (`bh_sinkhorn_mhc.py`, `bh_sinkhorn_mhc*.cpp`, `bh_glm53_mhc_{collapse,inject}.cpp`, `bh_sinkhorn_reduce_4x4.cpp`, `bh_mhc_*`), SFPU/BRISC GDN gates, KDA f-scale concat, group/softmax top-k routers (`bh_fast_aux.py`, `bh_group_router.py`), and 160-dim INT4/INT2 PLE gather (`ple_gather_160.py`).
@@ -121,10 +115,27 @@
 
 ### Changed
 
+- `hub/`: each Kernel Hub repository now ends in `-Tenstorrent-Tensix` (`Xylolabs/moe` is now
+  `Xylolabs/moe-Tenstorrent-Tensix`, and the same for the other 12 projects), and `hub/upload.py` reads the repository
+  id from the project's `build.toml`. The Hub redirects the old ids.
 - Pin tt-metal / ttnn to 0.83.0 and SFPI to 7.96.0 for the ttsim setup.
 
 ### Fixed
 
+- `attention/sdpa_sink`: the merge step adds every split's numerator, the running numerator stays in FP32, and a cached
+  program checks its buffers against the free L1 again.
+- `moe8.route`: cached programs are keyed by the device and the logits' row stride.
+- `moe8`: `bfloat8_b` packs use their own tile size in every reader and writer, and `down` skips the read on a core with no
+  columns.
+- `dense_reader/fast_rmsnorm`: the post-norm scalar applies after the residual add, and BF16 outputs are rounded.
+- `gated_delta/mamba2.py`: the lower clamp of dt comes from `time_step_limit` (0 when the config has none).
+  `time_step_min` was used before, which clamped small steps.
+- `strata/strata_moe.py`: padding of unequal expert shards keeps each DRAM bank's byte stream.
+- `hub/upload.py` finds Hugging Face's `kernels` package when a package's own `kernels/` directory is on `sys.path`.
+- `attention/sdpa_sink`: stage 1 now rescales the running denominator `l` with the same broadcast alpha as the
+  numerator. `l` used the FP32 alpha while the numerator used its TF32 broadcast, so outputs drifted low each time the
+  running max rose: 1.6 % at 4,096 tokens with one split and steadily rising scores, on a Blackhole p300c.
+- `hub/sync.py`, `hub/upload.py`: disabled bytecode emission (`PYTHONDONTWRITEBYTECODE=1`), excluded and pruned `__pycache__` / `*.pyc` artifacts during sync and staging, and enforced `ignore_patterns` plus remote tree checks on Hub uploads.
 - `attention/tests/test_attention.py` writes each case's inputs to the device before the trace capture and always ends
   the capture: on a Blackhole p300c chip (fast dispatch, where the trace check runs) the writes inside the capture
   stopped it ("Writes are not supported during trace capture") and the unended capture failed every later case, 13
