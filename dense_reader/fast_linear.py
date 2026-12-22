@@ -147,11 +147,20 @@ def _pack_tiles_nk(w_nk, dtype):
     return out
 
 
+def _check_tiles(name, tiles, shape):
+    if tiles.dtype != torch.uint8 or tuple(tiles.shape) != shape:
+        raise ValueError(
+            f"fast_linear: {name} must be uint8 [KT, NT, tile bytes] {shape}, got {tiles.dtype} {tuple(tiles.shape)}"
+        )
+
+
 def pack_weight(
     device,
     w,
     dtype,
     *,
+    tiles=None,
+    glu_tiles=None,
     sbw=None,
     banks=None,
     max_banks=None,
@@ -164,6 +173,10 @@ def pack_weight(
 
     With glu_up provided, gate and up output tiles are interleaved as [g0, u0, g1, u1, ...] so
     each subblock holds sbw // 2 complete (gate, up) pairs in one contiguous DRAM stream.
+
+    tiles (and glu_tiles, for glu_up) are w's dtype tiles, uint8 [KT, NT, tile bytes], as an export
+    stores them and _pack_tiles_nk makes them. They are then only put in bank order: w is not packed
+    again, and the caller vouches that they hold w's values. One chip only.
     """
     if dtype not in TILE_BYTES:
         raise ValueError(f"fast_linear: unsupported dtype {dtype!r}")
@@ -211,6 +224,16 @@ def pack_weight(
     if glu and sbw % 2 != 0:
         raise ValueError(f"fast_linear: GLU requires even sbw, got {sbw!r}")
 
+    if tiles is not None or glu_tiles is not None:
+        if n_chips > 1:
+            raise ValueError("fast_linear: tiles are supported on one chip only")
+        if tiles is None or (glu_tiles is None) is glu:
+            raise ValueError("fast_linear: a GLU weight needs both tiles and glu_tiles, any other weight tiles alone")
+        _check_tiles("tiles", tiles, (kt, nt_out, tb))
+        if glu:
+            _check_tiles("glu_tiles", glu_tiles, (kt, nt_out, tb))
+            tiles = torch.stack((tiles, glu_tiles), dim=2).reshape(kt, nt_real, tb)
+
     bank_nt_min = math.ceil(nt_real / banks)
     bank_nsb = max(1, math.ceil(bank_nt_min / sbw))
     bank_nt = bank_nsb * sbw
@@ -227,6 +250,12 @@ def pack_weight(
             t0 = bank_t0[b]
             nv = bank_valid[b]
             if nv == 0:
+                continue
+            if tiles is not None:
+                own = tiles[:, t0 : t0 + nv]
+                if nv < bank_nt:  # the last bank's padding tiles are zero, as packing zeros gives
+                    own = torch.nn.functional.pad(own, (0, 0, 0, bank_nt - nv))
+                data[b] = own.reshape(kt, bank_nsb, sbw, tb).permute(1, 0, 2, 3).reshape(-1)
                 continue
             sub = torch.zeros((bank_nt * TILE, k_local), dtype=src_dt)
             if glu:
@@ -247,10 +276,10 @@ def pack_weight(
                 r0 = t0 * TILE
                 r1 = min(n_local, (t0 + nv) * TILE)
                 sub[: r1 - r0] = w_sl[r0:r1]
-            tiles = _pack_tiles_nk(sub, dtype)
-            sb_tiles = tiles.reshape(kt, bank_nsb, sbw, tb).permute(1, 0, 2, 3).contiguous()
+            packed = _pack_tiles_nk(sub, dtype)
+            sb_tiles = packed.reshape(kt, bank_nsb, sbw, tb).permute(1, 0, 2, 3).contiguous()
             data[b] = sb_tiles.reshape(-1)
-            del sub, tiles, sb_tiles
+            del sub, packed, sb_tiles
         rows_ = shard_bytes // 64
         t_ = data.reshape(banks, rows_, 64).permute(1, 0, 2).contiguous().reshape(rows_, banks * 64)
         del data

@@ -212,3 +212,42 @@ def test_sbw1_allowed_for_narrow_non_glu_and_rejected_for_glu():
     src = inspect.getsource(fast_linear.pack_weight)
     assert "sbw not in (1, 2, 4)" in src
     assert "elif nt_real <= banks:" in src
+
+
+def _sent(monkeypatch, *args, **kw):
+    """The bytes pack_weight uploads on a device with 8 banks."""
+    sent = []
+    monkeypatch.setattr(fl.dev_mod, "resolve_banks", lambda *_a: 8)
+    monkeypatch.setattr(fl.dev_mod, "bank_grid", lambda _b: None)
+    monkeypatch.setattr(fl.ttnn, "ShardSpec", lambda *_a: None)
+    monkeypatch.setattr(fl.ttnn, "MemoryConfig", lambda *_a: None)
+    monkeypatch.setattr(fl.ttnn, "from_torch", lambda t, **_kw: sent.append(t.clone()))
+    meta = fl.pack_weight(None, *args, **kw)
+    return sent[0], {k: v for k, v in meta.items() if k != "w"}
+
+
+@pytest.mark.parametrize("dtype", ["bfloat4_b", "bfloat8_b", "bfloat16"])
+@pytest.mark.parametrize("n_out", [32, 96, 736, 1024])
+@pytest.mark.parametrize("glu", [False, True])
+def test_pack_weight_from_tiles_gives_the_same_bytes(monkeypatch, dtype, n_out, glu):
+    torch.manual_seed(3)
+    dt = getattr(ttnn, dtype)
+    w, up = ((torch.randn(n_out, 256) * 0.3).to(torch.bfloat16) for _ in range(2))
+    kw = {"glu_up": up} if glu else {}
+    tiles = {"tiles": fl._pack_tiles_nk(w, dt), **({"glu_tiles": fl._pack_tiles_nk(up, dt)} if glu else {})}
+    want = _sent(monkeypatch, w, dt, **kw)
+    monkeypatch.setattr(fl, "_pack_tiles_nk", lambda *_a: pytest.fail("packed again"))
+    got = _sent(monkeypatch, w, dt, **kw, **tiles)
+    assert torch.equal(got[0], want[0]) and want[0].any() and got[1] == want[1]
+
+
+def test_pack_weight_refuses_tiles_that_do_not_fit(monkeypatch):
+    w = torch.ones(64, 96, dtype=torch.bfloat16)
+    good = fl._pack_tiles_nk(w, ttnn.bfloat4_b)
+    for bad in (good.transpose(0, 1), good[:, :1], good.to(torch.int16), fl._pack_tiles_nk(w, ttnn.bfloat8_b)):
+        with pytest.raises(ValueError, match="tiles"):
+            _sent(monkeypatch, w, ttnn.bfloat4_b, tiles=bad)
+    with pytest.raises(ValueError, match="glu_tiles"):
+        _sent(monkeypatch, w, ttnn.bfloat4_b, glu_up=w, tiles=good)
+    with pytest.raises(ValueError, match="one chip"):
+        _sent(monkeypatch, w, ttnn.bfloat4_b, tiles=good, mesh_chips=2)
