@@ -61,10 +61,10 @@ cat /sys/module/tenstorrent/version                           # needs the device
 cat '/sys/class/tenstorrent/tenstorrent!0/tt_fw_bundle_ver'   # needs the device: firmware bundle, e.g. 19.15.0.0
 ```
 
-Install a host-only environment from `main` (tag v0.1.3 predates `scripts/install.sh` and `--host-only`). It has no ttnn and opens no device:
+Install a host-only environment from the v0.2.0 tag. It has no ttnn and opens no device:
 
 ```sh
-git clone https://github.com/XylolabsInc/tensix-kernels.git && cd tensix-kernels
+git clone --branch v0.2.0 --depth 1 https://github.com/XylolabsInc/tensix-kernels.git && cd tensix-kernels
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
 uv pip install --python .venv/bin/python pytest==9.2.0 numpy==2.5.5
