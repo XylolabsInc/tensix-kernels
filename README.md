@@ -27,6 +27,28 @@ Using these kernels, packed BFP4 Qwen3-4B decoded [113.82 tokens/s](https://gith
 
 [Hugging Face collection](https://huggingface.co/collections/Xylolabs/tenstorrent-tensix-bfp4-bfp8-6b043e4d8a67f2e9f58155cb) · [Xylolabs](https://xylolabs.com)
 
+## How to start with agents
+
+Start Claude Code, Codex, Gemini CLI or another coding agent in an empty folder and paste this:
+
+```text
+Set up https://github.com/XylolabsInc/tensix-kernels for me.
+1. Read its README.md and AGENTS.md, then follow "Quickstart (for agents)" in the README.
+2. Run the prerequisite checks and tell me what is missing before you install anything.
+3. Follow the quickstart with the release it names: run the host-only tests. Note: do not import ttnn yet.
+4. Run the smoke test. It should end with:
+   65 passed
+5. Show me the real output, say whether it matches, and list what you installed and where.
+Ask me before you use sudo, install or load a driver, or open a card.
+```
+
+Then ask for what you need, for example:
+
+- "Explain which kernel to use for a BFP4 decode matmul and write a minimal example."
+- "Run the test suite for one package on ttsim."
+
+The host tests need no card. Everything that imports ttnn opens a chip or the simulator, one process per chip, so the agent asks first. [AGENTS.md](AGENTS.md) has the build, test and safety rules for working on the code.
+
 ## Packages
 
 | Package | Contents |
