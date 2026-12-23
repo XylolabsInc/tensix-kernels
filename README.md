@@ -17,22 +17,24 @@
   <a href="RUNNING.md"><img src="https://img.shields.io/badge/docs-read-007ec6" alt="Documentation"></a>
 </p>
 
-These kernels run LLM operations on Tenstorrent chips through `ttnn.generic_op`. With a [device or ttsim set up](RUNNING.md), run the dense-reader kernel tests.
-
-```sh
-python -s dense_reader/tests/test_dense_reader.py
-```
-
-Using these kernels, packed BFP4 Qwen3-4B decoded [113.82 tokens/s](https://github.com/XylolabsInc/npu-benchmarks/blob/main/docs/tenstorrent-blackhole.md) on one Blackhole chip in traced batch-1 decode at an empty context, with MTP off.
+Faster kernels for running LLMs on Tenstorrent chips with TT-NN, Tenstorrent's library. [tensix-runner](https://github.com/XylolabsInc/tensix-runner) and [tt-strata](https://github.com/XylolabsInc/tt-strata) use them, and your own TT-NN code can call them through `ttnn.generic_op`. With them, Qwen3-4B in packed BFP4 (4-bit weights) decodes at [113.82 tokens/s](https://github.com/XylolabsInc/npu-benchmarks/blob/main/docs/tenstorrent-blackhole.md) on one Blackhole chip in traced batch-1 decode at an empty context, with MTP off.
 
 [Hugging Face collection](https://huggingface.co/collections/Xylolabs/tenstorrent-tensix-bfp4-bfp8-6b043e4d8a67f2e9f58155cb) · [Xylolabs](https://xylolabs.com)
 
-## Quickstart for humans
+## Quickstart with agents
+
+```sh
+claude "Set up https://github.com/XylolabsInc/tensix-kernels by following its docs/agent-quickstart.md"
+```
+
+Codex and other coding agents take the same text.
+
+## Slowstart for humans
 
 These steps are for Ubuntu 24.04 on x86-64 and need no card. They install TT-NN with Tenstorrent's Blackhole simulator and run one kernel test on it. tt-metal, Tenstorrent's low-level library, compiles the kernels when they are first called. `PIP_EXTRA_INDEX_URL` picks the small CPU build of PyTorch:
 
 ```sh
-sudo apt install -y curl git python3.12 python3.12-venv libatomic1 libmpc3 xz-utils
+sudo apt update && sudo apt install -y curl git python3.12 python3.12-venv libatomic1 libmpc3 xz-utils
 git clone --branch v0.2.0 --depth 1 https://github.com/XylolabsInc/tensix-kernels.git
 cd tensix-kernels
 PIP_EXTRA_INDEX_URL=https://download.pytorch.org/whl/cpu ./scripts/install.sh --ttsim
@@ -46,21 +48,7 @@ The test compares the kernels' results with references and prints this near the 
 12 passed, 0 failed
 ```
 
-With a Tenstorrent card and its driver, run `./scripts/install.sh` and `source .venv/bin/activate` instead, then the same test. `scripts/run_checks.sh` runs the main tests and examples, and [Tests](#tests) lists the rest. [RUNNING.md](RUNNING.md) gives each step by hand, and each package's README has its API and formats.
-
-## Quickstart for agents
-
-Start Claude Code, Codex or another coding agent in an empty folder and paste this:
-
-```text
-Set up https://github.com/XylolabsInc/tensix-kernels for me.
-Read README.md, AGENTS.md and docs/agent-quickstart.md there first, then follow
-docs/agent-quickstart.md. Show me the real output of the smoke test. It should end with:
-65 passed
-Ask me before you use sudo, install a driver or open a card.
-```
-
-[docs/agent-quickstart.md](docs/agent-quickstart.md) has the host checks, install steps with fixed versions and fixes for common errors.
+With a Tenstorrent card and its driver ([tt-installer](https://github.com/tenstorrent/tt-installer)), run `./scripts/install.sh` and `source .venv/bin/activate` instead, then the same test. `scripts/run_checks.sh` runs the main tests and examples, and [Tests](#tests) lists the rest. [RUNNING.md](RUNNING.md) gives each step by hand, and each package's README has its API and formats.
 
 ## Packages
 

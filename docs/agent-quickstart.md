@@ -3,25 +3,31 @@
 
 # Set up tensix-kernels with a coding agent
 
-Start Claude Code, Codex, Antigravity or another coding agent in an empty folder and paste this:
-
-```text
-Set up https://github.com/XylolabsInc/tensix-kernels for me.
-1. Read its README.md, AGENTS.md and docs/agent-quickstart.md on GitHub first; the quickstart clones the repository itself.
-2. Run the prerequisite checks and tell me what is missing before you install anything.
-3. Follow the steps in docs/agent-quickstart.md with the release they name: run the host-only tests. Note: do not import ttnn yet.
-4. Run the smoke test. It should end with:
-   65 passed
-5. Show me the real output, say whether it matches, and list what you installed and where.
-Ask me before you use sudo, install or load a driver, or open a card.
+```sh
+claude "Set up https://github.com/XylolabsInc/tensix-kernels by following its docs/agent-quickstart.md"
 ```
 
-Then ask for what you need, for example:
+Start it in an empty folder. Codex and other coding agents take the same text.
+
+## For the agent
+
+- Ask the user before you use sudo, install or load a driver, open a card or import `ttnn`.
+- Read [README.md](../README.md) and [AGENTS.md](../AGENTS.md) first. The steps below clone the repository themselves; git may warn that the release tag "is not a commit", which is harmless.
+- Run the prerequisite checks. If something is missing, tell the user and ask before you install it. If not, carry on without asking. Skip everything marked "needs the device" unless the user wants to use a card.
+- Follow [Steps](#steps) with the release they name, as far as the smoke test. Run the host-only tests and do not import `ttnn` yet. Stop there; the rest of the page is for later requests. The last output line should be:
+
+  ```text
+  65 passed
+  ```
+
+- Show the user the real output, say whether it matches, and list what you installed and where.
+
+## What to ask for next
 
 - "Explain which kernel to use for a BFP4 decode matmul and write a minimal example."
 - "Run the test suite for one package on ttsim."
 
-The host tests need no card. Everything that imports ttnn opens a chip or the simulator, one process per chip, so the agent asks first. While cloning a release, git may warn that the tag "is not a commit"; that is harmless. [AGENTS.md](../AGENTS.md) has the rules for working on the code.
+The host tests need no card. Everything that imports `ttnn` opens a chip or the simulator, one process per chip.
 
 ## Steps
 
@@ -30,7 +36,7 @@ The kernels need TT-NN `ttnn==0.83.0` (tt-metal v0.83.0), SFPI 7.96.0 and, witho
 ```sh
 uname -sm                     # Linux x86_64 (ttnn 0.83.0 ships no other wheels)
 ldd --version | head -1       # glibc 2.34 or newer
-uv --version                  # uv 0.9.8 (tested); without uv, scripts/install.sh uses python3.12 -m venv
+uv --version                  # uv 0.9.8 (tested); the host-only steps need it
 python3.12 --version          # Python 3.12.x
 df -Pk . | awk 'NR==2 {print ($4 >= 8388608) ? "disk-ok" : "need 8 GiB"}'   # disk-ok
 cat /sys/module/tenstorrent/version                           # needs the device: TT-KMD version, e.g. 2.12.0
