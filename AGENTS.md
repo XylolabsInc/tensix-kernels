@@ -40,7 +40,7 @@ scripts/run_checks.sh             # 8 package test files and 7 examples, ending 
 gated_delta/run_tests.sh          # gated_delta's 11 checks and 4 examples, ending "run_tests: 15 passed, 0 failed, 0 skipped"
 ```
 
-- One package: `python -s <package>/tests/test_<name>.py` (dense_reader 11, lm_head_topk 6, moe 7 and moe_grouped 7,
+- One package: `python -s <package>/tests/test_<name>.py` (dense_reader 12, lm_head_topk 6, moe 7 and moe_grouped 7,
   int4 4, ternary_matmul 8, attention 13, prefill_glu 11). All of them and the host guard
   tests:
   `pytest -s -p no:cacheprovider <tree>`. One `gated_delta` check: `python gated_delta/tests/check_<name>.py`.

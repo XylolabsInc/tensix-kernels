@@ -65,7 +65,7 @@ python -s dense_reader/tests/test_dense_reader.py
 Without a card, use Blackhole ttsim:
 
 ```sh
-./scripts/install.sh --ttsim    # .ttsim/: venv, ttnn 0.83.0, torch 2.15.0, ttsim v1.16.0, SFPI 7.96.0, env.sh
+PIP_EXTRA_INDEX_URL=https://download.pytorch.org/whl/cpu ./scripts/install.sh --ttsim    # .ttsim/: venv, ttnn 0.83.0, torch 2.15.0 (CPU), ttsim v1.16.0, SFPI 7.96.0, env.sh
 source .ttsim/env.sh
 python -s dense_reader/tests/test_dense_reader.py
 ```
@@ -74,6 +74,7 @@ python -s dense_reader/tests/test_dense_reader.py
 
 Common failures:
 
+- `ImportError: libatomic.so.1` from `import ttnn`, or `libmpc.so.3: cannot open shared object file` when a kernel compiles → `sudo apt install libatomic1 libmpc3` (Debian and Ubuntu).
 - `AttributeError: module 'torch._C' has no attribute '_dlpack_exchange_api'` → another torch is on `LD_LIBRARY_PATH` or `PYTHONPATH`; `unset LD_LIBRARY_PATH PYTHONPATH`.
 - `OSError: [Errno 39] Directory not empty: '.../bfp8_cache.old'` → `TMPDIR` is on NFS; point it at a local disk.
 - `install.sh: ttnn 0.83.0 ships wheels for Linux x86_64 only.` → install on a Linux x86_64 host.

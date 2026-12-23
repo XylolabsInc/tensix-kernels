@@ -27,6 +27,41 @@ Using these kernels, packed BFP4 Qwen3-4B decoded [113.82 tokens/s](https://gith
 
 [Hugging Face collection](https://huggingface.co/collections/Xylolabs/tenstorrent-tensix-bfp4-bfp8-6b043e4d8a67f2e9f58155cb) · [Xylolabs](https://xylolabs.com)
 
+## Quickstart for humans
+
+These steps are for Ubuntu 24.04 on x86-64 and need no card. They install TT-NN with Tenstorrent's Blackhole simulator and run one kernel test on it. tt-metal, Tenstorrent's low-level library, compiles the kernels when they are first called. `PIP_EXTRA_INDEX_URL` picks the small CPU build of PyTorch:
+
+```sh
+sudo apt install -y curl git python3.12 python3.12-venv libatomic1 libmpc3 xz-utils
+git clone --branch v0.2.0 --depth 1 https://github.com/XylolabsInc/tensix-kernels.git
+cd tensix-kernels
+PIP_EXTRA_INDEX_URL=https://download.pytorch.org/whl/cpu ./scripts/install.sh --ttsim
+source .ttsim/env.sh
+python -s dense_reader/tests/test_dense_reader.py
+```
+
+The test compares the kernels' results with references and prints this near the end:
+
+```text
+12 passed, 0 failed
+```
+
+With a Tenstorrent card and its driver, run `./scripts/install.sh` and `source .venv/bin/activate` instead, then the same test. `scripts/run_checks.sh` runs the main tests and examples, and [Tests](#tests) lists the rest. [RUNNING.md](RUNNING.md) gives each step by hand, and each package's README has its API and formats.
+
+## Quickstart for agents
+
+Start Claude Code, Codex or another coding agent in an empty folder and paste this:
+
+```text
+Set up https://github.com/XylolabsInc/tensix-kernels for me.
+Read README.md, AGENTS.md and docs/agent-quickstart.md there first, then follow
+docs/agent-quickstart.md. Show me the real output of the smoke test. It should end with:
+65 passed
+Ask me before you use sudo, install a driver or open a card.
+```
+
+[docs/agent-quickstart.md](docs/agent-quickstart.md) has the host checks, install steps with fixed versions and fixes for common errors.
+
 ## Packages
 
 | Package | Contents |
@@ -46,23 +81,6 @@ Using these kernels, packed BFP4 Qwen3-4B decoded [113.82 tokens/s](https://gith
 | `common/` | Kernel source loader, device/compute helpers (`kernels/dense_ops.h`, `kernels/split.h`), and test runner |
 | `examples/`, `scripts/` | Per-package examples, `setup_ttsim.sh`, and `run_checks.sh` |
 | [`hub/`](hub/README.md) | 13 Hugging Face Kernel Hub (`kernel-builder`) packages (`dense-reader`, `fast-linear`, `fast-rmsnorm`, `gated-group-rmsnorm`, `lm-head-topk`, `moe`, `gated-delta`, `attention-prep-grouped`, `mhc`, `ple`, `strata-moe`, `sinkhorn-mhc`, `gdn-gates-sfpu`), published as `Xylolabs/<project>-Tenstorrent-Tensix` |
-
-## Quickstart
-
-tensix-kernels holds device kernels for LLM inference on Tenstorrent chips: decode matmuls, top-k heads, MoE, attention prep and linear attention. Python launches them through `ttnn.generic_op`, and tt-metal compiles each one at its first call, so nothing is built ahead of time.
-
-```sh
-git clone --branch v0.2.0 --depth 1 https://github.com/XylolabsInc/tensix-kernels.git
-cd tensix-kernels
-```
-
-1. `scripts/install.sh` builds `.venv` with ttnn 0.83.0, a CPU build of torch 2.15.0, pytest, and SFPI 7.96.0 (the kernel compiler, which the ttnn wheel leaves out). Activate it with `source .venv/bin/activate`.
-2. With no card, `scripts/install.sh --ttsim` puts Tenstorrent's simulator and an `env.sh` to source in `.ttsim/`.
-3. Each package's test compares its kernels against float64 references or bit for bit; `scripts/run_checks.sh` runs them all.
-
-[RUNNING.md](RUNNING.md) gives each step by hand, and each package's README gives its API, formats and test.
-
-[docs/agent-quickstart.md](docs/agent-quickstart.md) has a prompt for coding agents, the host checks and the common failures.
 
 ## Usage
 
