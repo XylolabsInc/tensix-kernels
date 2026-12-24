@@ -23,11 +23,11 @@ Faster kernels for running LLMs on Tenstorrent chips with TT-NN, Tenstorrent's l
 
 ## Quickstart with agents
 
-```sh
-claude "Set up https://github.com/XylolabsInc/tensix-kernels by following its docs/agent-quickstart.md"
-```
+Give your coding agent this prompt:
 
-Codex and other coding agents take the same text.
+```text
+Set up https://github.com/XylolabsInc/tensix-kernels by following its docs/agent-quickstart.md
+```
 
 ## Slowstart for humans
 
