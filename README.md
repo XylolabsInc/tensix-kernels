@@ -17,7 +17,7 @@
   <a href="RUNNING.md"><img src="https://img.shields.io/badge/docs-read-007ec6" alt="Documentation"></a>
 </p>
 
-Faster kernels for running LLMs on Tenstorrent chips with TT-NN, Tenstorrent's library. [tensix-runner](https://github.com/XylolabsInc/tensix-runner) and [tt-strata](https://github.com/XylolabsInc/tt-strata) use them, and your own TT-NN code can call them through `ttnn.generic_op`. With them, Qwen3-4B in packed BFP4 (4-bit weights) decodes at [113.82 tokens/s](https://github.com/XylolabsInc/npu-benchmarks/blob/main/docs/tenstorrent-blackhole.md) on one Blackhole chip in traced batch-1 decode at an empty context, with MTP off.
+Faster kernels for running LLMs on Tenstorrent chips with TT-NN, Tenstorrent's library. [tensix-runner](https://github.com/XylolabsInc/tensix-runner) and [tt-strata](https://github.com/XylolabsInc/tt-strata) use them, and your own TT-NN code can call them through `ttnn.generic_op`. With them, Qwen3-4B in packed BFP4 (4-bit weights) decodes at [116.60 tokens/s](https://github.com/XylolabsInc/npu-benchmarks/blob/main/docs/tenstorrent-blackhole.md) on one Blackhole chip in traced batch-1 decode at an empty context, with a 180 W limit and MTP off (2026-12-21).
 
 [Hugging Face collection](https://huggingface.co/collections/Xylolabs/tenstorrent-tensix-bfp4-bfp8-6b043e4d8a67f2e9f58155cb) · [Xylolabs](https://xylolabs.com)
 
