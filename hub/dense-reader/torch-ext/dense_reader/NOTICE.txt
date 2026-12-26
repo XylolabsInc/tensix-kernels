@@ -6,7 +6,7 @@ the License. You may obtain a copy of the License in the file LICENSE or at http
 
 This product includes files that follow files of tt-metal (https://github.com/tenstorrent/tt-metal), Copyright
 Tenstorrent USA, Inc., licensed under the Apache License, Version 2.0. Each file listed below is a modified version of
-(follows) the tt-metal file(s) named with it (paths as of tt-metal v0.81.1) and carries, above Xylolabs' own notice,
+(follows) the tt-metal file(s) named with it (paths as of tt-metal v0.81.1 unless specified) and carries, above Xylolabs' own notice,
 the Tenstorrent copyright notice of each such tt-metal file exactly as it appears there:
 
 - common/kernels/dense_ops.h: its SFPU functions (gelu_tanh, sigmoid, the bf16 round, the clamped SwiGLU halves) take
@@ -49,6 +49,17 @@ the Tenstorrent copyright notice of each such tt-metal file exactly as it appear
   an earlier core of the same row has it) follows
   ttnn/cpp/ttnn/operations/matmul/device/factory/matmul_multicore_reuse_mcast_dram_sharded_program_factory.cpp
   (SPDX-FileCopyrightText: 2026 Tenstorrent USA, Inc.).
+
+- attention/kernels/batch_prep_compute.cpp and attention/kernels/batch_prep_rotate_compute.cpp follow the
+  RMSNorm and RoPE arithmetic in tt-metal v0.83.0. The sources are
+  ttnn/cpp/ttnn/operations/normalization/layernorm/device/kernels/compute/layernorm.cpp
+  (SPDX-FileCopyrightText: © 2023 Tenstorrent USA, Inc.) and
+  ttnn/cpp/ttnn/operations/experimental/transformer/rotary_embedding_hf/device/kernels/compute/rotary_embedding_hf_sharded.cpp
+  (SPDX-FileCopyrightText: © 2026 Tenstorrent AI ULC).
+
+- attention/kernels/batch_prep_reader.cpp follows the scalar tile layouts in tt-metal v0.83.0,
+  ttnn/cpp/ttnn/kernel/dataflow/generate_bcast_scalar_metal2.hpp and
+  ttnn/cpp/ttnn/kernel_lib/reduce_helpers_dataflow.inl (SPDX-FileCopyrightText: © 2026 Tenstorrent USA, Inc.).
 
 - gated_delta/gdn_scan.py: its program layout (which cores take which heads, the circular buffers and the kernel
   arguments of each kernel) follows

@@ -264,6 +264,8 @@ def files(kernel):
         for p in sorted(src.iterdir()) if src.is_dir() else [src]:
             if p.is_dir() or _is_bytecode(p):
                 continue
+            if kernel == "attention-prep-grouped" and p.name.startswith("batch_prep_"):
+                continue
             rel = p.relative_to(ROOT).as_posix()
             if rel.startswith("gated_delta/"):
                 has_gdn = True

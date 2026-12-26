@@ -59,7 +59,7 @@ With a Tenstorrent card and its driver ([tt-installer](https://github.com/tensto
 | [`moe/`](moe/README.md) | Sparse MoE layer: on-device softmax/sigmoid routing (plus Split-K router), 1-to-32 row and chunked grouped-expert execution, and BFP4/shared-expert packing |
 | [`int4/`](int4/README.md) | Single-token INT4 matmul (group-32 scales) and multi-row dequantize to `bfloat8_b` |
 | [`ternary_matmul/`](ternary_matmul/README.md) | Ternary `bfloat2_b` matmul with group scales and optional fused block Hadamard rotation |
-| [`attention/`](attention/README.md) | Single-dispatch decode head prep (`attention_prep`, `gated_join`, fused `attn_prep_kv` with direct DRAM Q and BFP8 paged KV update) for 1 to 4 rows |
+| [`attention/`](attention/README.md) | Single-dispatch decode head prep (`attention_prep`, `gated_join`, fused `attn_prep_kv` with direct DRAM Q and BFP8 paged KV update) for 1 to 4 rows, and `batch_attention_prep` and `batch_attention_join` for up to 32 users |
 | [`prefill_glu/`](prefill_glu/README.md) | Fused 2D multicast gate/up GLU prefill matmul (SwiGLU/GeGLU) with exact, FP32, and raw check modes |
 | [`gated_delta/`](gated_delta/README.md) | Linear-attention ops for hybrid models: Gated DeltaNet (SiLU/sigmoid gates), Kimi Delta Attention, Mamba-2 state/mixer, causal conv, and speculative state slots |
 | `mhc/` | 4-stream manifold Hyper-Connections (mHC) kernels: Sinkhorn mixing, fused `down_proj` + residual merge, and single-dispatch `mhc_mega_op` |
