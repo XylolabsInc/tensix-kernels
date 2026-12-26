@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
+import numpy as np
 import torch
 import ttnn
 
@@ -404,6 +405,36 @@ def _dn_bank_cols(H: int, banks: int) -> List[Tuple[int, int]]:
     return out
 
 
+def bank_pages(arr, rows: int, width: int, banks: int):
+    """arr [chips, rows, banks * width] or [rows, banks * width] uint8 with the same bytes in every DRAM bank, in pages
+    of at most 32 KiB: (arr, rows, width). TT-Metal 0.83.0 can hang on a sharded page that is larger than its fetch
+    limit (130,880 bytes) and not a multiple of 4,096: near the end of the command queue the host jumps back to the
+    start with the last piece and the chip doesn't."""
+    flat = arr.ndim == 2
+    a = arr[None] if flat else arr
+    chips = a.shape[0]
+    assert a.shape == (chips, rows, banks * width) and width % 64 == 0, (a.shape, rows, width, banks)
+    page = width if width <= 32768 else next((width // c for c in (16, 8, 4, 2) if width % (c * 64) == 0 and width // c <= 32768), 16384)
+    if page != width:
+        n = -(-rows * width // page)
+        out = np.zeros((chips, n, banks, page), dtype=np.uint8)
+        for b in range(banks):
+            col = a[:, :, b * width : (b + 1) * width].reshape(chips, -1)
+            whole = col.shape[1] // page
+            out[:, :whole, b] = col[:, : whole * page].reshape(chips, whole, page)
+            if whole < n:
+                out[:, whole, b, : col.shape[1] - whole * page] = col[:, whole * page :]
+        a, rows, width = out.reshape(chips, n, banks * page), n, page
+    return (a[0] if flat else a), rows, width
+
+
+def _bank_upload(arr, rows, width, banks):
+    """bank_pages as a torch tensor and its memory config."""
+    arr, rows, width = bank_pages(arr.numpy() if isinstance(arr, torch.Tensor) else arr, rows, width, banks)
+    spec = ttnn.ShardSpec(_bank_grid(banks), (rows, width), ttnn.ShardOrientation.ROW_MAJOR)
+    return torch.from_numpy(np.ascontiguousarray(arr)), ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, spec)
+
+
 def _dn_core_slices(bank_cols: List[Tuple[int, int]], cpb: int) -> List[Tuple[int, int, int, int]]:
     out = []
     for b, (gc0, bnc) in enumerate(bank_cols):
@@ -610,12 +641,7 @@ def pack_layer(
         gu_flats.append(cat.reshape(gu_r, gu_wrow))
     gu_host = torch.stack(gu_flats, dim=1).reshape(gu_r, banks * gu_wrow).contiguous()
     del gu_flats, gu_flats_raw, gu_bank_chunks
-    grid = _bank_grid(banks)
-    gu_mc = ttnn.MemoryConfig(
-        ttnn.TensorMemoryLayout.WIDTH_SHARDED,
-        ttnn.BufferType.DRAM,
-        ttnn.ShardSpec(grid, (gu_r, gu_wrow), ttnn.ShardOrientation.ROW_MAJOR),
-    )
+    gu_host, gu_mc = _bank_upload(gu_host, gu_r, gu_wrow, banks)
     gu_dev = ttnn.from_torch(gu_host, dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=gu_mc)
     del gu_host
     gu_meta_dev = ttnn.from_torch(
@@ -746,11 +772,7 @@ def pack_layer(
         dn_flats.append(cat.reshape(dn_r, dn_wrow))
     dn_host = torch.stack(dn_flats, dim=1).reshape(dn_r, banks * dn_wrow).contiguous()
     del dn_flats, dn_flats_raw, dn_bank_chunks
-    dn_mc = ttnn.MemoryConfig(
-        ttnn.TensorMemoryLayout.WIDTH_SHARDED,
-        ttnn.BufferType.DRAM,
-        ttnn.ShardSpec(grid, (dn_r, dn_wrow), ttnn.ShardOrientation.ROW_MAJOR),
-    )
+    dn_host, dn_mc = _bank_upload(dn_host, dn_r, dn_wrow, banks)
     dn_dev = ttnn.from_torch(dn_host, dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=dn_mc)
     del dn_host
     dn_meta_dev = ttnn.from_torch(
@@ -1382,29 +1404,6 @@ def pack_layer_from_bfp4_store(
                 return raw_ep[t["off"] : t["off"] + t["nbytes"]].reshape(t["shape"])
             def _sl(name):
                 return torch.from_numpy(_sl_np(name))
-            def _small_page_sharded(arr_np, r0: int, w0: int):
-                # Bit-identical per-bank DRAM layout using <= 16 KiB sharded pages so 4-chip
-                # FDMeshCommandQueue write_sharded_buffer_to_core never stalls fetch_queue_reserve_back.
-                sub = 1
-                for cand in (32, 16, 12, 10, 8, 6, 5, 4, 3, 2):
-                    if w0 % (cand * 64) == 0 and (w0 // cand) <= 16384:
-                        sub = cand
-                        break
-                if sub == 1:
-                    for cand in (16, 8, 4, 2):
-                        if w0 % (cand * 64) == 0 and (w0 // cand) <= 32768:
-                            sub = cand
-                            break
-                if sub == 1:
-                    return torch.from_numpy(arr_np), r0, w0
-                w2 = w0 // sub
-                r2 = r0 * sub
-                re = np.ascontiguousarray(
-                    arr_np.reshape(chips, r0, banks, sub, w2)
-                    .transpose(0, 1, 3, 2, 4)
-                    .reshape(chips, r2, banks * w2)
-                )
-                return torch.from_numpy(re), r2, w2
             gu_arr, gum_arr, dn_arr, dnm_arr = _sl_np("gu"), _sl_np("gu_meta"), _sl_np("dn"), _sl_np("dn_meta")
             E_tot = E
             if extra_bfp4_experts:
@@ -1412,17 +1411,14 @@ def pack_layer_from_bfp4_store(
                     gu_arr, gum_arr, dn_arr, dnm_arr, gu_r, gu_wrow, dn_r, dn_wrow,
                     extra_bfp4_experts, H=H, I=I, E=E, chips=chips, banks=banks, gu_ps=gu_ps, core_slices=core_slices,
                 )
-            grid = _bank_grid(banks)
             smap = ttnn.ShardTensorToMesh(device, dim=0)
             rmap = ttnn.ReplicateTensorToMesh(device)
-            gu_t, gu_r_up, gu_w_up = _small_page_sharded(gu_arr, gu_r, gu_wrow)
-            gu_mc = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, ttnn.ShardSpec(grid, (gu_r_up, gu_w_up), ttnn.ShardOrientation.ROW_MAJOR))
+            gu_t, gu_mc = _bank_upload(gu_arr, gu_r, gu_wrow, banks)
             gu_dev = ttnn.from_torch(gu_t, dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=gu_mc, mesh_mapper=smap)
             ttnn.synchronize_device(device)
             del gu_t, gu_arr
             gu_meta_dev = ttnn.from_torch(torch.from_numpy(gum_arr), dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=ttnn.DRAM_MEMORY_CONFIG, mesh_mapper=smap)
-            dn_t, dn_r_up, dn_w_up = _small_page_sharded(dn_arr, dn_r, dn_wrow)
-            dn_mc = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, ttnn.ShardSpec(grid, (dn_r_up, dn_w_up), ttnn.ShardOrientation.ROW_MAJOR))
+            dn_t, dn_mc = _bank_upload(dn_arr, dn_r, dn_wrow, banks)
             dn_dev = ttnn.from_torch(dn_t, dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=dn_mc, mesh_mapper=smap)
             ttnn.synchronize_device(device)
             del dn_t, dn_arr
@@ -1518,7 +1514,6 @@ def pack_layer_from_bfp4_store(
         dn_host = np.ascontiguousarray(dn_banks.reshape(banks, dn_r, dn_wrow).transpose(1, 0, 2).reshape(dn_r, banks * dn_wrow))
         return gu_host, gu_meta.view(np.uint8).reshape(E * banks, 64), dn_host, dn_meta.view(np.uint8).reshape(E * banks, 64), gu_wrow, dn_wrow
 
-    grid = _bank_grid(banks)
     E_tot = E
     if chips == 1:
         gu_h, gum_h, dn_h, dnm_h, gu_wrow, dn_wrow = _build_one_rank(0)
@@ -1527,11 +1522,11 @@ def pack_layer_from_bfp4_store(
                 gu_h, gum_h, dn_h, dnm_h, gu_r, gu_wrow, dn_r, dn_wrow,
                 extra_bfp4_experts, H=H, I=I, E=E, chips=1, banks=banks, gu_ps=gu_ps, core_slices=core_slices,
             )
-        gu_mc = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, ttnn.ShardSpec(grid, (gu_r, gu_wrow), ttnn.ShardOrientation.ROW_MAJOR))
-        dn_mc = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, ttnn.ShardSpec(grid, (dn_r, dn_wrow), ttnn.ShardOrientation.ROW_MAJOR))
-        gu_dev = ttnn.from_torch(torch.from_numpy(gu_h), dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=gu_mc)
+        gu_t, gu_mc = _bank_upload(gu_h, gu_r, gu_wrow, banks)
+        dn_t, dn_mc = _bank_upload(dn_h, dn_r, dn_wrow, banks)
+        gu_dev = ttnn.from_torch(gu_t, dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=gu_mc)
         gu_meta_dev = ttnn.from_torch(torch.from_numpy(gum_h), dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=ttnn.DRAM_MEMORY_CONFIG)
-        dn_dev = ttnn.from_torch(torch.from_numpy(dn_h), dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=dn_mc)
+        dn_dev = ttnn.from_torch(dn_t, dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=dn_mc)
         dn_meta_dev = ttnn.from_torch(torch.from_numpy(dnm_h), dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=ttnn.DRAM_MEMORY_CONFIG)
         inv_sxd_dev = ttnn.from_torch(torch.ones((E_tot, I), dtype=torch.bfloat16), dtype=ttnn.bfloat16, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=ttnn.DRAM_MEMORY_CONFIG)
     else:
@@ -1559,13 +1554,13 @@ def pack_layer_from_bfp4_store(
                 gu_stack, gum_stack, dn_stack, dnm_stack, gu_r, gu_wrow, dn_r, dn_wrow,
                 extra_bfp4_experts, H=H, I=I, E=E, chips=chips, banks=banks, gu_ps=gu_ps, core_slices=core_slices,
             )
-        gu_mc = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, ttnn.ShardSpec(grid, (gu_r, gu_wrow), ttnn.ShardOrientation.ROW_MAJOR))
-        dn_mc = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, ttnn.ShardSpec(grid, (dn_r, dn_wrow), ttnn.ShardOrientation.ROW_MAJOR))
+        gu_t, gu_mc = _bank_upload(gu_stack, gu_r, gu_wrow, banks)
+        dn_t, dn_mc = _bank_upload(dn_stack, dn_r, dn_wrow, banks)
         smap = ttnn.ShardTensorToMesh(device, dim=0)
         rmap = ttnn.ReplicateTensorToMesh(device)
-        gu_dev = ttnn.from_torch(torch.from_numpy(gu_stack), dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=gu_mc, mesh_mapper=smap)
+        gu_dev = ttnn.from_torch(gu_t, dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=gu_mc, mesh_mapper=smap)
         gu_meta_dev = ttnn.from_torch(torch.from_numpy(gum_stack), dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=ttnn.DRAM_MEMORY_CONFIG, mesh_mapper=smap)
-        dn_dev = ttnn.from_torch(torch.from_numpy(dn_stack), dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=dn_mc, mesh_mapper=smap)
+        dn_dev = ttnn.from_torch(dn_t, dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=dn_mc, mesh_mapper=smap)
         dn_meta_dev = ttnn.from_torch(torch.from_numpy(dnm_stack), dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=ttnn.DRAM_MEMORY_CONFIG, mesh_mapper=smap)
         inv_sxd_dev = ttnn.from_torch(torch.ones((E_tot, I), dtype=torch.bfloat16), dtype=ttnn.bfloat16, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=ttnn.DRAM_MEMORY_CONFIG, mesh_mapper=rmap)
 
@@ -1793,24 +1788,6 @@ def pack_layer_from_mixed_store(
                 return raw_ep[t["off"] : t["off"] + t["nbytes"]].reshape(t["shape"])
             def _sl(name):
                 return torch.from_numpy(_sl_np(name))
-            def _small_page_sharded(arr_np, r0: int, w0: int):
-                # Bit-identical per-bank DRAM layout using <= 32 KiB sharded pages so 4-chip
-                # FDMeshCommandQueue write_sharded_buffer_to_core never stalls fetch_queue_reserve_back.
-                sub = 1
-                for cand in (16, 8, 4, 2):
-                    if w0 % (cand * 64) == 0 and (w0 // cand) <= 32768:
-                        sub = cand
-                        break
-                if sub == 1:
-                    return torch.from_numpy(arr_np), r0, w0
-                w2 = w0 // sub
-                r2 = r0 * sub
-                re = np.ascontiguousarray(
-                    arr_np.reshape(chips, r0, banks, sub, w2)
-                    .transpose(0, 1, 3, 2, 4)
-                    .reshape(chips, r2, banks * w2)
-                )
-                return torch.from_numpy(re), r2, w2
             gu_arr, gum_arr, dn_arr, dnm_arr = _sl_np("gu"), _sl_np("gu_meta"), _sl_np("dn"), _sl_np("dn_meta")
             E_tot = E
             if extra_bfp4_experts:
@@ -1818,17 +1795,14 @@ def pack_layer_from_mixed_store(
                     gu_arr, gum_arr, dn_arr, dnm_arr, gu_r, gu_wrow, dn_r, dn_wrow,
                     extra_bfp4_experts, H=H, I=I, E=E, chips=chips, banks=banks, gu_ps=gu_ps, core_slices=core_slices,
                 )
-            grid = _bank_grid(banks)
             smap = ttnn.ShardTensorToMesh(device, dim=0)
             rmap = ttnn.ReplicateTensorToMesh(device)
-            gu_t, gu_r_up, gu_w_up = _small_page_sharded(gu_arr, gu_r, gu_wrow)
-            gu_mc = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, ttnn.ShardSpec(grid, (gu_r_up, gu_w_up), ttnn.ShardOrientation.ROW_MAJOR))
+            gu_t, gu_mc = _bank_upload(gu_arr, gu_r, gu_wrow, banks)
             gu_dev = ttnn.from_torch(gu_t, dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=gu_mc, mesh_mapper=smap)
             ttnn.synchronize_device(device)
             del gu_t, gu_arr
             gu_meta_dev = ttnn.from_torch(torch.from_numpy(gum_arr), dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=ttnn.DRAM_MEMORY_CONFIG, mesh_mapper=smap)
-            dn_t, dn_r_up, dn_w_up = _small_page_sharded(dn_arr, dn_r, dn_wrow)
-            dn_mc = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, ttnn.ShardSpec(grid, (dn_r_up, dn_w_up), ttnn.ShardOrientation.ROW_MAJOR))
+            dn_t, dn_mc = _bank_upload(dn_arr, dn_r, dn_wrow, banks)
             dn_dev = ttnn.from_torch(dn_t, dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=dn_mc, mesh_mapper=smap)
             ttnn.synchronize_device(device)
             del dn_t, dn_arr
@@ -2028,7 +2002,6 @@ def pack_layer_from_mixed_store(
             dn_wrow,
         )
 
-    grid = _bank_grid(banks)
     E_tot = E
     if chips == 1:
         gu_h, gum_h, dn_h, dnm_h, gu_wrow, dn_wrow = _build_one_rank(0)
@@ -2037,11 +2010,11 @@ def pack_layer_from_mixed_store(
                 gu_h, gum_h, dn_h, dnm_h, gu_r, gu_wrow, dn_r, dn_wrow,
                 extra_bfp4_experts, H=H, I=I, E=E, chips=1, banks=banks, gu_ps=gu_ps, core_slices=core_slices,
             )
-        gu_mc = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, ttnn.ShardSpec(grid, (gu_r, gu_wrow), ttnn.ShardOrientation.ROW_MAJOR))
-        dn_mc = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, ttnn.ShardSpec(grid, (dn_r, dn_wrow), ttnn.ShardOrientation.ROW_MAJOR))
-        gu_dev = ttnn.from_torch(torch.from_numpy(gu_h), dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=gu_mc)
+        gu_t, gu_mc = _bank_upload(gu_h, gu_r, gu_wrow, banks)
+        dn_t, dn_mc = _bank_upload(dn_h, dn_r, dn_wrow, banks)
+        gu_dev = ttnn.from_torch(gu_t, dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=gu_mc)
         gu_meta_dev = ttnn.from_torch(torch.from_numpy(gum_h), dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=ttnn.DRAM_MEMORY_CONFIG)
-        dn_dev = ttnn.from_torch(torch.from_numpy(dn_h), dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=dn_mc)
+        dn_dev = ttnn.from_torch(dn_t, dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=dn_mc)
         dn_meta_dev = ttnn.from_torch(torch.from_numpy(dnm_h), dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=ttnn.DRAM_MEMORY_CONFIG)
         inv_sxd_dev = ttnn.from_torch(torch.ones((E_tot, I), dtype=torch.bfloat16), dtype=ttnn.bfloat16, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=ttnn.DRAM_MEMORY_CONFIG)
     else:
@@ -2069,13 +2042,13 @@ def pack_layer_from_mixed_store(
                 gu_stack, gum_stack, dn_stack, dnm_stack, gu_r, gu_wrow, dn_r, dn_wrow,
                 extra_bfp4_experts, H=H, I=I, E=E, chips=chips, banks=banks, gu_ps=gu_ps, core_slices=core_slices,
             )
-        gu_mc = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, ttnn.ShardSpec(grid, (gu_r, gu_wrow), ttnn.ShardOrientation.ROW_MAJOR))
-        dn_mc = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, ttnn.ShardSpec(grid, (dn_r, dn_wrow), ttnn.ShardOrientation.ROW_MAJOR))
+        gu_t, gu_mc = _bank_upload(gu_stack, gu_r, gu_wrow, banks)
+        dn_t, dn_mc = _bank_upload(dn_stack, dn_r, dn_wrow, banks)
         smap = ttnn.ShardTensorToMesh(device, dim=0)
         rmap = ttnn.ReplicateTensorToMesh(device)
-        gu_dev = ttnn.from_torch(torch.from_numpy(gu_stack), dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=gu_mc, mesh_mapper=smap)
+        gu_dev = ttnn.from_torch(gu_t, dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=gu_mc, mesh_mapper=smap)
         gu_meta_dev = ttnn.from_torch(torch.from_numpy(gum_stack), dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=ttnn.DRAM_MEMORY_CONFIG, mesh_mapper=smap)
-        dn_dev = ttnn.from_torch(torch.from_numpy(dn_stack), dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=dn_mc, mesh_mapper=smap)
+        dn_dev = ttnn.from_torch(dn_t, dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=dn_mc, mesh_mapper=smap)
         dn_meta_dev = ttnn.from_torch(torch.from_numpy(dnm_stack), dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=ttnn.DRAM_MEMORY_CONFIG, mesh_mapper=smap)
         inv_sxd_dev = ttnn.from_torch(torch.ones((E_tot, I), dtype=torch.bfloat16), dtype=ttnn.bfloat16, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=ttnn.DRAM_MEMORY_CONFIG, mesh_mapper=rmap)
 
