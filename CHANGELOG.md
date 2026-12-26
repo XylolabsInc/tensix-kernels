@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-27)
 
+- `attention/batch_prep.py`: `batch_attention_prep` normalizes and rotates Q and K for up to 32 users and writes K and V
+  into their paged caches in one op; `batch_attention_join` puts the attention output into the rows the output projection
+  reads. Both need BF16 caches and one Blackhole chip.
+- `strata/`: experts are uploaded in pages of at most 32 KiB. With ttnn 0.83.0, sharded pages above 130,880 bytes that
+  are not a multiple of 4,096 could hang a model while it loaded.
 - `dense_reader/fast_linear.py`: `pack_weight` takes `tiles` (and `glu_tiles`), the weight's own BFP tiles as an export
   stores them, and only puts them in bank order. The device bytes are the same as from packing the values.
 - `lm_head_topk`: `FastDeviceHead` and `lmhead_topk_op` take up to 32 rows in one pass over the head's weights
