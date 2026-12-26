@@ -57,3 +57,31 @@ def test_fast_head_matches_exact_bf16_argmax(device, sbw, cpb, kw, xrows):
         ttnn.deallocate(x_dev)
     finally:
         head.deallocate()
+
+
+@pytest.mark.parametrize("k", [1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15])
+def test_single_row_unaligned_raw_records(device, k):
+    from dense_reader import linear
+
+    winner = 271
+    x = torch.zeros((1, 1, 1, 256), dtype=torch.bfloat16)
+    x[..., 0] = 1
+    w = torch.zeros((512, 256), dtype=torch.bfloat16)
+    w[winner, 0] = 4
+    packed = fast_head.pack_lmhead_subblock(device, w)
+    x_dev = ttnn.from_torch(
+        x, layout=ttnn.TILE_LAYOUT, device=device, memory_config=ttnn.L1_MEMORY_CONFIG
+    )
+    try:
+        records, cores = fast_head.lmhead_topk_op(x_dev, packed, k=k, cpb=2, kw=8)
+        try:
+            vals, ids = linear.topk_records(records, 1, k)
+            assert vals.shape == ids.shape == (1, cores * k)
+            assert vals[0].max() == 4
+            assert ids[0, vals[0].argmax()] == winner
+            assert torch.isin(vals, torch.tensor([-torch.inf, 0.0, 4.0])).all()
+        finally:
+            ttnn.deallocate(records)
+    finally:
+        ttnn.deallocate(x_dev)
+        ttnn.deallocate(packed["w"])

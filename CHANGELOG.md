@@ -4,6 +4,8 @@
 
 - `dense_reader/fast_linear.py`: `pack_weight` takes `tiles` (and `glu_tiles`), the weight's own BFP tiles as an export
   stores them, and only puts them in bank order. The device bytes are the same as from packing the values.
+- `lm_head_topk`: `FastDeviceHead` and `lmhead_topk_op` take up to 32 rows in one pass over the head's weights
+  (`FastDeviceHead.API_VERSION` 2). One row gives the same records as before.
 
 ## 0.2.0 (2026-12-22)
 

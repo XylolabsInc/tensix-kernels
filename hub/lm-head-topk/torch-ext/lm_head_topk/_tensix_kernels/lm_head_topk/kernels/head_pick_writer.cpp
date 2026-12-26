@@ -76,6 +76,9 @@ void kernel_main() {
     o[1] = n > 0 ? cand[1 + TOP] : 0xFFFFFFFFu;
     o[2] = n;
     o[3] = any ? best_key : 0;
+    uint32_t sink = o[3];
+    asm volatile("" : "+r"(sink));
+    asm volatile("fence" ::: "memory");
     noc_async_write(get_write_ptr(cb_stg), oa.get_noc_addr(r), 128);
     noc_async_write_barrier();
     if constexpr (IDS) {
@@ -83,6 +86,9 @@ void kernel_main() {
             o[1] = 0;
             o[2] = 0;
             o[3] = 0;
+            sink = o[3];
+            asm volatile("" : "+r"(sink));
+            asm volatile("fence" ::: "memory");
             noc_async_write(get_write_ptr(cb_stg), da.get_noc_addr(0), 32);  // [token, 0 x 7]
             noc_async_write_barrier();
         }

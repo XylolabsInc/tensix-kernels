@@ -136,6 +136,9 @@ void kernel_main() {
             o[1 + c] = c < n ? key[c] : 0;
             o[1 + TOP + c] = c < n ? cid[c] : 0xFFFFFFFFu;
         }
+        // Order the L1 stores before publishing the page to the writer.
+        uint32_t sink = o[2 * TOP];
+        asm volatile("" : "+r"(sink));
     }
     asm volatile("fence" ::: "memory");
     cb_push_back(cb_ids, 1);

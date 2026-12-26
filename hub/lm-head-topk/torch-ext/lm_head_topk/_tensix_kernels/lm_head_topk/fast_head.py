@@ -2,16 +2,19 @@
 # Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """fast_head.py: single-dispatch K-innermost TRID-ring BFP4 LoFi LM head + SWAR top-k scan.
 
-Replaces multi-chunk dense-reader LM head calls for single-token decode (rows = 1) with one
-linear-streaming dispatch per token:
+Replaces multi-chunk dense-reader LM head calls for single-tile decode (rows in 1..32) with one
+linear-streaming dispatch per step:
 - Packs [vocab, dim] BF16 head weights subblock-major [n_sb, KT, SBW] (SBW in {4, 8}) as BFP4_b
   tiles DRAM width-sharded over the device's banks (default: all banks from resolve_banks).
   Per-bank subblock counts are rounded up to a multiple of 6 so one packed weight serves
-  cpb in {1, 2, 3} without repacking.
-- Loads x [1, 1, 1, dim] once into L1 (cb_x), overlapped with the first DRAM weight reads.
-- Accumulates K-innermost directly in FP32 Dst registers with zero L1 accumulator traffic.
-- Overlaps a NaN-safe SWAR top-k scan inside the writer's TRID-ring loop and emits one candidate
-  record per core in dense_reader's topk_result layout for head_pick.pick (exact BF16 rescore).
+  cpb in {1, 2, 3, 6} without repacking.
+- Loads x [1, 1, rows, dim] (1 <= rows <= 32, padded to one 32-row tile) once into L1 (cb_x),
+  overlapped with the first DRAM weight reads (XROWS=0 automatically when rows > 1).
+- Accumulates K-innermost directly in FP32 Dst registers with zero L1 accumulator traffic,
+  reusing the same DRAM weight stream across all rows in the tile.
+- Overlaps a NaN-safe SWAR top-k scan over rows 0..rows-1 inside the writer's TRID-ring loop
+  and emits one candidate record per core in dense_reader's topk_result layout for head_pick.pick
+  (exact BF16 rescore).
 """
 
 from fractions import Fraction
@@ -115,7 +118,7 @@ def pack_lmhead_subblock(
 
     Accepts either an in-memory weight_vh tensor or a streaming rows_fn(r0, r1) plus (vocab, dim).
     Each bank stores bank_nsb subblocks (rounded up to a multiple of cpb_lcm, default 6 so one pack
-    serves cpb in {1, 2, 3}), each subblock [KT, sbw] BFP4_b tiles contiguous in DRAM.
+    serves cpb in {1, 2, 3, 6}), each subblock [KT, sbw] tiles contiguous in DRAM.
     """
     if weight_vh is not None:
         if weight_vh.ndim != 2:
@@ -254,6 +257,7 @@ def lmhead_topk_op(
     packed,
     *,
     k=8,
+    rows=1,
     cpb=2,
     kw=8,
     ring=3,
@@ -263,7 +267,7 @@ def lmhead_topk_op(
     r_out=None,
     fidelity=None,
 ):
-    """Run single-dispatch K-innermost LM head top-k scan, returning (r_out, n_cores)."""
+    """Run single-dispatch K-innermost LM head top-k scan for 1..32 rows, returning (r_out, n_cores)."""
     device = x.device()
     banks = packed["banks"]
     sbw = packed["sbw"]
@@ -271,6 +275,15 @@ def lmhead_topk_op(
     bank_nsb = packed["bank_nsb"]
     if not 1 <= k <= 16:
         raise ValueError(f"lmhead_topk_op: k must be in 1..16, got {k!r}")
+    if type(rows) is not int or not 1 <= rows <= TILE:
+        raise ValueError(f"lmhead_topk_op: rows must be an int in 1..{TILE}, got {rows!r}")
+    if rows > int(x.shape[-2]):
+        raise ValueError(f"lmhead_topk_op: rows={rows} exceeds x rows {int(x.shape[-2])}")
+    rbytes = 2 * rows * k * 4
+    if rows > 1 and rbytes % 32 != 0:
+        raise ValueError(
+            f"lmhead_topk_op: record size 2*rows*k*4={rbytes} must be 32-byte aligned (rows={rows}, k={k})"
+        )
     if cpb < 1 or bank_nsb % cpb != 0:
         raise ValueError(f"lmhead_topk_op: cpb={cpb} must divide bank_nsb={bank_nsb}")
     if kw < 1 or kt % kw != 0:
@@ -288,6 +301,10 @@ def lmhead_topk_op(
     if n_cores > g.x * g.y:
         raise ValueError(f"lmhead_topk_op: need {n_cores} cores (banks={banks} * cpb={cpb}), grid has {g.x * g.y}")
 
+    # XROWS > 0 copies only row 0 of each activation tile in fast_head_reader.cpp;
+    # multi-row batches must read full 32x32 tiles so rows 0..rows-1 are present in cb_x.
+    eff_xrows = xrows if rows == 1 else 0
+
     sa = extended_split_arg(share)
     wch = ring + 1
     chunks = kt // kw
@@ -297,12 +314,19 @@ def lmhead_topk_op(
 
     if r_out is None:
         if linear.RECORDS_BF16:
-            r_dt, r_w = ttnn.bfloat16, 4 * k
+            r_dt, r_w = ttnn.bfloat16, 4 * rows * k
         else:
-            r_dt, r_w = ttnn.uint32, 2 * k
+            r_dt, r_w = ttnn.uint32, 2 * rows * k
         r_out = ttnn.allocate_tensor_on_device(
             ttnn.Shape([1, 1, n_cores, r_w]), r_dt, ttnn.ROW_MAJOR_LAYOUT, device, ttnn.L1_MEMORY_CONFIG
         )
+    else:
+        got_bytes = int(r_out.shape[-1]) * (2 if r_out.dtype == ttnn.bfloat16 else 4)
+        if int(r_out.shape[-2]) != n_cores or got_bytes != rbytes:
+            raise ValueError(
+                f"lmhead_topk_op: r_out shape {tuple(r_out.shape)} dtype {r_out.dtype} does not match "
+                f"n_cores={n_cores} rows={rows} k={k} (expected {rbytes} B/record)"
+            )
 
     core_banks = [b for b in range(banks) for _ in range(cpb)]
     coords = list(dev_mod.place(device, core_banks, sharded=True))
@@ -315,6 +339,9 @@ def lmhead_topk_op(
         raise ValueError(f"lmhead_topk_op: unknown fidelity {fidelity!r}")
     ch_tiles = kw * sbw
     sb_bytes = kt * sbw * tb
+    shard_vocab = int(packed.get("shard_vocab", packed["vocab"]))
+    bank_t0 = tuple(packed["bank_t0"])
+    bank_valid = tuple(packed["bank_valid"])
 
     key = (
         dev_mod.cache_device_id(device),
@@ -325,10 +352,15 @@ def lmhead_topk_op(
         ring,
         wch,
         max_req,
-        xrows,
+        eff_xrows,
         k,
+        rows,
         cpb,
         banks,
+        bank_nsb,
+        shard_vocab,
+        bank_t0,
+        bank_valid,
         out_sb_depth,
         tb,
         fidelity,
@@ -338,7 +370,6 @@ def lmhead_topk_op(
     prog = _PROGRAMS.get(key)
     if prog is None:
         crs = ttnn.CoreRangeSet([ttnn.CoreRange(c, c) for c in coords])
-        rbytes = 2 * k * 4
         cbs = [
             _cb(crs, 0, ttnn.bfloat16, BF_TILE, kt),
             _cb(crs, 1, w_dtype, tb, wch * ch_tiles),
@@ -348,10 +379,10 @@ def lmhead_topk_op(
         if sa != 0:
             cbs.append(_cb(crs, 4, w_dtype, tb, wch * ch_tiles))
 
-        ct_r = [kt, kw, sbw, sa, ring, wch, max_req, xrows, tb] + list(
+        ct_r = [kt, kw, sbw, sa, ring, wch, max_req, eff_xrows, tb] + list(
             ttnn.TensorAccessorArgs(x).get_compile_time_args()
         )
-        ct_w = [kt, kw, sbw, sa, ring, wch, max_req, k, tb] + list(
+        ct_w = [kt, kw, sbw, sa, ring, wch, max_req, k, tb, rows] + list(
             ttnn.TensorAccessorArgs(r_out).get_compile_time_args()
         )
         ct_c = [kt, kw, sbw, sa]
@@ -360,15 +391,14 @@ def lmhead_topk_op(
         x_addr = x.buffer_address()
         w_addr = packed["w"].buffer_address()
         r_addr = r_out.buffer_address()
-        vocab = packed["vocab"]
         for idx, (c, b, vc) in enumerate(zip(coords, core_banks, vcs)):
             j = idx % cpb
             w_off = j * n_sb_core * sb_bytes
-            col_tile0 = packed["bank_t0"][b] + j * n_sb_core * sbw
-            nv_bank = packed["bank_valid"][b]
+            col_tile0 = bank_t0[b] + j * n_sb_core * sbw
+            nv_bank = bank_valid[b]
             nv_core = max(0, min(n_sb_core * sbw, nv_bank - j * n_sb_core * sbw))
             rd[c.x][c.y] = [x_addr, w_addr, b, w_off, n_sb_core, vc]
-            wr[c.x][c.y] = [r_addr, idx, w_addr, b, w_off, n_sb_core, col_tile0, nv_core, vocab, vc]
+            wr[c.x][c.y] = [r_addr, idx, w_addr, b, w_off, n_sb_core, col_tile0, nv_core, shard_vocab, vc]
             cp[c.x][c.y] = [n_sb_core]
 
         prog = ttnn.ProgramDescriptor(
@@ -424,11 +454,13 @@ def lmhead_topk_op(
 
 
 class FastDeviceHead:
-    """Single-dispatch rows=1 replacement for DeviceHead using lmhead_topk_op + head_pick.
+    """Single-dispatch rows=1..32 replacement for DeviceHead using lmhead_topk_op + head_pick.
 
     Supports both device_pick=True (exact BF16 rescore via head_pick.pick on device) and
     device_pick=False (host rescore via lmhead.pick_token).
     """
+
+    API_VERSION = 2  # logits_topk and device_pick accept up to 32 rows.
 
     def __init__(
         self,
@@ -510,35 +542,39 @@ class FastDeviceHead:
                 self.host = weight.to(torch.bfloat16)
 
     def logits_topk(self, x, rows=1, ids_out=None):
-        if rows != 1:
-            raise ValueError(f"FastDeviceHead supports rows=1 only, got {rows}")
+        if type(rows) is not int or not 1 <= rows <= TILE:
+            raise ValueError(f"FastDeviceHead supports 1 <= rows <= {TILE}, got {rows!r}")
+        if rows > int(x.shape[-2]):
+            raise ValueError(f"FastDeviceHead: rows={rows} exceeds x rows {int(x.shape[-2])}")
+        if ids_out is not None and rows != 1:
+            raise ValueError(f"FastDeviceHead: ids_out is supported for rows=1 only, got rows={rows}")
         xb, mc = x, x.memory_config()
         if mc.buffer_type != ttnn.BufferType.L1 or mc.memory_layout != ttnn.TensorMemoryLayout.INTERLEAVED:
             xb = ttnn.to_memory_config(x, ttnn.L1_MEMORY_CONFIG)
-        r = self.results.get(1)
-        r, _nc = lmhead_topk_op(xb, self.packed, k=self.k, r_out=r, **self.opts)
-        self.results[1] = r
+        r = self.results.get(rows)
+        r, _nc = lmhead_topk_op(xb, self.packed, k=self.k, rows=rows, r_out=r, **self.opts)
+        self.results[rows] = r
         if self.device_pick:
             if self.rescore:
-                self.picks[1] = head_pick.pick(
+                self.picks[rows] = head_pick.pick(
                     r,
                     xb,
                     self.rows_t,
-                    1,
+                    rows,
                     self.k,
                     top=self.top,
                     logits=self.logits,
-                    out=self.picks.get(1),
+                    out=self.picks.get(rows),
                     valid=self.shard_vocab,
                     ids_out=ids_out,
                 )
             else:
-                self.picks[1] = head_pick.pick_records(
+                self.picks[rows] = head_pick.pick_records(
                     r,
-                    1,
+                    rows,
                     self.k,
                     self.shard_vocab,
-                    out=self.picks.get(1),
+                    out=self.picks.get(rows),
                     ids_out=ids_out,
                 )
         if xb is not x:
@@ -546,36 +582,39 @@ class FastDeviceHead:
         return r
 
     def collect(self, x, rows=1, xh=None):
-        if rows != 1:
-            raise ValueError(f"FastDeviceHead supports rows=1 only, got {rows}")
+        if type(rows) is not int or not 1 <= rows <= TILE:
+            raise ValueError(f"FastDeviceHead supports 1 <= rows <= {TILE}, got {rows!r}")
         if self.device_pick:
             tok, best, _ = (
-                head_pick.mesh_tokens(self.picks[1], 1, self.shard_vocab)
+                head_pick.mesh_tokens(self.picks[rows], rows, self.shard_vocab)
                 if self.n_chips > 1
-                else head_pick.tokens(self.picks[1], 1)
+                else head_pick.tokens(self.picks[rows], rows)
             )
             self.miss += int((best != tok).sum())
             return tok
-        n_cores = self.packed["banks"] * self.opts["cpb"]
-        val, idx = linear.topk_unpack(self.results[1], 1, self.k)
-        val = val[:n_cores, 0].reshape(-1)
-        idx = idx[:n_cores, 0].reshape(-1)
-        valid = idx >= 0
-        val = torch.where(valid, val, torch.full_like(val, float("-inf")))
-        take = min(self.top, val.numel())
-        order = torch.topk(val, take).indices
-        cand_ids = idx[order].clamp(min=0, max=self.vocab - 1)
-        cand_valid = valid[order]
-        xv = xh if xh is not None else ttnn.to_torch(x).reshape(-1, self.dim)[:1]
-        xv = xv.to(torch.bfloat16).float()
-        w_sel = self.host[cand_ids].float()
-        exact = (xv @ w_sel.T)
+        vh, ids = linear.topk_records(self.results[rows], rows, self.k)
+        # Empty slots sort below every valid BF16 score, including negative infinity.
+        ranked = vh.masked_fill(torch.isneginf(vh) & (ids >= 0), torch.finfo(vh.dtype).min)
+        if not self.rescore or self.host is None:
+            best = ranked.argmax(dim=1)
+            return ids[torch.arange(rows), best].clamp_min(0)
+        take = min(self.top, int(ids.shape[1]))
+        # Match the reader's candidate order when approximate scores tie.
+        order = ranked.argsort(dim=1, descending=True, stable=True)[:, :take]
+        cand_ids = ids.gather(1, order)
+        cand_valid = cand_ids >= 0
+        cand_ids_safe = cand_ids.clamp(min=0, max=self.vocab - 1)
+        xv = xh if xh is not None else ttnn.to_torch(x)
+        xv = xv.reshape(-1, self.dim)[:rows].to(torch.bfloat16).float()
+        w_sel = self.host[cand_ids_safe.reshape(-1)].float().reshape(rows, take, self.dim)
+        exact = torch.einsum("rd,rcd->rc", xv, w_sel)
         if self.round:
             exact = exact.to(torch.bfloat16).float()
-        exact = torch.where(cand_valid.unsqueeze(0), exact, torch.full_like(exact, float("-inf")))
-        tok = lmhead.pick_token(exact, cand_ids.unsqueeze(0), self.vocab)
-        best = cand_ids[:1]
-        self.miss += int((best != tok).sum())
+        exact = torch.where(cand_valid, exact, torch.full_like(exact, float("-inf")))
+        tok = lmhead.pick_token(exact, cand_ids.masked_fill(~cand_valid, self.vocab), self.vocab)
+        tok = tok.masked_fill(tok == self.vocab, 0)
+        dev_best = cand_ids_safe[:, 0]
+        self.miss += int((dev_best != tok).sum())
         return tok
 
     def read_pick(self, pick_t, rows=1):

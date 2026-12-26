@@ -3,8 +3,8 @@
 //
 // Writer of lm_head_topk's single-dispatch fast decode head (fast_head.py): streams the
 // writer's share of BFP4_b weight chunks through a TRID ring into c_4, overlaps a NaN-safe
-// branchless SWAR top-k scan over c_16 at a 2-subblock lag, and writes one top-k candidate
-// record per core in dense_reader's topk_result layout for head_pick.pick.
+// branchless SWAR top-k scan over ROWS (1..32) rows of c_16 at a 2-subblock lag, and writes
+// one top-k candidate record per core in dense_reader's topk_result layout for head_pick.pick.
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
@@ -57,6 +57,41 @@ inline uint32_t bf16_key(uint32_t b) {
     return b ^ (0x8000u | (0x7FFFu & (0u - (b >> 15))));
 }
 
+// NaN-safe 2-lane SWAR row pre-filter over one row of a 32x32 BF16 tile.
+// Tile face layout (16x16 faces, 512 B = 128 uint32 words per face):
+//   row r in 0..31 -> left face (cols 0..15) starts at row_w0 = ((r >> 4) * 256u) + ((r & 15u) * 8u),
+//                     right face (cols 16..31) starts at row_w0 + 128u.
+// Returns true if any BF16 lane in the row can map to an order key > floor or is NaN.
+inline bool swar_row_may_exceed(volatile tt_l1_ptr uint32_t* e, uint32_t row_w0, uint32_t floor) {
+    uint32_t acc = 0;
+    if (floor >= 0x8000u) {
+        const uint32_t c2 = (0x7FFFu - (floor - 0x8000u)) * 0x00010001u;
+#pragma GCC unroll 8
+        for (uint32_t q2 = 0; q2 < 8; ++q2) {
+            const uint32_t a0 = e[row_w0 + q2];
+            const uint32_t a1 = e[row_w0 + 128u + q2];
+            const uint32_t m0 = a0 & 0x7FFF7FFFu;
+            const uint32_t m1 = a1 & 0x7FFF7FFFu;
+            acc |= (((m0 + c2) & ~a0) | (m0 + 0x007F007Fu)) | (((m1 + c2) & ~a1) | (m1 + 0x007F007Fu));
+        }
+    } else {
+        // No bf16 maps to key 0x7FFF (-0.0 maps to 0x8000, -min_subnormal to 0x7FFE),
+        // so clamping floor at 0x7FFE avoids 0 + 0x8000 falsely rejecting -0.0 when
+        // floor == 0x7FFF while keeping zero cross-lane carry (max sum 0xFFFE).
+        const uint32_t f3 = (floor < 0x7FFFu) ? floor : 0x7FFEu;
+        const uint32_t c3 = (f3 + 1u) * 0x00010001u;
+#pragma GCC unroll 8
+        for (uint32_t q2 = 0; q2 < 8; ++q2) {
+            const uint32_t a0 = e[row_w0 + q2];
+            const uint32_t a1 = e[row_w0 + 128u + q2];
+            const uint32_t m0 = a0 & 0x7FFF7FFFu;
+            const uint32_t m1 = a1 & 0x7FFF7FFFu;
+            acc |= (~(a0 & (m0 + c3)) | (m0 + 0x007F007Fu)) | (~(a1 & (m1 + c3)) | (m1 + 0x007F007Fu));
+        }
+    }
+    return (acc & 0x80008000u) != 0u;
+}
+
 }  // namespace fhead
 
 void kernel_main() {
@@ -70,16 +105,19 @@ void kernel_main() {
     constexpr uint32_t MAX_REQ = get_compile_time_arg_val(6);
     constexpr uint32_t TOPK = get_compile_time_arg_val(7);
     constexpr uint32_t TILE_BYTES = get_compile_time_arg_val(8);
-    constexpr auto r_args = TensorAccessorArgs<9>();
+    constexpr uint32_t ROWS = get_compile_time_arg_val(9);
+    constexpr auto r_args = TensorAccessorArgs<10>();
 
     constexpr uint32_t CHUNKS = KT / KW;
     constexpr uint32_t CH_TILES = KW * SBW;
     constexpr uint32_t CH_BYTES = CH_TILES * TILE_BYTES;
     constexpr uint32_t W_BYTES = WCH * CH_BYTES;
     constexpr uint32_t TID0 = 8;
-    constexpr uint32_t RBYTES = 2 * TOPK * 4;
+    constexpr uint32_t RBYTES = 2 * ROWS * TOPK * 4;
     static_assert(RING >= 1 && RING <= 6 && WCH >= RING + 1, "fast_head writer: ring/WCH");
     static_assert(TOPK >= 1 && TOPK <= 16, "fast_head writer: TOPK");
+    static_assert(ROWS >= 1 && ROWS <= 32, "fast_head writer: ROWS");
+    static_assert(ROWS == 1 || (RBYTES & 31u) == 0u, "fast_head writer: 32-byte aligned batched RBYTES");
 
     constexpr uint32_t cb_w2 = 4, cb_rec = 7, cb_out = 16;
 
@@ -95,15 +133,38 @@ void kernel_main() {
     const uint32_t vocab_elems = get_arg_val<uint32_t>(a++);
     const uint32_t vc = get_arg_val<uint32_t>(a++);
 
-    uint32_t key[TOPK], idx[TOPK];
-    for (uint32_t q = 0; q < TOPK; ++q) {
-        key[q] = 0;
-        idx[q] = 0xFFFFFFFFu;
+    // Single-row fast path keeps key/idx in RISC-V local RAM (identical to the ROWS == 1 kernel).
+    // Multi-row path stores keys/ids directly in cb_rec (L1) in head_pick_reader's exact record
+    // layout (keys[r * TOPK + q], ids[ROWS * TOPK + r * TOPK + q]) so RV32 stack stays <= 96 B.
+    [[maybe_unused]] uint32_t key[TOPK], idx[TOPK];
+    [[maybe_unused]] uint32_t low = 0;
+    [[maybe_unused]] uint8_t low_r[ROWS];
+    [[maybe_unused]] uint16_t floor_r[ROWS];
+    [[maybe_unused]] uint32_t rec_ptr = 0;
+    [[maybe_unused]] volatile tt_l1_ptr uint32_t* rec_buf = nullptr;
+
+    if constexpr (ROWS == 1) {
+        for (uint32_t q = 0; q < TOPK; ++q) {
+            key[q] = 0u;
+            idx[q] = 0xFFFFFFFFu;
+        }
+    } else {
+        cb_reserve_back(cb_rec, 1);
+        rec_ptr = get_write_ptr(cb_rec);
+        rec_buf = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(rec_ptr);
+        for (uint32_t i = 0; i < ROWS * TOPK; ++i) {
+            rec_buf[i] = 0u;
+            rec_buf[ROWS * TOPK + i] = 0xFFFFFFFFu;
+        }
+        for (uint32_t r = 0; r < ROWS; ++r) {
+            low_r[r] = 0u;
+            floor_r[r] = 0u;
+        }
     }
-    uint32_t low = 0;
 
     auto scan_subblock = [&](uint32_t sb_idx) {
         cb_wait_front(cb_out, SBW);
+        invalidate_l1_cache();
         const uint32_t rd = get_read_ptr(cb_out);
         for (uint32_t j = 0; j < SBW; ++j) {
             const uint32_t col = sb_idx * SBW + j;
@@ -116,56 +177,71 @@ void kernel_main() {
                 continue;
             }
             volatile tt_l1_ptr uint32_t* e = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(rd + j * fhead::BF_TILE);
-            uint32_t floor = key[low];
-            {
-                // NaN-safe 2-lane SWAR row pre-filter: skips tile unless some lane can exceed floor or is NaN.
-                uint32_t acc = 0;
-                if (floor >= 0x8000u) {
-                    const uint32_t c2 = (0x7FFFu - (floor - 0x8000u)) * 0x00010001u;
-#pragma GCC unroll 8
-                    for (uint32_t q2 = 0; q2 < 8; ++q2) {
-                        const uint32_t a0 = e[q2];
-                        const uint32_t a1 = e[128 + q2];
-                        const uint32_t m0 = a0 & 0x7FFF7FFFu;
-                        const uint32_t m1 = a1 & 0x7FFF7FFFu;
-                        acc |= (((m0 + c2) & ~a0) | (m0 + 0x007F007Fu)) | (((m1 + c2) & ~a1) | (m1 + 0x007F007Fu));
-                    }
-                } else {
-                    const uint32_t c3 = (floor + 1u) * 0x00010001u;
-#pragma GCC unroll 8
-                    for (uint32_t q2 = 0; q2 < 8; ++q2) {
-                        const uint32_t a0 = e[q2];
-                        const uint32_t a1 = e[128 + q2];
-                        const uint32_t m0 = a0 & 0x7FFF7FFFu;
-                        const uint32_t m1 = a1 & 0x7FFF7FFFu;
-                        acc |= (~(a0 & (m0 + c3)) | (m0 + 0x007F007Fu)) | (~(a1 & (m1 + c3)) | (m1 + 0x007F007Fu));
-                    }
-                }
-                if ((acc & 0x80008000u) == 0u) {
+            if constexpr (ROWS == 1) {
+                uint32_t floor = key[low];
+                if (!fhead::swar_row_may_exceed(e, 0u, floor)) {
                     continue;
                 }
-            }
-            for (uint32_t h = 0; h < 2; ++h) {
-                const uint32_t w0 = h * 128u;
-                for (uint32_t q2 = 0; q2 < 8; ++q2) {
-                    const uint32_t word = e[w0 + q2];
-                    for (uint32_t half = 0; half < 2; ++half) {
-                        const uint32_t c = h * 16u + q2 * 2u + half;
-                        const uint32_t b = half ? (word >> 16) : (word & 0xFFFFu);
-                        const uint32_t k = fhead::bf16_key(b);
-                        if (k > floor && c < cn) {
-                            key[low] = k;
-                            idx[low] = g0 + c;
-                            uint32_t lo = 0;
-                            for (uint32_t q = 1; q < TOPK; ++q) {
-                                if (key[q] < key[lo]) {
-                                    lo = q;
+                for (uint32_t h = 0; h < 2; ++h) {
+                    const uint32_t w0 = h * 128u;
+                    for (uint32_t q2 = 0; q2 < 8; ++q2) {
+                        const uint32_t word = e[w0 + q2];
+                        for (uint32_t half = 0; half < 2; ++half) {
+                            const uint32_t c = h * 16u + q2 * 2u + half;
+                            const uint32_t b = half ? (word >> 16) : (word & 0xFFFFu);
+                            const uint32_t k = fhead::bf16_key(b);
+                            if (k > floor && c < cn) {
+                                key[low] = k;
+                                idx[low] = g0 + c;
+                                uint32_t lo = 0;
+                                for (uint32_t q = 1; q < TOPK; ++q) {
+                                    if (key[q] < key[lo]) {
+                                        lo = q;
+                                    }
                                 }
+                                low = lo;
+                                floor = key[lo];
                             }
-                            low = lo;
-                            floor = key[lo];
                         }
                     }
+                }
+            } else {
+                for (uint32_t r = 0; r < ROWS; ++r) {
+                    const uint32_t row_w0 = ((r >> 4) * 256u) + ((r & 15u) * 8u);
+                    uint32_t floor = static_cast<uint32_t>(floor_r[r]);
+                    if (!fhead::swar_row_may_exceed(e, row_w0, floor)) {
+                        continue;
+                    }
+                    const uint32_t base = r * TOPK;
+                    uint32_t low_idx = static_cast<uint32_t>(low_r[r]);
+                    for (uint32_t h = 0; h < 2; ++h) {
+                        const uint32_t w0 = row_w0 + h * 128u;
+                        for (uint32_t q2 = 0; q2 < 8; ++q2) {
+                            const uint32_t word = e[w0 + q2];
+                            for (uint32_t half = 0; half < 2; ++half) {
+                                const uint32_t c = h * 16u + q2 * 2u + half;
+                                const uint32_t b = half ? (word >> 16) : (word & 0xFFFFu);
+                                const uint32_t k = fhead::bf16_key(b);
+                                if (k > floor && c < cn) {
+                                    rec_buf[base + low_idx] = k;
+                                    rec_buf[ROWS * TOPK + base + low_idx] = g0 + c;
+                                    uint32_t lo = 0;
+                                    uint32_t lo_k = rec_buf[base];
+                                    for (uint32_t q = 1; q < TOPK; ++q) {
+                                        const uint32_t qk = rec_buf[base + q];
+                                        if (qk < lo_k) {
+                                            lo = q;
+                                            lo_k = qk;
+                                        }
+                                    }
+                                    low_idx = lo;
+                                    floor = lo_k;
+                                }
+                            }
+                        }
+                    }
+                    low_r[r] = static_cast<uint8_t>(low_idx);
+                    floor_r[r] = static_cast<uint16_t>(floor);
                 }
             }
         }
@@ -225,12 +301,23 @@ void kernel_main() {
     }
 
     const auto r_acc = TensorAccessor(r_args, r_addr, RBYTES);
-    cb_reserve_back(cb_rec, 1);
-    volatile tt_l1_ptr uint32_t* rec = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(get_write_ptr(cb_rec));
-    for (uint32_t q = 0; q < TOPK; ++q) {
-        rec[q] = key[q];
-        rec[TOPK + q] = idx[q];
+    if constexpr (ROWS == 1) {
+        cb_reserve_back(cb_rec, 1);
+        const uint32_t out_ptr = get_write_ptr(cb_rec);
+        volatile tt_l1_ptr uint32_t* rec = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(out_ptr);
+        for (uint32_t q = 0; q < TOPK; ++q) {
+            rec[q] = key[q];
+            rec[TOPK + q] = idx[q];
+        }
+        uint32_t sink = rec[2 * TOPK - 1];
+        asm volatile("" : "+r"(sink));
+        asm volatile("fence" ::: "memory");
+        noc_async_write_page(slot, r_acc, out_ptr);
+    } else {
+        uint32_t sink = rec_buf[2 * ROWS * TOPK - 1];
+        asm volatile("" : "+r"(sink));
+        asm volatile("fence" ::: "memory");
+        noc_async_write_page(slot, r_acc, rec_ptr);
     }
-    noc_async_write_page(slot, r_acc, get_write_ptr(cb_rec));
     noc_async_write_barrier();
 }

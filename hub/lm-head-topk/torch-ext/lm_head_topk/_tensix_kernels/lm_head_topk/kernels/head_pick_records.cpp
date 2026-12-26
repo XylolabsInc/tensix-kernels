@@ -68,6 +68,7 @@ void kernel_main() {
         noc_async_read_page(p, ra, scr + p * STRIDE);
     }
     noc_async_read_barrier();
+    invalidate_l1_cache();
 
     cb_reserve_back(cb_map, 1);
     const uint32_t mp = get_write_ptr(cb_map);
@@ -97,6 +98,7 @@ void kernel_main() {
             if constexpr (MAPPED) {
                 noc_async_read_page(best >> 5, ma, mp);
                 noc_async_read_barrier();
+                invalidate_l1_cache();
                 tok = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(mp)[best & 31];
             } else {
                 tok = best;
@@ -111,6 +113,9 @@ void kernel_main() {
         o[1] = best;
         o[2] = n;
         o[3] = n > 0 ? best_rank : 0;
+        uint32_t sink = o[3];
+        asm volatile("" : "+r"(sink));
+        asm volatile("fence" ::: "memory");
         noc_async_write(stg + r * 128, oa.get_noc_addr(r), 128);
     }
     noc_async_write_barrier();
@@ -120,6 +125,9 @@ void kernel_main() {
         o[1] = 0;
         o[2] = 0;
         o[3] = 0;
+        uint32_t sink = o[3];
+        asm volatile("" : "+r"(sink));
+        asm volatile("fence" ::: "memory");
         noc_async_write(stg, da.get_noc_addr(0), 32);
         noc_async_write_barrier();
     }
