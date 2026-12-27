@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 namespace flmod {
 constexpr uint32_t cb_step = 0;
@@ -79,6 +80,7 @@ void kernel_main() {
                 f0[w] = src32[s0 + w];
                 f1[w] = src32[s0 + 8u + w];
             }
+            tk::store_done(f1 + 7);
             noc_async_write(dst_base, out_a.get_noc_addr(t_start + k), flmod::BF_TILE);
         }
         noc_async_write_barrier();
