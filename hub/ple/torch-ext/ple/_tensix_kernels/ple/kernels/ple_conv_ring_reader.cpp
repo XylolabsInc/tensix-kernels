@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 namespace {
 
@@ -90,6 +91,7 @@ void kernel_main() {
         sb[r * 16u] = sv[r];
     }
     asm volatile("fence" ::: "memory");
+    TK_CB_STORE_DONE(sb + 48u);
     cb_push_back(cb_sig, 1);
 
     // 3. val_row [1, 1, 1, H].
@@ -114,6 +116,9 @@ void kernel_main() {
             broadcast_row0_to_4(g_l1 + k * BF16_TILE_BYTES);
         }
         asm volatile("fence" ::: "memory");
+    }
+    if constexpr (KA > 0u && (GCONV_BCAST)) {
+        TK_CB_STORE_DONE(g_l1 + (KA - 1u) * BF16_TILE_BYTES + 512u + 124u);
     }
     cb_push_back(cb_gconv, KA);
 

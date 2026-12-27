@@ -22,6 +22,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 #include "api/debug/assert.h"
 
 constexpr uint32_t cb_qg = 0, cb_kg = 1, cb_v = 2, cb_gab = 3, cb_gg = 5, cb_ones = 7, cb_q = 8, cb_k = 9;
@@ -231,6 +232,7 @@ void kernel_main() {
 #endif
             }
         }
+        TK_CB_STORE_DONE((raw ? wn : wb) + at(0, items != 0u ? items - 1u : 31u) * 4u);
         asm volatile("fence" ::: "memory");
     }
     cb_push_back(cb_gab, 2);
@@ -355,6 +357,7 @@ void kernel_main() {
         }
         asm volatile("fence" ::: "memory");
     }
+    TK_CB_STORE_DONE(gnorm && Vt != 0u ? cst + (1u + Vt) * tf + at(0, 31u) * 4u : cst + tf + at(31u, 30u) * 4u);
     cb_push_back(cb_ones, nconst);
 
     // ---- the gather: item j's q, k (and gate) rows into row j of the group's sets, its v row into the v set --------

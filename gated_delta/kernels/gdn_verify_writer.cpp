@@ -278,6 +278,9 @@ void kernel_main() {
         }
         if (gnorm) {
             asm volatile("fence" ::: "memory");
+            if (Vt != 0u && items != 0u) {
+                TK_CB_STORE_DONE(wa + (Vt - 1u) * tf + tidx(items - 1u, 16) * 4u + 60u);
+            }
             cb_push_back(cb_oasm, Vt);
             {
                 DeviceZoneScopedN("W-waitN");

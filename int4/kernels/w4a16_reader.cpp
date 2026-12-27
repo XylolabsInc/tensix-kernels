@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 #include "w4a16_wload.h"
 
 constexpr uint32_t cb_x = 0, cb_w = 1, cb_s = 2, cb_one = 5, cb_stage = 8, cb_xstage = 9;
@@ -79,6 +80,7 @@ void kernel_main() {
         fill_words(o, 0x3F803F80u, 32);
         fill_words(o + 512, 0x3F803F80u, 32);
     }
+    TK_CB_STORE_DONE(get_write_ptr(cb_one) + 540u);
     cb_push_back(cb_one, 1);
     // the x block's slots: zero once
     {
@@ -107,6 +109,9 @@ void kernel_main() {
                 copy_words(row, xst + k * 128, 32);
                 copy_words(row + 512, xst + k * 128 + 64, 32);
             }
+        }
+        if constexpr (KB > 0u) {
+            TK_CB_STORE_DONE(lx + (KB - 1u) * tx + (((KB - 1u) & 16u) ? 1024u : 0u) + ((KB - 1u) & 15u) * 32u + 540u);
         }
         cb_push_back(cb_x, KB);
 

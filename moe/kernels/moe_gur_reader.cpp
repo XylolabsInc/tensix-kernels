@@ -96,6 +96,7 @@ void kernel_main() {
     // the unit count, for the compute
     cb_reserve_back(cb_meta, 1);
     reinterpret_cast<volatile tt_l1_ptr uint32_t*>(get_write_ptr(cb_meta))[0] = units;
+    TK_CB_STORE_DONE(get_write_ptr(cb_meta));
     cb_push_back(cb_meta, 1);
 
     // x, whole (in flight while the coefficients are made)
@@ -156,6 +157,8 @@ void kernel_main() {
                 }
                 if constexpr (G > 1u) {
                     tk::store_done(t + 511u);
+                } else {
+                    TK_CB_STORE_DONE(t + 511u);
                 }
             } else if (gi == 1) {
                 noc_async_read(get_noc_addr(made), get_write_ptr(cb_ws), 2048);

@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 #include "split.h"
 
 namespace mfast {
@@ -141,10 +142,12 @@ void kernel_main() {
         cb_reserve_back(cb_meta, 1);
         reinterpret_cast<volatile tt_l1_ptr uint32_t*>(get_write_ptr(cb_meta))[0] = n_act * CH_PER_E;
         asm volatile("fence" ::: "memory");
+        TK_CB_STORE_DONE(get_write_ptr(cb_meta));
         cb_push_back(cb_meta, 1);
     }
 
     if constexpr (HAS_BIAS) {
+        uint32_t last_scale_word = 0;
         volatile tt_l1_ptr uint16_t* sc16 = reinterpret_cast<volatile tt_l1_ptr uint16_t*>(scr + 64);
         for (uint32_t s = 0; s < K; ++s) {
             const uint32_t e = IDS32 ? ids32[s] : ids16[s];
@@ -155,8 +158,12 @@ void kernel_main() {
             const uint32_t col = e & 31u;
             const uint32_t off = ((col >= 16u) ? 512u : 0u) + (col & 15u) * 2u;
             *reinterpret_cast<tt_l1_ptr uint16_t*>(lbsc + et * mfast::BF_TILE + off) = sc16[s];
+            last_scale_word = lbsc + et * mfast::BF_TILE + (off & ~3u);
         }
         asm volatile("fence" ::: "memory");
+        if (last_scale_word != 0u) {
+            TK_CB_STORE_DONE(last_scale_word);
+        }
         cb_push_back(cb_bscale, ET);
     }
 

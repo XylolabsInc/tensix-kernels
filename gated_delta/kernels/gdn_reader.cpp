@@ -24,6 +24,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 constexpr uint32_t cb_qr = 0, cb_kr = 1, cb_v = 2, cb_g = 3, cb_beta = 4;
 constexpr uint32_t cb_eye = 5, cb_tril = 6, cb_ones = 7, cb_S0 = 8;
@@ -192,6 +193,9 @@ void kernel_main() {
             }
         }
         asm volatile("fence" ::: "memory");
+        if constexpr (Vt > 0u) {
+            TK_CB_STORE_DONE(w + (Vt - 1u) * tf + tidx(0, 31u) * 4u);
+        }
         cb_push_back(cb_ones, Vt);
     }
 
@@ -222,6 +226,9 @@ void kernel_main() {
                 noc_async_read_barrier();
             } else {
                 zero_bytes(w, kv * ts);
+                if (kv * ts >= 4u) {
+                    TK_CB_STORE_DONE(w + kv * ts - 4u);
+                }
             }
         }
         cb_push_back(cb_S0, kv);
@@ -287,6 +294,9 @@ void kernel_main() {
             settle_gate(wg, Ct, (g_col + hv) % 32, tg, g_bytes, T, c * Ct * 32, pad);
             settle_gate(wb, Ct, (b_col + hv) % 32, tg, b_bytes, T, c * Ct * 32, pad);
             asm volatile("fence" ::: "memory");
+            if constexpr (Ct > 0u) {
+                TK_CB_STORE_DONE(wb + (Ct - 1u) * tg + tidx(31u, 0) * 4u);
+            }
             cb_push_back(cb_qr, ck);
             cb_push_back(cb_kr, ck);
             cb_push_back(cb_v, cv);

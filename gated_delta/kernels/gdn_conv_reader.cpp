@@ -155,6 +155,7 @@ void kernel_main() {
                     move_row(rx + j * tx, t, wi + (3 + t) * tin, j);
                 }
             }
+            TK_CB_STORE_DONE(wi + (2u + T) * tin + tidx(m - 1u, 0) * 2u + 540u);
             asm volatile("fence" ::: "memory");
         }
         cb_push_back(cb_in, NW);

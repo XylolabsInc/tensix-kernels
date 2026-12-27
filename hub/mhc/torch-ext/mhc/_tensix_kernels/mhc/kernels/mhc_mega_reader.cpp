@@ -347,6 +347,16 @@ void kernel_main() {
             }
         }
         asm volatile("fence" ::: "memory");
+        uint32_t last_inject_word = linj + 512u + 3u * 32u + 28u;
+        if constexpr (BRANCH_RANKS == 1u || BRANCH_RANKS == 2u || BRANCH_RANKS == 4u) {
+            if (n_runs != 0u && run_len[n_runs - 1u] != 0u) {
+                const uint32_t tile = (BRANCH_RANKS - 1u) * nj + run_t0[n_runs - 1u] + run_len[n_runs - 1u] - 1u;
+                last_inject_word = lb + tile * mmega::BF_TILE + 512u + 96u + 28u;
+            }
+        } else if (nj != 0u) {
+            last_inject_word = lb + (nj - 1u) * mmega::BF_TILE + 512u + 96u + 28u;
+        }
+        TK_CB_STORE_DONE(last_inject_word);
         cb_push_back(c_b, nj * B_MULT);
         cb_push_back(c_inj_in, 1);
     }
@@ -376,6 +386,7 @@ void kernel_main() {
                 }
             }
         }
+        TK_CB_STORE_DONE(G == 0u ? lc + 2048u + 15u * 64u : lc1 + (G > 16u ? 3072u + (G - 17u) * 64u : 1024u + (G - 1u) * 64u) + 60u);
         asm volatile("fence" ::: "memory");
     } else {
         (void)INV_H_BITS;
@@ -400,6 +411,9 @@ void kernel_main() {
                     mmega::wr32(dst + 4u * w, mmega::rd32(src + 4u * w));
                 }
             }
+        }
+        if (nj != 0u) {
+            TK_CB_STORE_DONE(lg + 636u);
         }
         asm volatile("fence" ::: "memory");
     }
@@ -479,6 +493,9 @@ void kernel_main() {
             }
         }
         asm volatile("fence" ::: "memory");
+        constexpr uint32_t last_col = G - 1u;
+        constexpr uint32_t last_word = last_col < 16u ? 48u + last_col : 256u + 48u + last_col - 16u;
+        TK_CB_STORE_DONE(l_gt + last_word * 4u);
     } else {
         (void)rx0;
         (void)ry0;
@@ -514,6 +531,7 @@ void kernel_main() {
                 constexpr uint32_t last_word = last_col < 16u ? 48u + last_col : 256u + 48u + last_col - 16u;
                 tk::store_done(l_gt + last_word * 4u);
             } else {
+                TK_CB_STORE_DONE(l_gt + 192u);
                 asm volatile("fence" ::: "memory");
             }
             for (uint32_t p = 1; p < G; ++p) {
@@ -578,6 +596,9 @@ void kernel_main() {
     }
     asm volatile("fence" ::: "memory");
     cb_pop_front(c_norm, nj);
+    if (nj != 0u) {
+        TK_CB_STORE_DONE(lx + (4u * nj - 1u) * mmega::BF_TILE + 540u);
+    }
     cb_push_back(c_x, nk);
 
     if constexpr (EARLY_WUP == 0u) {

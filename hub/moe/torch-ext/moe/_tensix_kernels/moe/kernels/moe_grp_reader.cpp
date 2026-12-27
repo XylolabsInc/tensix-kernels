@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 #include "moe_grp.h"
 
 constexpr uint32_t cb_x = 0, cb_w = 1, cb_c = 2, cb_meta = 3, cb_b = 5, cb_scr = 9;
@@ -134,6 +135,7 @@ void kernel_main() {
 
     cb_reserve_back(cb_meta, 1);
     reinterpret_cast<volatile tt_l1_ptr uint32_t*>(get_write_ptr(cb_meta))[0] = mine;
+    TK_CB_STORE_DONE(get_write_ptr(cb_meta));
     cb_push_back(cb_meta, 1);
 
     Ring<NOCS> ring;
@@ -158,6 +160,7 @@ void kernel_main() {
             m[1] = j;
             m[2] = v;
         }
+        TK_CB_STORE_DONE(get_write_ptr(cb_meta) + 8u);
         cb_push_back(cb_meta, 1);
 
         // x: the unit's MB row tiles, all of H; the coefficients and the expert's table row
@@ -186,6 +189,9 @@ void kernel_main() {
             }
         }
         cb_push_back(cb_x, MB * KT);
+        if constexpr (MB > 0u) {
+            TK_CB_STORE_DONE(lc + MB * 2048u - 4u);
+        }
         cb_push_back(cb_c, MB);
 
         // gate/up

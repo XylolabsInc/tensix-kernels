@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 constexpr uint32_t cb_x = 0, cb_w = 1, cb_cos = 2, cb_sin = 3, cb_one = 4, cb_scr = 8;
 constexpr uint32_t TB = 2048;            // bytes of a bf16 tile
@@ -115,6 +116,7 @@ void kernel_main() {
                 o[k] = ONES;
             }
             asm volatile("fence" ::: "memory");
+            TK_CB_STORE_DONE(o + TB / 4u - 1u);
             cb_push_back(cb_one, 1);
             one_done = true;
         }
@@ -131,10 +133,14 @@ void kernel_main() {
             o[k] = ONES;
         }
         asm volatile("fence" ::: "memory");
+        TK_CB_STORE_DONE(o + TB / 4u - 1u);
         cb_push_back(cb_one, 1);
     }
     noc_async_read_barrier();  // the zeros, when the group is empty of reads
     asm volatile("fence" ::: "memory");
+    if (h0 < h1 && NT != 0u) {
+        TK_CB_STORE_DONE(x + (NT - 1u) * TB + row_word((h1 - 1u) % 32u) * 4u + 540u);
+    }
     cb_push_back(cb_x, NT);
 
     if (norm) {
@@ -164,6 +170,9 @@ void kernel_main() {
             }
         }
         asm volatile("fence" ::: "memory");
+        if (m != 0u && r0 < r1) {
+            TK_CB_STORE_DONE(w + (m - 1u) * TB + row_word(r1 - 1u) * 4u + 540u);
+        }
         cb_push_back(cb_w, m);
     }
 
@@ -189,6 +198,9 @@ void kernel_main() {
                 spread_row(scr + i * TB, tok, t + i * TB, r0, r1);
             }
             asm volatile("fence" ::: "memory");
+            if (r0 < r1) {
+                TK_CB_STORE_DONE(t + (2u * np - 1u) * TB + row_word(r1 - 1u) * 4u + 540u);
+            }
             cb_push_back(cb, 2 * np);
         }
     }

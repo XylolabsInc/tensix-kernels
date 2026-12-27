@@ -547,6 +547,9 @@ void kernel_main() {
         }
     }
     asm volatile("fence" ::: "memory");
+    if constexpr (LR_T > 0u) {
+        TK_CB_STORE_DONE(l_act_all + (LR_T - 1u) * mmega::BF_TILE + 540u);
+    }
     cb_push_back(c_act_all, LR_T);
 
     // 9. Retire Writer W_up tiles & launch/retire W_router[sb=1]

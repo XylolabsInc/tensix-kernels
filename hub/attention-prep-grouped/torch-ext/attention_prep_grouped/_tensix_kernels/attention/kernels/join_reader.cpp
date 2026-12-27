@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 constexpr uint32_t cb_o = 0, cb_g = 1, cb_scr = 8;
 constexpr uint32_t TB = 2048;
@@ -77,6 +78,9 @@ void kernel_main() {
             move_row(scr + t * TB, h % 32, ot, t);
         }
         asm volatile("fence" ::: "memory");
+        if (T != 0u) {
+            TK_CB_STORE_DONE(ot + row_word(T - 1u) * 4u + 540u);
+        }
         cb_push_back(cb_o, 1);
         if (mode == 0) {
             continue;
@@ -109,6 +113,9 @@ void kernel_main() {
             }
         }
         asm volatile("fence" ::: "memory");
+        if (T != 0u) {
+            TK_CB_STORE_DONE(gt + (mode == 1u ? 512u + (8u * T - 1u) * 4u : row_word(T - 1u) * 4u + 540u));
+        }
         cb_push_back(cb_g, 1);
     }
 }

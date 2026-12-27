@@ -1,35 +1,101 @@
 # Phase, canonical kernel path, and source around the required read-back.
+push	attention/kernels/join_reader.cpp	if (T != 0u) { TK_CB_STORE_DONE(ot + row_word(T - 1u) * 4u + 540u); }
+push	attention/kernels/join_reader.cpp	if (T != 0u) { TK_CB_STORE_DONE(gt + (mode == 1u ? 512u + (8u * T - 1u) * 4u : row_word(T - 1u) * 4u + 540u)); }
 send	attention/kernels/prep_gate.cpp	if (T != 0) { tk::store_done(out + (n - 1u) * TB + 512u + (8u * T - 1u) * 4u); }
+push	attention/kernels/prep_kv_k_reader.cpp	} TK_CB_STORE_DONE(get_write_ptr(apkv::cb_one) + tb - 4u); cb_push_back(apkv::cb_one, 1);
+push	attention/kernels/prep_kv_k_reader.cpp	cb_push_back(apkv::cb_cache, DT); TK_CB_STORE_DONE(meta + 2u); cb_push_back(apkv::cb_meta, 1);
 send	attention/kernels/prep_kv_kv_writer.cpp	const uint32_t last_exp = ((fd + 1u) * 16u + rd) & ~3u; tk::store_done(lc + (DT - 1u) * cbytes + last_exp); }
+push	attention/kernels/prep_kv_q_reader.cpp	} TK_CB_STORE_DONE(get_write_ptr(apkv::cb_one) + tb - 4u); cb_push_back(apkv::cb_one, 1);
+push	attention/kernels/prep_kv_v_reader.cpp	cb_push_back(apkv::cb_cache, DT); TK_CB_STORE_DONE(meta + 2u); cb_push_back(apkv::cb_meta, 1);
+push	attention/kernels/prep_reader.cpp	asm volatile("fence" ::: "memory"); TK_CB_STORE_DONE(o + TB / 4u - 1u); cb_push_back(cb_one, 1);
+push	attention/kernels/prep_reader.cpp	asm volatile("fence" ::: "memory"); TK_CB_STORE_DONE(o + TB / 4u - 1u); cb_push_back(cb_one, 1);
+push	attention/kernels/prep_reader.cpp	if (h0 < h1 && NT != 0u) { TK_CB_STORE_DONE(x + (NT - 1u) * TB + row_word((h1 - 1u) % 32u) * 4u + 540u); }
+push	attention/kernels/prep_reader.cpp	if (m != 0u && r0 < r1) { TK_CB_STORE_DONE(w + (m - 1u) * TB + row_word(r1 - 1u) * 4u + 540u); }
+push	attention/kernels/prep_reader.cpp	if (r0 < r1) { TK_CB_STORE_DONE(t + (2u * np - 1u) * TB + row_word(r1 - 1u) * 4u + 540u); }
+push	attention/kernels/sdpa_sink_merge_reader.cpp	asm volatile("fence" ::: "memory"); TK_CB_STORE_DONE(get_write_ptr(cb_meta)); cb_push_back(cb_meta, 1);
+push	attention/kernels/sdpa_sink_reader.cpp	asm volatile("fence" ::: "memory"); TK_CB_STORE_DONE(get_write_ptr(cb_one) + FB - 4u); cb_push_back(cb_one, 1);
+push	attention/kernels/sdpa_sink_reader.cpp	} TK_CB_STORE_DONE((owns_sink ? l0_dst : m0_dst) + (512u + 15u * 16u) * 4u); cb_push_back(cb_m0, 1);
+push	attention/kernels/sdpa_sink_reader.cpp	asm volatile("fence" ::: "memory"); TK_CB_STORE_DONE(meta + 2u); cb_push_back(cb_meta, 1);
+push	attention/kernels/sdpa_sink_reader.cpp	if constexpr (D_T > 0u && GQA > 0u) { TK_CB_STORE_DONE(q_dst + (D_T - 1u) * TB + bf16_row_word(GQA - 1u) * 4u + 540u); }
+push	attention/kernels/sdpa_sink_reader.cpp	if constexpr (GQA > 0u) { TK_CB_STORE_DONE(get_write_ptr(cb_mask) + ((GQA > 16u ? 768u + (GQA - 17u) * 16u : 256u + (GQA - 1u) * 16u) + 15u) * 4u); }
 send	attention/kernels/sdpa_sink_writer.cpp	copy_bf16_row0(rd + d * TB, r, dst); tk::store_done(dst + 512u + 28u); noc_async_write_page(page_base + d, o_acc, dst);
 send	dense_reader/kernels/dense_writer.cpp	} tk::store_done(rec + 2u * TROWS * TOPK - 1u); noc_async_write_page(slot, r_acc, get_write_ptr(cb_rec));
+push	dense_reader/kernels/fast_gated_gnorm_reader.cpp	asm volatile("fence" ::: "memory"); TK_CB_STORE_DONE(get_write_ptr(cb_one) + 2044u); cb_push_back(cb_one, 1);
+push	dense_reader/kernels/fast_gated_gnorm_reader.cpp	const uint32_t last = TG - 1u; TK_CB_STORE_DONE((Z_DIRECT ? lpy : lpz) + (last >> 5) * 2048u + ((last & 16u) ? 3u : 1u) * 512u + ((last & 15u) + 1u) * 32u - 4u); }
+push	dense_reader/kernels/fast_gated_gnorm_writer.cpp	const uint32_t last = TG - 1u; TK_CB_STORE_DONE(lpw + (last >> 5) * 2048u + ((last & 16u) ? 3u : 1u) * 512u + ((last & 15u) + 1u) * 32u - 4u); }
 send	dense_reader/kernels/fast_gated_gnorm_writer.cpp	} tk::store_done(dst_tile + 512u + 28u); const uint64_t oa = fggn_w::next_addr<OUT_DRAM>(out_addr, o_bank, o_boff);
+push	dense_reader/kernels/fast_linear_reader.cpp	asm volatile("fence" ::: "memory"); TK_CB_STORE_DONE(dst + (XROWS > 0 ? 135u : 511u)); cb_push_back(cb_sc, 1);
+push	dense_reader/kernels/fast_rmsnorm_reader.cpp	asm volatile("fence" ::: "memory"); TK_CB_STORE_DONE(get_write_ptr(cb_one) + 2044u); cb_push_back(cb_one, 1);
+push	dense_reader/kernels/fast_rmsnorm_reader.cpp	const uint32_t last = KT0 - 1u; TK_CB_STORE_DONE(lp + (last >> 5) * X_CB_TILE + ((last & 16u) ? 3u : 1u) * (X_FP32 ? 1024u : 512u) + ((last & 15u) + 1u) * (X_FP32 ? 64u : 32u) - 4u); }
+push	dense_reader/kernels/fast_rmsnorm_reader.cpp	const uint32_t last = n_own - 1u; TK_CB_STORE_DONE(lx + (last >> 5) * X_CB_TILE + ((last & 16u) ? 3u : 1u) * (X_FP32 ? 1024u : 512u) + ((last & 15u) + 1u) * (X_FP32 ? 64u : 32u) - 4u); }
+push	dense_reader/kernels/fast_rmsnorm_reader.cpp	const uint32_t last = KT0 - 1u; TK_CB_STORE_DONE(ladd0 + (last >> 5) * 2048u + ((last & 16u) ? 3u : 1u) * 512u + ((last & 15u) + 1u) * 32u - 4u); }
+push	dense_reader/kernels/fast_rmsnorm_reader.cpp	const uint32_t last = n_own - 1u; TK_CB_STORE_DONE(lres + (last >> 5) * 2048u + ((last & 16u) ? 3u : 1u) * 512u + ((last & 15u) + 1u) * 32u - 4u); }
+push	dense_reader/kernels/fast_rmsnorm_reader.cpp	const uint32_t last = n_own - 1u; TK_CB_STORE_DONE(lw + (NW - 1u) * nd * frms::BF_TILE + (last >> 5) * 2048u + ((last & 16u) ? 3u : 1u) * 512u + ((last & 15u) + 1u) * 32u - 4u); }
 send	dense_reader/kernels/fast_rmsnorm_writer.cpp	} tk::store_done(dst + (OUT_FP32 ? 1084u : 540u)); const uint64_t ya = next_x_addr<OUT_DRAM, OUT_FP32>(y_addr, bank, boff);
+push	dense_reader/kernels/fast_rmsnorm_writer.cpp	const uint32_t last = KT1 - 1u; TK_CB_STORE_DONE(lp1 + (last >> 5) * (X_FP32 ? frms_w::FP32_TILE : frms_w::BF_TILE) + ((last & 16u) ? 3u : 1u) * (X_FP32 ? 1024u : 512u) + ((last & 15u) + 1u) * (X_FP32 ? 64u : 32u) - 4u); }
+push	dense_reader/kernels/fast_rmsnorm_writer.cpp	const uint32_t last = KT1 - 1u; TK_CB_STORE_DONE(ladd1 + (last >> 5) * 2048u + ((last & 16u) ? 3u : 1u) * 512u + ((last & 15u) + 1u) * 32u - 4u); }
 send	dense_reader/kernels/reduce2_add_rmsnorm_writer.cpp	if (n_own != 0) { tk::store_done(lscr + (n_own - 1u) * BF_TILE + 512u + 28u); }
+push	dense_reader/kernels/reduce2_add_rmsnorm_writer.cpp	asm volatile("fence" ::: "memory"); TK_CB_STORE_DONE(get_write_ptr(cb_one) + 2044u); cb_push_back(cb_one, 1);
+push	dense_reader/kernels/reduce2_add_rmsnorm_writer.cpp	const uint32_t last = r0 + n_own - 1u; TK_CB_STORE_DONE(lw + ((last & 16u) ? 3u : 1u) * 512u + ((last & 15u) + 1u) * 32u - 4u); }
+push	dense_reader/kernels/reduce2_post_rmsnorm_reader.cpp	const uint32_t last = r0 + n_own - 1u; TK_CB_STORE_DONE(lr + ((last & 16u) ? 3u : 1u) * (RES_FP32 ? 1024u : 512u) + ((last & 15u) + 1u) * (RES_FP32 ? 64u : 32u) - 4u); }
 send	dense_reader/kernels/reduce2_post_rmsnorm_writer.cpp	} tk::store_done(dst + (OUT_FP32 ? 1084u : 540u)); const uint64_t oa = get_noc_addr_from_bank_id<OUT_DRAM>(bank, out_addr + boff);
+push	dense_reader/kernels/reduce2_post_rmsnorm_writer.cpp	asm volatile("fence" ::: "memory"); TK_CB_STORE_DONE(get_write_ptr(cb_one) + 2044u); cb_push_back(cb_one, 1);
+push	dense_reader/kernels/reduce2_post_rmsnorm_writer.cpp	const uint32_t last = r0 + n_own - 1u; TK_CB_STORE_DONE(lw + ((last & 16u) ? 3u : 1u) * 512u + ((last & 15u) + 1u) * 32u - 4u); }
 rel-send	dense_reader/kernels/reduce4_add_rmsnorm_writer.cpp	if (n_own != 0) { tk::store_done(lscr + (n_own - 1u) * BF_TILE + 512u + 28u); }
+rel-push	dense_reader/kernels/reduce4_add_rmsnorm_writer.cpp	asm volatile("fence" ::: "memory"); TK_CB_STORE_DONE(get_write_ptr(cb_one) + 2044u); cb_push_back(cb_one, 1);
+rel-push	dense_reader/kernels/reduce4_add_rmsnorm_writer.cpp	const uint32_t last = r0 + n_own - 1u; TK_CB_STORE_DONE(lw + ((last & 16u) ? 3u : 1u) * 512u + ((last & 15u) + 1u) * 32u - 4u); }
 rel-send	dense_reader/kernels/reduce4_post_rmsnorm_writer.cpp	} tk::store_done(dst + 512u + 28u); const uint64_t oa = get_noc_addr_from_bank_id<false>(bank, out_addr + boff);
+rel-push	dense_reader/kernels/reduce4_post_rmsnorm_writer.cpp	asm volatile("fence" ::: "memory"); TK_CB_STORE_DONE(get_write_ptr(cb_one) + 2044u); cb_push_back(cb_one, 1);
+rel-push	dense_reader/kernels/reduce4_post_rmsnorm_writer.cpp	const uint32_t last = r0 + n_own - 1u; TK_CB_STORE_DONE(lwpre + ((last & 16u) ? 3u : 1u) * 512u + ((last & 15u) + 1u) * 32u - 4u); }
 send	flung/kernels/flung_mod_split6_reader.cpp	} tk::store_done(f1 + 7); noc_async_write(dst_base, out_a.get_noc_addr(t_start + k), flmod::BF_TILE);
+push	gated_delta/kernels/gdn_conv_reader.cpp	} TK_CB_STORE_DONE(wi + (2u + T) * tin + tidx(m - 1u, 0) * 2u + 540u); asm volatile("fence" ::: "memory");
 send	gated_delta/kernels/gdn_conv_reader.cpp	} tk::store_done(rw + j * ts + tidx(2 + T, 0) * 2u + 512u + 28u); noc_async_write_page((it / CT) * CT + it % CT, v_acc, rw + j * ts);
 send	gated_delta/kernels/gdn_conv_reader.cpp	} tk::store_done(sl + (NSLOT - 1u) * ts + tidx(2, 0) * 2u + 512u + 28u); for (uint32_t a = 0; a < NSLOT; a++) {
 send	gated_delta/kernels/gdn_conv_reader.cpp	} tk::store_done(rs + (m - 1u) * ts + tidx(2, 0) * 2u + 512u + 28u); for (uint32_t j = 0; j < m; j++) {
 send	gated_delta/kernels/gdn_conv_writer.cpp	if constexpr (T > 0) { tk::store_done(wo + (m - 1u) * to + tidx(T - 1u, 0) * 2u + 512u + 28u); }
+push	gated_delta/kernels/gdn_fast_reader.cpp	} TK_CB_STORE_DONE((raw ? wn : wb) + at(0, items != 0u ? items - 1u : 31u) * 4u); asm volatile("fence" ::: "memory");
+push	gated_delta/kernels/gdn_fast_reader.cpp	} TK_CB_STORE_DONE(gnorm && Vt != 0u ? cst + (1u + Vt) * tf + at(0, 31u) * 4u : cst + tf + at(31u, 30u) * 4u); cb_push_back(cb_ones, nconst);
 send	gated_delta/kernels/gdn_fast_writer.cpp	} tk::store_done(d + at(2, 16) / 2 + 7u); const uint32_t page = page_of(c);
+push	gated_delta/kernels/gdn_reader.cpp	if constexpr (Vt > 0u) { TK_CB_STORE_DONE(w + (Vt - 1u) * tf + tidx(0, 31u) * 4u); }
+push	gated_delta/kernels/gdn_reader.cpp	if (kv * ts >= 4u) { TK_CB_STORE_DONE(w + kv * ts - 4u); }
+push	gated_delta/kernels/gdn_reader.cpp	if constexpr (Ct > 0u) { TK_CB_STORE_DONE(wb + (Ct - 1u) * tg + tidx(31u, 0) * 4u); }
+push	gated_delta/kernels/gdn_verify_reader.cpp	asm volatile("fence" ::: "memory"); TK_CB_STORE_DONE(gnorm && Vt != 0u ? c + (1u + Vt) * tf + tidx(0, 31u) * 4u : c + tf + tidx(31u, 30u) * 4u); cb_push_back(cb_ones, nconst - 1);
+push	gated_delta/kernels/gdn_verify_reader.cpp	if (items != 0u) { TK_CB_STORE_DONE((SSM ? wD : (raw && !KDA ? wn : wb)) + tidx(0, items - 1u) * 4u); }
+push	gated_delta/kernels/gdn_verify_reader.cpp	if (f_nc != 0u && !(GDN_FOLD_SKIP & 2)) { TK_CB_STORE_DONE(wi + (2u + R) * tx + tidx(f_nc - 1u, 16) * 2u + 28u); }
+push	gated_delta/kernels/gdn_verify_reader.cpp	if (gnorm && Vt != 0u) { TK_CB_STORE_DONE(wgg + (Vt - 1u) * tgt + tidx(row, 16) * egt + 16u * egt - 4u); } else if (packed_qkv && Vt != 0u) {
+push	gated_delta/kernels/gdn_verify_reader.cpp	} else if (packed_qkv && Vt != 0u) { TK_CB_STORE_DONE(vg + (Vt - 1u) * tx + tidx(row, 16) * ex + 16u * ex - 4u); } else if (packed_qkv && Kt != 0u) {
+push	gated_delta/kernels/gdn_verify_reader.cpp	} else if (packed_qkv && Kt != 0u) { TK_CB_STORE_DONE(wkg + (Kt - 1u) * tx + tidx(row, 16) * ex + 16u * ex - 4u); }
+push	gated_delta/kernels/gdn_verify_reader.cpp	if constexpr (Kt > 0u) { TK_CB_STORE_DONE(wn + tidx(Kt - 1u, 16) * 4u + 60u); }
+push	gated_delta/kernels/gdn_verify_reader.cpp	if constexpr (Kt > 0u) { TK_CB_STORE_DONE(wk + (Kt - 1u) * tq + tidx(0, 16) * eq + 16u * eq - 4u); }
+push	gated_delta/kernels/gdn_verify_reader.cpp	if constexpr (Vt > 0u) { TK_CB_STORE_DONE(wv + (Vt - 1u) * tx + tidx(0, 16) * ex + 16u * ex - 4u); }
 send	gated_delta/kernels/gdn_verify_writer.cpp	} tk::store_done(ws + c * tx + tidx(2, 16) * 2u + 28u); noc_async_write_page(page, cs_acc, ws + c * tx);
 send	gated_delta/kernels/gdn_verify_writer.cpp	if constexpr (Vt > 0) { tk::store_done(stage + (Vt - 1u) * to + tidx(r, 16) * eo + 16u * eo - 4u); }
+push	gated_delta/kernels/gdn_verify_writer.cpp	if (Vt != 0u && items != 0u) { TK_CB_STORE_DONE(wa + (Vt - 1u) * tf + tidx(items - 1u, 16) * 4u + 60u); }
 send	gated_delta/kernels/gdn_verify_writer.cpp	if constexpr (Vt > 0 && R > 0) { tk::store_done(stage + (Vt - 1u) * to + tidx(R - 1u, 16) * eo + 16u * eo - 4u); }
+push	int4/kernels/w4a16_reader.cpp	} TK_CB_STORE_DONE(get_write_ptr(cb_one) + 540u); cb_push_back(cb_one, 1);
+push	int4/kernels/w4a16_reader.cpp	if constexpr (KB > 0u) { TK_CB_STORE_DONE(lx + (KB - 1u) * tx + (((KB - 1u) & 16u) ? 1024u : 0u) + ((KB - 1u) & 15u) * 32u + 540u); }
+push	int4/kernels/w4a16_wload.h	if (pages != 0u) { TK_CB_STORE_DONE(base + (pages - 1u) * BFP4_TILE + 60u); }
 send	lm_head_topk/kernels/fast_head_writer.cpp	} else { tk::store_done(rec_buf + last_record_word); noc_async_write_page(slot, r_acc, rec_ptr);
+push	mhc/kernels/mhc_down_up_reader.cpp	if (nj != 0u) { TK_CB_STORE_DONE(lx + (4u * nj - 1u) * TB_BF16 + 540u); }
+push	mhc/kernels/mhc_down_up_reader.cpp	if (nj != 0u) { TK_CB_STORE_DONE(lns + (4u * nj - 1u) * TB_BF16 + 540u); }
 send	mhc/kernels/mhc_down_up_writer.cpp	clean_row0_tile(lsrc, scr); tk::store_done(scr + 512u + 28u); const auto act_out_acc = TensorAccessor(out_args, out_addr, TB_BF16);
 send	mhc/kernels/mhc_down_up_writer.cpp	} tk::store_done(dp + 48u); const auto inj_acc = TensorAccessor(inj_args, inj_addr, TB_BF16);
+push	mhc/kernels/mhc_mega_reader.cpp	} TK_CB_STORE_DONE(last_inject_word); cb_push_back(c_b, nj * B_MULT);
+push	mhc/kernels/mhc_mega_reader.cpp	} TK_CB_STORE_DONE(G == 0u ? lc + 2048u + 15u * 64u : lc1 + (G > 16u ? 3072u + (G - 17u) * 64u : 1024u + (G - 1u) * 64u) + 60u); asm volatile("fence" ::: "memory");
+push	mhc/kernels/mhc_mega_reader.cpp	if (nj != 0u) { TK_CB_STORE_DONE(lg + 636u); }
 send	mhc/kernels/mhc_mega_reader.cpp	mmega::wr32(l_gather + 12, s3); tk::store_done(l_gather + 12u); noc_async_write(l_gather, get_noc_addr(px[0], py[0], l_gather + idx * 16u), 16u);
+push	mhc/kernels/mhc_mega_reader.cpp	constexpr uint32_t last_word = last_col < 16u ? 48u + last_col : 256u + 48u + last_col - 16u; TK_CB_STORE_DONE(l_gt + last_word * 4u); } else {
 send	mhc/kernels/mhc_mega_reader.cpp	constexpr uint32_t last_word = last_col < 16u ? 48u + last_col : 256u + 48u + last_col - 16u; tk::store_done(l_gt + last_word * 4u); } else {
+push	mhc/kernels/mhc_mega_reader.cpp	} else { TK_CB_STORE_DONE(l_gt + 192u); asm volatile("fence" ::: "memory");
 send	mhc/kernels/mhc_mega_reader.cpp	mmega::wr32(l_gather + 12, s3); tk::store_done(l_gather + 12u); noc_async_write(l_gather, get_noc_addr(px[0], py[0], l_gather + idx * 16u), 16u);
+push	mhc/kernels/mhc_mega_reader.cpp	if (nj != 0u) { TK_CB_STORE_DONE(lx + (4u * nj - 1u) * mmega::BF_TILE + 540u); }
 send	mhc/kernels/mhc_mega_reader.cpp	} tk::store_done(lp_dn + (SBW0 - 1u) * mmega::F32_TILE + 124u); }
 send	mhc/kernels/mhc_mega_reader.cpp	} tk::store_done(my_g + 60u); for (uint32_t p = 0; p < G; ++p) {
 send	mhc/kernels/mhc_mega_reader.cpp	} tk::store_done(lp_r + (R_SBW0 - 1u) * mmega::F32_TILE + 124u); }
 send	mhc/kernels/mhc_mega_writer.cpp	constexpr uint32_t packed = SBW1 < LR_T - SBW0 ? SBW1 : LR_T - SBW0; tk::store_done(lp + (packed - 1u) * mmega::F32_TILE + 124u); }
 send	mhc/kernels/mhc_mega_writer.cpp	const uint32_t packed = sbw < LR_T - n0 ? sbw : LR_T - n0; tk::store_done(lp + (packed - 1u) * mmega::F32_TILE + 124u); }
 send	mhc/kernels/mhc_mega_writer.cpp	} tk::store_done(my_g + 60u); for (uint32_t p = 0; p < G; ++p) {
+push	mhc/kernels/mhc_mega_writer.cpp	if constexpr (LR_T > 0u) { TK_CB_STORE_DONE(l_act_all + (LR_T - 1u) * mmega::BF_TILE + 540u); }
 send	mhc/kernels/mhc_mega_writer.cpp	} tk::store_done(lp + (R_SBW1 - 1u) * mmega::F32_TILE + 124u); }
 send	mhc/kernels/mhc_mega_writer.cpp	if (sbw != 0u) { tk::store_done(lp + (sbw - 1u) * mmega::F32_TILE + 124u); }
 send	mhc/kernels/mhc_mega_writer.cpp	if constexpr (R_K > 0u) { tk::store_done(l_logits + 8u * (R_K - 1u) + 4u); }
@@ -38,21 +104,46 @@ send	mhc/kernels/mhc_mega_writer.cpp	mmega::wr16(lwo + 2u * R_K, mmega::q30_to_b
 send	mhc/kernels/mhc_mega_writer.cpp	} tk::store_done(l_wscr + 96u); const auto inj_acc = TensorAccessor(inj_args, inj_out_addr, mmega::BF_TILE);
 send	mhc/kernels/mhc_pre_reader.cpp	constexpr uint32_t last_word = last_core < 16u ? 48u + last_core : 256u + 48u + last_core - 16u; tk::store_done(gtile + last_word); const uint64_t mcast_data = get_noc_multicast_addr(mx0, my0, mx1, my1, gath_base);
 send	mhc/kernels/mhc_pre_reader.cpp	*sem_bcast = 1; tk::store_done(sem_bcast_addr); const uint64_t mcast_sem = get_noc_multicast_addr(mx0, my0, mx1, my1, sem_bcast_addr);
+push	mhc/kernels/mhc_pre_reader.cpp	} else { TK_CB_STORE_DONE(gtile + 48u); asm volatile("fence" ::: "memory");
 send	mhc/kernels/mhc_pre_reader.cpp	noc_semaphore_set(sem_bcast, 0); tk::store_done(local_buf + 3); noc_async_write(scr_base + cid * 16, get_noc_addr(c0_x, c0_y, scr_base + cid * 16), 16);
+push	moe/kernels/moe_dnr_reader.cpp	reinterpret_cast<volatile tt_l1_ptr uint32_t*>(get_write_ptr(cb_meta))[0] = u * (IT / KW); TK_CB_STORE_DONE(get_write_ptr(cb_meta)); cb_push_back(cb_meta, 1);
+push	moe/kernels/moe_fast_dn_reader.cpp	asm volatile("fence" ::: "memory"); TK_CB_STORE_DONE(get_write_ptr(cb_meta)); cb_push_back(cb_meta, 1);
+push	moe/kernels/moe_fast_dn_reader.cpp	if (last_scale_word != 0u) { TK_CB_STORE_DONE(last_scale_word); }
+push	moe/kernels/moe_fast_gu_reader.cpp	if (my_units != 0u) { TK_CB_STORE_DONE(meta + my_units - 1u); }
+push	moe/kernels/moe_fast_gu_reader.cpp	if (gcnt_i != 0u) { TK_CB_STORE_DONE(bt_base + (gcnt_i - 1u) * mfast::BF_TILE + 540u); }
+push	moe/kernels/moe_fast_gu_reader.cpp	if (my_total > 0u) { TK_CB_STORE_DONE(lws_base + (my_total - 1u) * mfast::BF_TILE + 540u); cb_push_back(cb_ws, my_total);
+push	moe/kernels/moe_fast_gu_reader.cpp	if (my_total != 0u) { TK_CB_STORE_DONE(lws_base + (my_total - 1u) * mfast::BF_TILE + 540u); }
+push	moe/kernels/moe_fast_up_reader.cpp	if (my_total != 0u) { TK_CB_STORE_DONE(meta + my_total - 1u); }
 send	moe/kernels/moe_grp_plan.cpp	} tk::store_done(last_word); noc_async_write(scr + OFF_U, u_acc.get_noc_addr(0), UBYTES);
-send	moe/kernels/moe_gur_reader.cpp	if constexpr (G > 1u) { tk::store_done(t + 511u); }
+push	moe/kernels/moe_grp_reader.cpp	reinterpret_cast<volatile tt_l1_ptr uint32_t*>(get_write_ptr(cb_meta))[0] = mine; TK_CB_STORE_DONE(get_write_ptr(cb_meta)); cb_push_back(cb_meta, 1);
+push	moe/kernels/moe_grp_reader.cpp	} TK_CB_STORE_DONE(get_write_ptr(cb_meta) + 8u); cb_push_back(cb_meta, 1);
+push	moe/kernels/moe_grp_reader.cpp	if constexpr (MB > 0u) { TK_CB_STORE_DONE(lc + MB * 2048u - 4u); }
+push	moe/kernels/moe_gu2_reader.cpp	} TK_CB_STORE_DONE(get_write_ptr(cb_ws) + 540u); cb_push_back(cb_ws, 1);
+push	moe/kernels/moe_gu_reader.cpp	} TK_CB_STORE_DONE(get_write_ptr(cb_ws) + 540u); cb_push_back(cb_ws, 1);
+push	moe/kernels/moe_gur_reader.cpp	reinterpret_cast<volatile tt_l1_ptr uint32_t*>(get_write_ptr(cb_meta))[0] = units; TK_CB_STORE_DONE(get_write_ptr(cb_meta)); cb_push_back(cb_meta, 1);
+send	moe/kernels/moe_gur_reader.cpp	if constexpr (G > 1u) { tk::store_done(t + 511u); } else {
+push	moe/kernels/moe_gur_reader.cpp	} else { TK_CB_STORE_DONE(t + 511u); }
 send	moe/kernels/moe_route.cpp	if constexpr (R > 0) { tk::store_done(lg + tile_off(R - 1u, 0, 2)); }
 send	moe/kernels/moe_route.cpp	constexpr uint32_t last_slot = SLOT ? K : K - 1u; tk::store_done(li + (tile_off(R - 1u, last_slot, ES) & ~3u)); }
 send	moe/kernels/moe_router_fused_writer.cpp	if (cid != 0) { tk::store_done(last_word); noc_async_write(
 send	moe/kernels/moe_router_fused_writer.cpp	constexpr uint32_t OUT_N = K + (HAS_SLOT ? 1u : 0u) + FIXED_ONES; tk::store_done(ow + ((OUT_N - 1u) & ~1u)); const auto i_acc = TensorAccessor(i_args, ids_addr, IDS_PAGE);
-send	moe/kernels/moe_upr_reader.cpp	if constexpr (G > 1u) { tk::store_done(t + 2044u); }
+push	moe/kernels/moe_upr_reader.cpp	reinterpret_cast<volatile tt_l1_ptr uint32_t*>(get_write_ptr(cb_meta))[0] = units; TK_CB_STORE_DONE(get_write_ptr(cb_meta)); cb_push_back(cb_meta, 1);
+send	moe/kernels/moe_upr_reader.cpp	if constexpr (G > 1u) { tk::store_done(t + 2044u); } else {
+push	moe/kernels/moe_upr_reader.cpp	} else { TK_CB_STORE_DONE(t + 2044u); }
+push	ple/kernels/ple_conv_ring_reader.cpp	asm volatile("fence" ::: "memory"); TK_CB_STORE_DONE(sb + 48u); cb_push_back(cb_sig, 1);
+push	ple/kernels/ple_conv_ring_reader.cpp	if constexpr (KA > 0u && (GCONV_BCAST)) { TK_CB_STORE_DONE(g_l1 + (KA - 1u) * BF16_TILE_BYTES + 512u + 124u); }
 send	ple/kernels/ple_conv_ring_writer.cpp	if constexpr (G > 1) { tk::store_done(g32 + fp32_tile_idx(3u, G - 1u)); const uint64_t mcast_dst = get_noc_multicast_addr(mcast_x0, mcast_y0, mcast_x1, mcast_y1, gath_l1);
 send	ple/kernels/ple_conv_ring_writer.cpp	*sem_mcast = 1; tk::store_done(sem_mcast_addr); const uint64_t mcast_sem =
+push	ple/kernels/ple_conv_ring_writer.cpp	} else { TK_CB_STORE_DONE(g32 + fp32_tile_idx(3u, 0u)); asm volatile("fence" ::: "memory");
 send	ple/kernels/ple_conv_ring_writer.cpp	const uint64_t dst_raw = get_noc_addr(root_x, root_y, raw_l1 + cid * 16u); tk::store_done(send32 + 3); noc_async_write(send_l1, dst_raw, 16u);
+push	ple/kernels/ple_gate_reader.cpp	if constexpr (KA > 0u) { TK_CB_STORE_DONE(k_l1 + (KA - 1u) * BF16_TILE_BYTES + 512u + 124u); }
+push	ple/kernels/ple_gate_reader.cpp	if constexpr (KA > 0u && (GK_BCAST || GQ_BCAST)) { TK_CB_STORE_DONE((GQ_BCAST ? gq_l1 : gk_l1) + (KA - 1u) * BF16_TILE_BYTES + 512u + 124u); }
 send	ple/kernels/ple_gate_writer.cpp	if constexpr (G > 1) { tk::store_done(gq + fp32_tile_idx(3u, G - 1u)); const uint64_t mcast_dst = get_noc_multicast_addr(mcast_x0, mcast_y0, mcast_x1, mcast_y1, gath_l1);
 send	ple/kernels/ple_gate_writer.cpp	*sem_mcast = 1; tk::store_done(sem_mcast_addr); const uint64_t mcast_sem =
+push	ple/kernels/ple_gate_writer.cpp	} else { TK_CB_STORE_DONE(gq + fp32_tile_idx(3u, 0u)); asm volatile("fence" ::: "memory");
 send	ple/kernels/ple_gate_writer.cpp	const uint64_t dst_raw = get_noc_addr(root_x, root_y, raw_l1 + cid * 32u); tk::store_done(send32 + 7); noc_async_write(send_l1, dst_raw, 32u);
 send	ple/kernels/ple_gate_writer.cpp	const uint64_t dst_dot = get_noc_addr(root_x, root_y, dot_raw_l1 + cid * 16u); tk::store_done(send32 + 3); noc_async_write(send_l1, dst_dot, 16u);
+push	ple/kernels/ple_gate_writer.cpp	asm volatile("fence" ::: "memory"); TK_CB_STORE_DONE(dg32 + fp32_tile_idx(3u, G - 1u)); cb_push_back(cb_dot_gath, 1);
 send	ple/kernels/ple_gate_writer.cpp	const auto out_acc = TensorAccessor(out_args, out_addr, BF16_TILE_BYTES); tk::store_done(ob + 48u); noc_async_write_page(0, out_acc, out_l1);
 send	ple/kernels/ple_gather_int2.cpp	} tk::store_done(out_slot_l1 + OUT_ROW_BYTES - 4u); };
 send	ple/kernels/ple_gather_int2.cpp	hist_ptr[1] = tok; tk::store_done(hist_ptr + 1); noc_async_write(ids_l1, hist_acc.get_noc_addr(0), 64u);
@@ -86,5 +177,12 @@ send	strata/kernels/bh_softmax_topk.cpp	} tk::store_done(out_w + 30u); noc_async
 send	strata/kernels/ple_gather_160.cpp	if constexpr (H_COUNT > 0u) { tk::store_done(out_slot_l1 + OUT_ROW_BYTES - 4u); }
 send	strata/kernels/ple_gather_160.cpp	hist_ptr[1] = tok; tk::store_done(hist_ptr + 1u); noc_async_write(ids_l1, hist_acc.get_noc_addr(0), 64u);
 send	strata/kernels/strata_fwht128.cpp	sfwht::copy32(dst_t + 512u, src_t + ro + 512u); tk::store_done(dst_t + 512u + 28u); noc_async_write_page(gr * 4u + c, y_acc, dst_t);
+push	ternary_matmul/kernels/had_reader.cpp	} TK_CB_STORE_DONE(get_write_ptr(cb_h) + 2044u); cb_push_back(cb_h, 1);
+push	ternary_matmul/kernels/had_reader.cpp	} TK_CB_STORE_DONE(page + row_off(31u) + 540u); cb_push_back(cb_xb, 1);
 send	ternary_matmul/kernels/had_writer.cpp	copy_words(out + a * tx + 512, y + row_off(a) + 512, 32); tk::store_done(out + a * tx + 512u + 28u); noc_async_write_page(32 * b + a, o_acc, out + a * tx);
+push	ternary_matmul/kernels/t2_reader.cpp	} TK_CB_STORE_DONE(get_write_ptr(cb_one) + 540u); cb_push_back(cb_one, 1);
+push	ternary_matmul/kernels/t2_reader.cpp	} TK_CB_STORE_DONE(get_write_ptr(cb_h) + 2044u); cb_push_back(cb_h, 1);
+push	ternary_matmul/kernels/t2_reader.cpp	} TK_CB_STORE_DONE(page + row_off(31u) + 540u); cb_push_back(cb_xb, 1);
+push	ternary_matmul/kernels/t2_reader.cpp	if constexpr (!XDMA && KW > 0u) { TK_CB_STORE_DONE(ring + (slot + KW - 1u) * tx + row_off(((kt0 + KW - 1u) / GT) & 31u) + 540u); }
+push	ternary_matmul/kernels/t2_wload.h	if (pages != 0u) { TK_CB_STORE_DONE(base + (pages - 1u) * tb + 60u); }
 send	ternary_matmul/kernels/t2_writer.cpp	} tk::store_done(rec + 2u * TOPK - 1u); noc_async_write_page(slot, r_acc, get_write_ptr(cb_rec));

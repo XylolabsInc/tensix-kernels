@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 namespace apkv {
 
@@ -91,5 +92,6 @@ void kernel_main() {
         meta[2] = page;
     }
     cb_push_back(apkv::cb_cache, DT);
+    TK_CB_STORE_DONE(meta + 2u);
     cb_push_back(apkv::cb_meta, 1);
 }

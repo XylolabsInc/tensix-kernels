@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 #include "moe8_rows.h"
 #include "split.h"
 
@@ -65,6 +66,7 @@ void kernel_main() {
 
     cb_reserve_back(cb_meta, 1);
     reinterpret_cast<volatile tt_l1_ptr uint32_t*>(get_write_ptr(cb_meta))[0] = u * (IT / KW);
+    TK_CB_STORE_DONE(get_write_ptr(cb_meta));
     cb_push_back(cb_meta, 1);
 
     [[maybe_unused]] uint32_t g = 0;  // the running chunk index (SPLIT: the writer's weights by split.h)

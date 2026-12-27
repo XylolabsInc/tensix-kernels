@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 #include "split.h"
 
 namespace flin {
@@ -117,6 +118,7 @@ void kernel_main() {
             }
         }
         asm volatile("fence" ::: "memory");
+        TK_CB_STORE_DONE(dst + (XROWS > 0 ? 135u : 511u));
         cb_push_back(cb_sc, 1);
     }
 

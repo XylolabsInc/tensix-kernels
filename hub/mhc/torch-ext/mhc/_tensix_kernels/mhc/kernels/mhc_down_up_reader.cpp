@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 constexpr uint32_t cb_x = 0, cb_wd0 = 1, cb_act_all = 7, cb_wup0 = 8, cb_ns = 10, cb_norm_scr = 17;
 constexpr uint32_t TB_BF16 = 2048;
@@ -127,6 +128,9 @@ void kernel_main() {
             }
         }
         asm volatile("fence" ::: "memory");
+        if (nj != 0u) {
+            TK_CB_STORE_DONE(lx + (4u * nj - 1u) * TB_BF16 + 540u);
+        }
         cb_push_back(cb_x, nk);
         if (init_even > 0) {
             cb_push_back(cb_wd0, init_even * sb_tiles);
@@ -192,6 +196,9 @@ void kernel_main() {
             }
         }
         asm volatile("fence" ::: "memory");
+        if (nj != 0u) {
+            TK_CB_STORE_DONE(lns + (4u * nj - 1u) * TB_BF16 + 540u);
+        }
         cb_push_back(cb_ns, nk);
         if (init_wu > 0) {
             cb_push_back(cb_wup0, init_wu * wu_tiles);

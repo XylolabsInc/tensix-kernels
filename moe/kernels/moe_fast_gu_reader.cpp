@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 #include "split.h"
 
 namespace mfast {
@@ -224,6 +225,9 @@ void kernel_main() {
             meta[u] = (static_cast<uint32_t>(wts[s]) << 16) | (p_take & 0xFFFFu);
         }
         asm volatile("fence" ::: "memory");
+        if (my_units != 0u) {
+            TK_CB_STORE_DONE(meta + my_units - 1u);
+        }
         cb_push_back(cb_meta, 1);
     } else {
         (void)cb_meta;
@@ -273,6 +277,9 @@ void kernel_main() {
             }
         }
         asm volatile("fence" ::: "memory");
+        if (gcnt_i != 0u) {
+            TK_CB_STORE_DONE(bt_base + (gcnt_i - 1u) * mfast::BF_TILE + 540u);
+        }
         cb_push_back(cb_b, NC);
     };
 
@@ -313,6 +320,7 @@ void kernel_main() {
             }
             asm volatile("fence" ::: "memory");
             if (my_total > 0u) {
+                TK_CB_STORE_DONE(lws_base + (my_total - 1u) * mfast::BF_TILE + 540u);
                 cb_push_back(cb_ws, my_total);
             }
         }
@@ -444,6 +452,9 @@ void kernel_main() {
                                 }
                             }
                             asm volatile("fence" ::: "memory");
+                            if (my_total != 0u) {
+                                TK_CB_STORE_DONE(lws_base + (my_total - 1u) * mfast::BF_TILE + 540u);
+                            }
                             cb_push_back(cb_ws, my_total);
                         }
                         if constexpr (BIAS) {

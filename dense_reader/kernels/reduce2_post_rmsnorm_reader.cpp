@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 namespace r2p_r {
 
@@ -136,6 +137,11 @@ void kernel_main() {
             }
         }
         asm volatile("fence" ::: "memory");
+        if (n_own != 0u) {
+            const uint32_t last = r0 + n_own - 1u;
+            TK_CB_STORE_DONE(lr + ((last & 16u) ? 3u : 1u) * (RES_FP32 ? 1024u : 512u)
+                             + ((last & 15u) + 1u) * (RES_FP32 ? 64u : 32u) - 4u);
+        }
         cb_push_back(cb_res, 1);
     } else {
         noc_async_read_barrier();

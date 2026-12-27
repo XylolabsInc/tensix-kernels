@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 #include "split.h"
 
 namespace mup {
@@ -186,6 +187,9 @@ void kernel_main() {
         meta[wi] = wb | (gcnt & 0xFFFFu);
     }
     asm volatile("fence" ::: "memory");
+    if (my_total != 0u) {
+        TK_CB_STORE_DONE(meta + my_total - 1u);
+    }
     cb_push_back(cb_meta, 1);
 
     if constexpr (!X_INCR) {

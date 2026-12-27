@@ -184,6 +184,7 @@ void kernel_main() {
         for (uint32_t i = 0; i < 512; ++i) op[i] = 0x3F803F80u;
     }
     asm volatile("fence" ::: "memory");
+    TK_CB_STORE_DONE(get_write_ptr(cb_one) + 2044u);
     cb_push_back(cb_one, 1);
 
     noc_async_read_barrier();
@@ -217,6 +218,11 @@ void kernel_main() {
         }
     }
     asm volatile("fence" ::: "memory");
+    if (n_own != 0u) {
+        const uint32_t last = r0 + n_own - 1u;
+        TK_CB_STORE_DONE(lw + ((last & 16u) ? 3u : 1u) * 512u
+                         + ((last & 15u) + 1u) * 32u - 4u);
+    }
     cb_push_back(cb_w, 1);
 
     // 3. Pipelined x_new writeback (ready after Step 1) and h_norm writeback (ready after Step 4).

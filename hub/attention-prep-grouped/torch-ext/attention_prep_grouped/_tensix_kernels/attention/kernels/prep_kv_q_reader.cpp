@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 namespace apkv {
 
@@ -63,6 +64,7 @@ void kernel_main() {
             p[q] = 0x3F803F80u;
         }
     }
+    TK_CB_STORE_DONE(get_write_ptr(apkv::cb_one) + tb - 4u);
     cb_push_back(apkv::cb_one, 1);
     noc_async_read_barrier();
 

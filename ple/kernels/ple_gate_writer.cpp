@@ -112,6 +112,7 @@ void kernel_main() {
             noc_async_write_barrier();
             *sem_mcast = 0;
         } else {
+            TK_CB_STORE_DONE(gq + fp32_tile_idx(3u, 0u));
             asm volatile("fence" ::: "memory");
         }
     } else {
@@ -167,6 +168,7 @@ void kernel_main() {
         }
     }
     asm volatile("fence" ::: "memory");
+    TK_CB_STORE_DONE(dg32 + fp32_tile_idx(3u, G - 1u));
     cb_push_back(cb_dot_gath, 1);
 
     // Write [1, 1, 4, 1] sig_g tile with zeroed padding.

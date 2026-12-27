@@ -111,6 +111,7 @@ void kernel_main() {
             noc_async_write_barrier();
             *sem_mcast = 0;
         } else {
+            TK_CB_STORE_DONE(g32 + fp32_tile_idx(3u, 0u));
             asm volatile("fence" ::: "memory");
         }
     } else {

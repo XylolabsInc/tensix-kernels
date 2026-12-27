@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 constexpr uint32_t cb_xb = 8, cb_xstage = 9, cb_h = 12, cb_mask = 17;
 constexpr uint32_t XROW = 576;
@@ -59,6 +60,7 @@ void kernel_main() {
             }
         }
     }
+    TK_CB_STORE_DONE(get_write_ptr(cb_h) + 2044u);
     cb_push_back(cb_h, 1);
 
     cb_reserve_back(cb_xb, 1);
@@ -69,5 +71,6 @@ void kernel_main() {
         copy_xor(page + row_off(a), xst + a * XROW, m, 32);
         copy_xor(page + row_off(a) + 512, xst + a * XROW + 512, m + 32, 32);
     }
+    TK_CB_STORE_DONE(page + row_off(31u) + 540u);
     cb_push_back(cb_xb, 1);
 }

@@ -76,6 +76,7 @@ void kernel_main() {
 
     cb_reserve_back(cb_meta, 1);
     reinterpret_cast<volatile tt_l1_ptr uint32_t*>(get_write_ptr(cb_meta))[0] = units;
+    TK_CB_STORE_DONE(get_write_ptr(cb_meta));
     cb_push_back(cb_meta, 1);
 
     cb_reserve_back(cb_x, KT);
@@ -128,6 +129,8 @@ void kernel_main() {
                 made = t;
                 if constexpr (G > 1u) {
                     tk::store_done(t + 2044u);
+                } else {
+                    TK_CB_STORE_DONE(t + 2044u);
                 }
             } else {
                 noc_async_read(get_noc_addr(made), t, 2048);

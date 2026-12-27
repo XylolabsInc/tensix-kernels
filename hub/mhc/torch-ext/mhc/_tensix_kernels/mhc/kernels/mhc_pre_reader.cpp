@@ -124,6 +124,7 @@ void kernel_main() {
             noc_async_write_barrier();
             noc_semaphore_set(sem_bcast, 0);
         } else {
+            TK_CB_STORE_DONE(gtile + 48u);
             asm volatile("fence" ::: "memory");
         }
         cb_push_back(cb_gath, 1);

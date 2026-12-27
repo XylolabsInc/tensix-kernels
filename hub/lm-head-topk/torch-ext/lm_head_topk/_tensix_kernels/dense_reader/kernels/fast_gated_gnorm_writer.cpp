@@ -126,6 +126,11 @@ void kernel_main() {
             }
         }
         asm volatile("fence" ::: "memory");
+        if constexpr (TG > 0u) {
+            const uint32_t last = TG - 1u;
+            TK_CB_STORE_DONE(lpw + (last >> 5) * 2048u + ((last & 16u) ? 3u : 1u) * 512u
+                             + ((last & 15u) + 1u) * 32u - 4u);
+        }
         cb_push_back(cb_pw, NP);
         fggn_w::zero_bytes(zero_noc, lscr, TG * fggn_w::BF_TILE);
         noc_async_read_barrier();

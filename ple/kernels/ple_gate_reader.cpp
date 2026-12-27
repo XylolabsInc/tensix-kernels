@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 namespace {
 
@@ -94,6 +95,9 @@ void kernel_main() {
         }
     }
     asm volatile("fence" ::: "memory");
+    if constexpr (KA > 0u) {
+        TK_CB_STORE_DONE(k_l1 + (KA - 1u) * BF16_TILE_BYTES + 512u + 124u);
+    }
     cb_push_back(cb_k, KA);
 
     // 3. hyper [1, 1, 4, H].
@@ -126,6 +130,9 @@ void kernel_main() {
             }
         }
         asm volatile("fence" ::: "memory");
+    }
+    if constexpr (KA > 0u && (GK_BCAST || GQ_BCAST)) {
+        TK_CB_STORE_DONE((GQ_BCAST ? gq_l1 : gk_l1) + (KA - 1u) * BF16_TILE_BYTES + 512u + 124u);
     }
     cb_push_back(cb_gk, KA);
     cb_push_back(cb_gq, KA);

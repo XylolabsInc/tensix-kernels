@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 #include "t2_wload.h"
 
 constexpr uint32_t cb_x = 0, cb_w = 1, cb_s = 2, cb_one = 5, cb_xb = 8, cb_xstage = 9, cb_y = 11, cb_h = 12;
@@ -109,6 +110,7 @@ void kernel_main() {
         fill_words(o, 0x3F803F80u, 32);
         fill_words(o + 512, 0x3F803F80u, 32);
     }
+    TK_CB_STORE_DONE(get_write_ptr(cb_one) + 540u);
     cb_push_back(cb_one, 1);
     // the x ring: zeroed once, the first 512 bytes from the core's zero region, then by doubling
     // copies of what is already zero (a DMA, not RISC-V stores, few requests); held[q] is the row
@@ -148,6 +150,7 @@ void kernel_main() {
                 }
             }
         }
+        TK_CB_STORE_DONE(get_write_ptr(cb_h) + 2044u);
         cb_push_back(cb_h, 1);
         // the masks: one page of KT x 64 bytes, read once
         const auto m_acc = TensorAccessor(m_args, m_addr, KT * 64);
@@ -166,6 +169,7 @@ void kernel_main() {
                 copy_xor(page + row_off(a), xst + a * XROW, m, 32);
                 copy_xor(page + row_off(a) + 512, xst + a * XROW + 512, m + 32, 32);
             }
+            TK_CB_STORE_DONE(page + row_off(31u) + 540u);
             cb_push_back(cb_xb, 1);
         }
         cb_wait_front(cb_y, NB);
@@ -247,6 +251,9 @@ void kernel_main() {
                 copy_words(page + row_off(r), xst + k * XROW, 32);
                 copy_words(page + row_off(r) + 512, xst + k * XROW + 512, 32);
             }
+        }
+        if constexpr (!XDMA && KW > 0u) {
+            TK_CB_STORE_DONE(ring + (slot + KW - 1u) * tx + row_off(((kt0 + KW - 1u) / GT) & 31u) + 540u);
         }
         slot = (slot + KW) % XPAGES;
         cb_push_back(cb_x, KW);

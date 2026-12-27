@@ -242,6 +242,11 @@ void kernel_main() {
                 }
             }
             asm volatile("fence" ::: "memory");
+            if constexpr (KT1 > 0u) {
+                const uint32_t last = KT1 - 1u;
+                TK_CB_STORE_DONE(lp1 + (last >> 5) * (X_FP32 ? frms_w::FP32_TILE : frms_w::BF_TILE) + ((last & 16u) ? 3u : 1u) * (X_FP32 ? 1024u : 512u)
+                                 + ((last & 15u) + 1u) * (X_FP32 ? 64u : 32u) - 4u);
+            }
         }
         cb_push_back(cb_pack1, NP1);
 
@@ -265,6 +270,11 @@ void kernel_main() {
                     }
                 }
                 asm volatile("fence" ::: "memory");
+                if constexpr (KT1 > 0u) {
+                    const uint32_t last = KT1 - 1u;
+                    TK_CB_STORE_DONE(ladd1 + (last >> 5) * 2048u + ((last & 16u) ? 3u : 1u) * 512u
+                                     + ((last & 15u) + 1u) * 32u - 4u);
+                }
             }
             cb_push_back(cb_add1, NP1);
         }

@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 constexpr uint32_t cb_q = 0, cb_k = 1, cb_v = 2, cb_m0 = 3, cb_l0 = 4, cb_mask = 5, cb_one = 6;
 constexpr uint32_t cb_meta = 8, cb_scr = 9;
@@ -171,6 +172,7 @@ void kernel_main() {
     cb_reserve_back(cb_one, 1);
     fill_fp32_tile(get_write_ptr(cb_one), ONE_BITS);
     asm volatile("fence" ::: "memory");
+    TK_CB_STORE_DONE(get_write_ptr(cb_one) + FB - 4u);
     cb_push_back(cb_one, 1);
 
     noc_async_read_barrier();
@@ -183,6 +185,7 @@ void kernel_main() {
         fill_fp32_col0(m0_dst, NEG_LARGE_BITS);
         asm volatile("fence" ::: "memory");
     }
+    TK_CB_STORE_DONE((owns_sink ? l0_dst : m0_dst) + (512u + 15u * 16u) * 4u);
     cb_push_back(cb_m0, 1);
     cb_push_back(cb_l0, 1);
 
@@ -219,6 +222,7 @@ void kernel_main() {
     meta[1] = m_first;
     meta[2] = m_last;
     asm volatile("fence" ::: "memory");
+    TK_CB_STORE_DONE(meta + 2u);
     cb_push_back(cb_meta, 1);
 
     if (hr0 == hr1) {
@@ -250,6 +254,9 @@ void kernel_main() {
         }
     }
     asm volatile("fence" ::: "memory");
+    if constexpr (D_T > 0u && GQA > 0u) {
+        TK_CB_STORE_DONE(q_dst + (D_T - 1u) * TB + bf16_row_word(GQA - 1u) * 4u + 540u);
+    }
     cb_push_back(cb_q, D_T);
 
     if (my_n == 0) {
@@ -289,6 +296,9 @@ void kernel_main() {
             cb_reserve_back(cb_mask, 1);
             build_mask_tile<GQA>(get_write_ptr(cb_mask), lo, hi);
             asm volatile("fence" ::: "memory");
+            if constexpr (GQA > 0u) {
+                TK_CB_STORE_DONE(get_write_ptr(cb_mask) + ((GQA > 16u ? 768u + (GQA - 17u) * 16u : 256u + (GQA - 1u) * 16u) + 15u) * 4u);
+            }
             cb_push_back(cb_mask, 1);
         }
 

@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 #include "split.h"
 
 constexpr uint32_t cb_x = 0, cb_w = 1, cb_ws = 2, cb_b = 5, cb_bst = 6, cb_scr = 9;
@@ -124,6 +125,7 @@ void kernel_main() {
                     r0[256 + c] = wv;
                 }
             }
+            TK_CB_STORE_DONE(get_write_ptr(cb_ws) + 540u);
             cb_push_back(cb_ws, 1);
             if constexpr (BIAS) {
                 // the group's bias: the 64 bytes a tile after the expert's tiles here into the staging, then each tile's

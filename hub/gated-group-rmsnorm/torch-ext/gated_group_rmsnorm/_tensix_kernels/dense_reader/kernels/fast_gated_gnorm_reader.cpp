@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 namespace fggn {
 
@@ -150,6 +151,7 @@ void kernel_main() {
         op[i] = 0x3F803F80u;
     }
     asm volatile("fence" ::: "memory");
+    TK_CB_STORE_DONE(get_write_ptr(cb_one) + 2044u);
     cb_push_back(cb_one, 1);
 
     noc_async_read_barrier();
@@ -162,6 +164,11 @@ void kernel_main() {
             fggn::scatter_rows<STRIDE, R_OFF>(lscr_z, lpz, TG);
         }
         asm volatile("fence" ::: "memory");
+        if constexpr (TG > 0u) {
+            const uint32_t last = TG - 1u;
+            TK_CB_STORE_DONE((Z_DIRECT ? lpy : lpz) + (last >> 5) * 2048u + ((last & 16u) ? 3u : 1u) * 512u
+                             + ((last & 15u) + 1u) * 32u - 4u);
+        }
     }
     cb_push_back(cb_py, NP);
     cb_push_back(cb_pz, NP);

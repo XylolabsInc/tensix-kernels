@@ -39,6 +39,7 @@
 // DeviceZoneScopedN marks device profiler zones.
 #include "api/debug/kernel_profiler.hpp"
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 constexpr uint32_t cb_qg = 0, cb_kg = 1, cb_v = 2, cb_gab = 3, cb_gg = 5, cb_S0 = 6, cb_ones = 7;
 constexpr uint32_t cb_t16 = 23;  // the state's FPU copy (gdn_verify.py's CB plan)
@@ -361,6 +362,7 @@ void kernel_main() {
             }
         }
         asm volatile("fence" ::: "memory");
+        TK_CB_STORE_DONE(gnorm && Vt != 0u ? c + (1u + Vt) * tf + tidx(0, 31u) * 4u : c + tf + tidx(31u, 30u) * 4u);
         cb_push_back(cb_ones, nconst - 1);
     };
 
@@ -497,6 +499,9 @@ void kernel_main() {
 #endif
             }
             asm volatile("fence" ::: "memory");
+            if (items != 0u) {
+                TK_CB_STORE_DONE((SSM ? wD : (raw && !KDA ? wn : wb)) + tidx(0, items - 1u) * 4u);
+            }
             cb_push_back(cb_gab, 2);
             if (raw && !KDA) {  // KDA: dt_bias and the decay per item (below)
                 cb_push_back(cb_gd, 1);
@@ -525,6 +530,9 @@ void kernel_main() {
                 }
             }
             asm volatile("fence" ::: "memory");
+            if (f_nc != 0u && !(GDN_FOLD_SKIP & 2)) {
+                TK_CB_STORE_DONE(wi + (2u + R) * tx + tidx(f_nc - 1u, 16) * 2u + 28u);
+            }
             cb_push_back(cb_qg, GDN_FOLD_WP);
             cb_push_back(cb_kg, GDN_FOLD_WT);
         }
@@ -618,6 +626,21 @@ void kernel_main() {
             }
 #endif
             asm volatile("fence" ::: "memory");
+#ifdef GDN_FOLD
+            constexpr bool packed_qkv = !(GDN_FOLD_SKIP & 8);
+#else
+            constexpr bool packed_qkv = true;
+#endif
+            if (items != 0u) {
+                const uint32_t row = items - 1u;
+                if (gnorm && Vt != 0u) {
+                    TK_CB_STORE_DONE(wgg + (Vt - 1u) * tgt + tidx(row, 16) * egt + 16u * egt - 4u);
+                } else if (packed_qkv && Vt != 0u) {
+                    TK_CB_STORE_DONE(vg + (Vt - 1u) * tx + tidx(row, 16) * ex + 16u * ex - 4u);
+                } else if (packed_qkv && Kt != 0u) {
+                    TK_CB_STORE_DONE(wkg + (Kt - 1u) * tx + tidx(row, 16) * ex + 16u * ex - 4u);
+                }
+            }
             cb_push_back(cb_qg, Kt);
             cb_push_back(cb_kg, Kt);
             if (gnorm) {
@@ -688,6 +711,9 @@ void kernel_main() {
                 for (uint32_t t = 0; t < Kt; t++) {
                     copy_row(ksd + par * tf, t, wn, t, 4);
                 }
+                if constexpr (Kt > 0u) {
+                    TK_CB_STORE_DONE(wn + tidx(Kt - 1u, 16) * 4u + 60u);
+                }
                 asm volatile("fence" ::: "memory");
                 cb_push_back(cb_gd, 1);
                 cb_push_back(cb_gn, 1);
@@ -701,6 +727,9 @@ void kernel_main() {
                 copy_row(rk + t * tq, j, wk + t * tq, 0, eq);
             }
             asm volatile("fence" ::: "memory");
+            if constexpr (Kt > 0u) {
+                TK_CB_STORE_DONE(wk + (Kt - 1u) * tq + tidx(0, 16) * eq + 16u * eq - 4u);
+            }
             cb_push_back(cb_q, Kt);
             cb_push_back(cb_k, Kt);
             cb_reserve_back(cb_v, Vt);
@@ -709,6 +738,9 @@ void kernel_main() {
                 copy_row(vg + t * tx, j, wv + t * tx, 0, ex);
             }
             asm volatile("fence" ::: "memory");
+            if constexpr (Vt > 0u) {
+                TK_CB_STORE_DONE(wv + (Vt - 1u) * tx + tidx(0, 16) * ex + 16u * ex - 4u);
+            }
             cb_push_back(cb_v, Vt);
             if (j % R == 0 && j / R + 1 < n) {
                 ws_next = state_issue(h0 + hh + j / R + 1);  // the next head's state, during this row

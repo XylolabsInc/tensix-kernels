@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 constexpr uint32_t cb_m = 0, cb_l = 1, cb_acc = 2, cb_meta = 8, cb_scr = 9;
 constexpr uint32_t FB = 4096;
@@ -61,6 +62,7 @@ void kernel_main() {
     cb_reserve_back(cb_meta, 1);
     reinterpret_cast<volatile tt_l1_ptr uint32_t*>(get_write_ptr(cb_meta))[0] = n_active;
     asm volatile("fence" ::: "memory");
+    TK_CB_STORE_DONE(get_write_ptr(cb_meta));
     cb_push_back(cb_meta, 1);
 
     if (n_active == 1u) {

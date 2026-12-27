@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 namespace w4 {
 
@@ -27,6 +28,9 @@ inline void init_exponents(uint32_t cb, uint32_t pages, uint32_t exp) {
     const uint32_t base = get_write_ptr(cb);
     for (uint32_t p = 0; p < pages; ++p) {
         fill_words(base + p * BFP4_TILE, exp * 0x01010101u, EXP_BYTES);
+    }
+    if (pages != 0u) {
+        TK_CB_STORE_DONE(base + (pages - 1u) * BFP4_TILE + 60u);
     }
 }
 

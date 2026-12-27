@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 namespace t2 {
 
@@ -31,6 +32,9 @@ inline void init_exponents(uint32_t cb, uint32_t pages, uint32_t tb, uint32_t ex
         for (uint32_t q = 0; q < 16; ++q) {
             e[q] = word;
         }
+    }
+    if (pages != 0u) {
+        TK_CB_STORE_DONE(base + (pages - 1u) * tb + 60u);
     }
 }
 
