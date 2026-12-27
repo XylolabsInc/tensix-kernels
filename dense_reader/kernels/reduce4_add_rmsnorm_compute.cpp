@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
-// Compute of dense_reader/fast_rmsnorm.py::reduce2_add_rmsnorm.
-// Sums rank-0/rank-1 partials with BF16 rounding (matching all_reduce), optionally adds
-// residual with BF16 rounding (matching ttnn.add), squares in FP32, computes rsqrt, and
-// normalizes only this core's single dense tile my_pt.
+// Compute of dense_reader/fast_rmsnorm.py::reduce4_add_rmsnorm.
+// Sums 4 rank partials and the optional residual in FP32, then rounds once to BF16
+// as bh_rar_v2 does with a residual and reduce4 does without one. Squares in FP32, unpacks the
+// FP32 inverse norm without rounding, and normalizes only this core's dense tile my_pt.
 
 #pragma GCC optimize("O2")
 
@@ -13,8 +13,9 @@
 #include "api/compute/eltwise_unary/rsqrt.h"
 #include "api/compute/eltwise_unary/binop_with_scalar.h"
 
-constexpr uint32_t cb_y0 = 0, cb_x = 1, cb_y1 = 2, cb_w = 3, cb_one = 4;
-constexpr uint32_t cb_sq = 5, cb_rsum = 6, cb_f = 7, cb_xnew = 8;
+constexpr uint32_t cb_y0 = 0, cb_y1 = 1, cb_x = 2;
+constexpr uint32_t cb_y2 = 3, cb_y3 = 4, cb_w = 5, cb_one = 6;
+constexpr uint32_t cb_sq = 7, cb_rsum = 8, cb_f = 9, cb_xnew = 10;
 constexpr uint32_t cb_out_x = 16, cb_out_h = 17;
 
 ALWI void load_cb(uint32_t cb, uint32_t i, uint32_t d) {
@@ -26,18 +27,17 @@ ALWI void load_cb(uint32_t cb, uint32_t i, uint32_t d) {
 void kernel_main() {
     constexpr uint32_t NP = get_compile_time_arg_val(0);
     constexpr bool HAS_RES = get_compile_time_arg_val(1) != 0;
-    constexpr bool TWO_RANKS = get_compile_time_arg_val(2) != 0;
 
     const uint32_t my_pt = get_arg_val<uint32_t>(0);
     const uint32_t eps_bits = get_arg_val<uint32_t>(1);
     const uint32_t inv_k_bits = get_arg_val<uint32_t>(2);
 
-    compute_kernel_hw_startup(cb_y0, TWO_RANKS ? cb_y1 : cb_one, cb_sq);
+    compute_kernel_hw_startup(cb_y0, cb_y1, cb_sq);
 
     cb_wait_front(cb_y0, NP);
-    if constexpr (TWO_RANKS) {
-        cb_wait_front(cb_y1, NP);
-    }
+    cb_wait_front(cb_y1, NP);
+    cb_wait_front(cb_y2, NP);
+    cb_wait_front(cb_y3, NP);
     if constexpr (HAS_RES) {
         cb_wait_front(cb_x, NP);
     }
@@ -46,33 +46,22 @@ void kernel_main() {
     cb_reserve_back(cb_out_x, 1);
     cb_reserve_back(cb_xnew, 1);
 
-    // 1. s = bf16(y0 + y1); x_new = bf16(x_res + s) (or s); sq = fp32(x_new * x_new)
-    // Uses FPU add_tiles when combining two CBs directly in Dst, with explicit binop_with_scalar_tile_init
-    // before round_full so SFPU nearest rounding matches ttnn.add without extra unpack/copy latency.
+    // 1. x_new = bf16(y0 + y1 + y2 + y3 + optional residual); sq = fp32(x_new * x_new).
     for (uint32_t p = 0; p < NP; ++p) {
         tile_regs_acquire();
-        if constexpr (TWO_RANKS) {
-            reconfig_data_format(cb_y0, cb_y1);
-            add_init(cb_y0, cb_y1);
-            add_tiles(cb_y0, cb_y1, p, p, 0);
-            binop_with_scalar_tile_init();
-            tk::round_full(0);
-            if constexpr (HAS_RES) {
-                load_cb(cb_x, p, 1);
-                add_binary_tile_init();
-                add_binary_tile(0, 1, 0);
-                binop_with_scalar_tile_init();
-                tk::round_full(0);
-            }
-        } else if constexpr (HAS_RES) {
-            reconfig_data_format(cb_y0, cb_x);
-            add_init(cb_y0, cb_x);
-            add_tiles(cb_y0, cb_x, p, p, 0);
-            binop_with_scalar_tile_init();
-            tk::round_full(0);
-        } else {
-            load_cb(cb_y0, p, 0);
+        reconfig_data_format(cb_y0, cb_y1);
+        add_init(cb_y0, cb_y1, false);
+        add_tiles(cb_y0, cb_y1, p, p, 0);
+        reconfig_data_format(cb_y2, cb_y3);
+        add_init(cb_y2, cb_y3, true);
+        add_tiles(cb_y2, cb_y3, p, p, 0);
+        if constexpr (HAS_RES) {
+            load_cb(cb_x, p, 1);
+            add_binary_tile_init();
+            add_binary_tile(0, 1, 0);
         }
+        binop_with_scalar_tile_init();
+        tk::round_full(0);
         mul_binary_tile_init();
         mul_binary_tile(0, 0, 1);
         tile_regs_commit();
@@ -92,9 +81,9 @@ void kernel_main() {
     }
     cb_push_back(cb_sq, NP);
     cb_pop_front(cb_y0, NP);
-    if constexpr (TWO_RANKS) {
-        cb_pop_front(cb_y1, NP);
-    }
+    cb_pop_front(cb_y1, NP);
+    cb_pop_front(cb_y2, NP);
+    cb_pop_front(cb_y3, NP);
     if constexpr (HAS_RES) {
         cb_pop_front(cb_x, NP);
     }
@@ -152,6 +141,7 @@ void kernel_main() {
     load_cb(cb_w, 0, 1);
     mul_binary_tile_init();
     mul_binary_tile(0, 1, 0);
+    binop_with_scalar_tile_init();
     tk::round_full(0);
     tile_regs_commit();
     tile_regs_wait();

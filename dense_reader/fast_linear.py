@@ -20,6 +20,8 @@ import math
 import os
 import sys
 from collections import Counter
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 
@@ -50,6 +52,26 @@ COMPUTE_TO_BYTE_OTHER = 1.625
 
 _PROGRAMS = {}
 _PF_PROGRAMS = {}
+_TP4 = ContextVar("fast_linear_tp4", default=None)
+
+
+def tp4_decode_scope():
+    """Pin an admitted model's linear tuning and give it its own descriptors."""
+    tuning = (
+        os.environ.get("TENSIX_FAST_LINEAR_RESIDENT_X", "0").strip() == "1",
+        os.environ.get("TENSIX_FAST_LINEAR_DECODE_RING", "").strip(),
+        {},
+    )
+
+    @contextmanager
+    def scope():
+        token = _TP4.set(tuning)
+        try:
+            yield
+        finally:
+            _TP4.reset(token)
+
+    return scope
 
 
 def _l1_limit(device, *, launch=False):
@@ -492,8 +514,12 @@ def _choose_config(
 
     if l1_limit is None:
         l1_limit = _l1_limit(device)
-    resident = os.environ.get("TENSIX_FAST_LINEAR_RESIDENT_X", "0").strip() == "1"
-    dec_ring = os.environ.get("TENSIX_FAST_LINEAR_DECODE_RING", "").strip()
+    tuning = _TP4.get()
+    if tuning is None:
+        resident = os.environ.get("TENSIX_FAST_LINEAR_RESIDENT_X", "0").strip() == "1"
+        dec_ring = os.environ.get("TENSIX_FAST_LINEAR_DECODE_RING", "").strip()
+    else:
+        resident, dec_ring, _ = tuning
     default = int(dec_ring) if mt_all == 1 and dec_ring.isdigit() else (1 if mt_all == 1 else 3)
     depth = max(1, min(int(default if ring is None else ring), 6))
 
@@ -977,10 +1003,17 @@ def matmul(
     nt_out = packed["nt_out"]
     mc = memory_config or ttnn.DRAM_MEMORY_CONFIG
 
+    tuning = _TP4.get()
     use_dense_out = bool(dense_out)
+    tp4_dense_out = use_dense_out and tuning is not None
     if use_dense_out:
         if mt_all != 1 or out32 or out is not None:
             raise ValueError("fast_linear: dense_out requires single-tile M, bf16 output, and out=None")
+        if tp4_dense_out:
+            if tuple(x.shape) not in ((1, 1, 1, packed["k"]), (1, 1, TILE, packed["k"])):
+                raise ValueError("fast_linear: TP4 dense output requires a 4D single-row or single-tile input")
+            if n_out <= 0 or n_out % TILE:
+                raise ValueError("fast_linear: TP4 dense output requires positive tile-aligned width")
         if mc.buffer_type != ttnn.BufferType.L1 or mc.is_sharded():
             raise ValueError("fast_linear: dense_out requires L1 interleaved memory_config")
         np_out = (nt_out + 31) // 32
@@ -1122,7 +1155,7 @@ def matmul(
     )
     y_ilv = y.memory_config().memory_layout == ttnn.TensorMemoryLayout.INTERLEAVED
     if use_dense_out:
-        y_mode = 3
+        y_mode = 4 if tp4_dense_out else 3
     else:
         y_mode = (2 if y.memory_config().buffer_type == ttnn.BufferType.DRAM else 1) if y_ilv else 0
     res_dram = int(res_t.memory_config().buffer_type == ttnn.BufferType.DRAM)
@@ -1166,6 +1199,7 @@ def matmul(
         int(has_res2),
     ]
 
+    programs = _PROGRAMS if tuning is None else tuning[2]
     for p0 in range(0, n_passes, m_groups):
         active_mg = min(m_groups, n_passes - p0)
         all_slots = []
@@ -1181,7 +1215,7 @@ def matmul(
         vcs = dev_mod.read_vcs([(c, (b,)) for c, b in zip(coords, core_banks)])
 
         key = _program_key(device, cfg, ct_r, ct_w, ct_c, eff_fid, coords, vcs, unit_slots)
-        prog = _PROGRAMS.get(key)
+        prog = programs.get(key)
         if prog is None:
             crs = ttnn.CoreRangeSet([ttnn.CoreRange(c, c) for c in coords])
             cbs = [_cb(crs, *spec) for spec in cfg["buffers"]]
@@ -1241,7 +1275,7 @@ def matmul(
                 semaphores=[],
                 cbs=cbs,
             )
-            _PROGRAMS[key] = prog
+            programs[key] = prog
         else:
             rd = prog.kernels[0].runtime_args
             wr = prog.kernels[1].runtime_args

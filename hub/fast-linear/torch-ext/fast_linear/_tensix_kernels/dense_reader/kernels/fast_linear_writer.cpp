@@ -168,7 +168,7 @@ void kernel_main() {
     auto drain_subblock = [&](uint32_t sb_idx) {
         cb_wait_front(cb_out, MT * OUT_SBW);
         const uint32_t rd = get_read_ptr(cb_out);
-        if constexpr (MT == 1 && Y_MODE == 3) {
+        if constexpr (MT == 1 && (Y_MODE == 3 || Y_MODE == 4)) {
             if (mt_valid > 0) {
                 for (uint32_t j = 0; j < OUT_SBW; ++j) {
                     const uint32_t col = sb_idx * OUT_SBW + j;
@@ -183,6 +183,20 @@ void kernel_main() {
                         const uint32_t src = rd + j * flin::BF_TILE;
                         noc_async_write(src, da + fl * 512u + fr * 32u, 32u);
                         noc_async_write(src + 512u, da + (fl + 1u) * 512u + fr * 32u, 32u);
+                        if constexpr (Y_MODE == 4) {
+                            // The TP4 writer of the final valid row owns the unwritten rows.
+                            if (t + 1u == nt_out) {
+                                static_assert(MEM_ZEROS_SIZE >= 512);
+                                for (uint32_t row = r + 1u; row < 32u;) {
+                                    const uint32_t face_end = row < 16u ? 16u : 32u;
+                                    const uint32_t off = (row / 16u) * 1024u + (row % 16u) * 32u;
+                                    const uint32_t bytes = (face_end - row) * 32u;
+                                    noc_async_write(MEM_ZEROS_BASE, da + off, bytes);
+                                    noc_async_write(MEM_ZEROS_BASE, da + off + 512u, bytes);
+                                    row = face_end;
+                                }
+                            }
+                        }
                     }
                 }
             }

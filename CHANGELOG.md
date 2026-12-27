@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add dense output for four-rank single-row reduction, residual addition, and RMSNorm, with an optional second norm.
+- Zero the unused rows of a dense projection tile before returning it and serialize updates to cached launch arguments.
+- Keep the dense-reader, fast-rmsnorm, gated-group-rmsnorm, and LM head Hub payloads scoped to their exposed operations.
+
 ## 0.3.0 (2026-12-27)
 
 - `attention/batch_prep.py`: `batch_attention_prep` normalizes and rotates Q and K for up to 32 users and writes K and V

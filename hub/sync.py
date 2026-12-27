@@ -36,12 +36,21 @@ COMMON = [
     "common/kernels/dense_ops.h",
     "common/kernels/split.h",
 ]
-DENSE = ["dense_reader/__init__.py", "dense_reader/linear.py", "dense_reader/kernels"]
+DENSE = [
+    "dense_reader/__init__.py",
+    "dense_reader/linear.py",
+    "dense_reader/kernels/dense_reader.cpp",
+    "dense_reader/kernels/dense_compute.cpp",
+    "dense_reader/kernels/dense_writer.cpp",
+    "dense_reader/kernels/dense_wload.h",
+]
 PROJECTS = {
     "dense-reader": COMMON + DENSE,
     "lm-head-topk": COMMON
-    + DENSE
     + [
+        "dense_reader/__init__.py",
+        "dense_reader/linear.py",
+        "dense_reader/kernels",
         "dense_reader/fast_linear.py",
         "moe/__init__.py",
         "moe/moe8.py",
@@ -267,9 +276,15 @@ def files(kernel):
             if kernel == "attention-prep-grouped" and p.name.startswith("batch_prep_"):
                 continue
             rel = p.relative_to(ROOT).as_posix()
+            if rel.startswith("dense_reader/kernels/reduce4_"):
+                continue
             if rel.startswith("gated_delta/"):
                 has_gdn = True
             text = p.read_text()
+            if rel == "dense_reader/fast_rmsnorm.py":
+                text, marker, _ = text.partition("\n\n# Four-rank dense decode.\n")
+                if not marker:
+                    raise ValueError(f"missing four-rank launcher boundary in {rel}")
             out[f"_tensix_kernels/{rel}"] = relative(text, rel) if p.suffix == ".py" else text
     out["_tensix_kernels/__init__.py"] = (
         "# SPDX-License-Identifier: Apache-2.0\n# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.\n"

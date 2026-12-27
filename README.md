@@ -70,6 +70,8 @@ With a Tenstorrent card and its driver ([tt-installer](https://github.com/tensto
 
 ## Usage
 
+[Dense TP4 decode](docs/dense-tp4.md) covers the packed projection output and the four-partial residual and RMSNorm APIs.
+
 ```python
 import sys; sys.path.insert(0, "path/to/tensix-kernels")
 import torch, ttnn
