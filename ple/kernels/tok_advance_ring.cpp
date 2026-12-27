@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 void kernel_main() {
     constexpr uint32_t ROWS = get_compile_time_arg_val(0);
@@ -72,7 +73,7 @@ void kernel_main() {
     }
     op[0] = next_p;
     ot[0] = t;
-    asm volatile("fence" ::: "memory");
+    tk::store_done(ot);
 
     if constexpr (HAS_PICK) {
         noc_async_write(out_t_l1, tok_acc.get_noc_addr(0), 32u);

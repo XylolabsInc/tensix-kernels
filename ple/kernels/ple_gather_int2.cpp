@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 namespace {
 
@@ -208,7 +209,7 @@ void kernel_main() {
                 reinterpret_cast<const volatile tt_l1_ptr uint32_t*>(pages_l1 + h * PAGE_BYTES + row_in_page * ROW_BYTES);
             unpack_row_128(row_ptr, head_out);
         }
-        asm volatile("fence" ::: "memory");
+        tk::store_done(out_slot_l1 + OUT_ROW_BYTES - 4u);
     };
 
     if constexpr (HASH_MODE) {
@@ -236,7 +237,7 @@ void kernel_main() {
 
         hist_ptr[0] = prev_p1;
         hist_ptr[1] = tok;
-        asm volatile("fence" ::: "memory");
+        tk::store_done(hist_ptr + 1);
         noc_async_write(ids_l1, hist_acc.get_noc_addr(0), 64u);
 
         const uint64_t s0 = static_cast<uint64_t>(tok);

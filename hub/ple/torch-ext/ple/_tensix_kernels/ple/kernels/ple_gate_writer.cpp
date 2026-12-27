@@ -99,8 +99,8 @@ void kernel_main() {
                 gq[idx] = raw32[g * 8u + 4u + r];
             }
         }
-        asm volatile("fence" ::: "memory");
         if constexpr (G > 1) {
+            tk::store_done(gq + fp32_tile_idx(3u, G - 1u));
             const uint64_t mcast_dst = get_noc_multicast_addr(mcast_x0, mcast_y0, mcast_x1, mcast_y1, gath_l1);
             noc_async_write_multicast(gath_l1, mcast_dst, 2 * FP32_TILE_BYTES, G - 1);
             noc_async_write_barrier();
@@ -111,9 +111,12 @@ void kernel_main() {
             noc_semaphore_set_multicast(sem_mcast_addr, mcast_sem, G - 1);
             noc_async_write_barrier();
             *sem_mcast = 0;
+        } else {
+            asm volatile("fence" ::: "memory");
         }
     } else {
         const uint64_t dst_raw = get_noc_addr(root_x, root_y, raw_l1 + cid * 32u);
+        tk::store_done(send32 + 7);
         noc_async_write(send_l1, dst_raw, 32u);
         noc_async_write_barrier();
         noc_semaphore_inc(get_noc_addr(root_x, root_y, sem_gather_addr), 1);
@@ -135,6 +138,7 @@ void kernel_main() {
 
     if (cid > 0) {
         const uint64_t dst_dot = get_noc_addr(root_x, root_y, dot_raw_l1 + cid * 16u);
+        tk::store_done(send32 + 3);
         noc_async_write(send_l1, dst_dot, 16u);
         noc_async_write_barrier();
         noc_semaphore_inc(get_noc_addr(root_x, root_y, sem_dot_addr), 1);
@@ -181,9 +185,8 @@ void kernel_main() {
     for (uint32_t r = 0; r < 4; ++r) {
         ob[r * 16u] = vals[r];
     }
-    asm volatile("fence" ::: "memory");
-
     const auto out_acc = TensorAccessor(out_args, out_addr, BF16_TILE_BYTES);
+    tk::store_done(ob + 48u);
     noc_async_write_page(0, out_acc, out_l1);
     noc_async_write_barrier();
     cb_pop_front(cb_out, 1);

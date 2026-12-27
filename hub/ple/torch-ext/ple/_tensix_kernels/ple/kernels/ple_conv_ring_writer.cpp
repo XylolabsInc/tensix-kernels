@@ -98,8 +98,8 @@ void kernel_main() {
                 g32[fp32_tile_idx(r, g)] = raw32[g * 4u + r];
             }
         }
-        asm volatile("fence" ::: "memory");
         if constexpr (G > 1) {
+            tk::store_done(g32 + fp32_tile_idx(3u, G - 1u));
             const uint64_t mcast_dst = get_noc_multicast_addr(mcast_x0, mcast_y0, mcast_x1, mcast_y1, gath_l1);
             noc_async_write_multicast(gath_l1, mcast_dst, FP32_TILE_BYTES, G - 1);
             noc_async_write_barrier();
@@ -110,9 +110,12 @@ void kernel_main() {
             noc_semaphore_set_multicast(sem_mcast_addr, mcast_sem, G - 1);
             noc_async_write_barrier();
             *sem_mcast = 0;
+        } else {
+            asm volatile("fence" ::: "memory");
         }
     } else {
         const uint64_t dst_raw = get_noc_addr(root_x, root_y, raw_l1 + cid * 16u);
+        tk::store_done(send32 + 3);
         noc_async_write(send_l1, dst_raw, 16u);
         noc_async_write_barrier();
         noc_semaphore_inc(get_noc_addr(root_x, root_y, sem_gather_addr), 1);
