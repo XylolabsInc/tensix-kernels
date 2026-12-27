@@ -34,6 +34,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 #include "moe_sigmoid_q30.h"
 
 constexpr uint32_t cb_l = 0, cb_i = 1, cb_w = 2, cb_g = 3;
@@ -495,7 +496,13 @@ void kernel_main() {
                 const uint64_t s = sigmoid_q30(to_q32(sv[r * 16]));
                 *reinterpret_cast<volatile tt_l1_ptr uint16_t*>(lg + tile_off(r, 0, 2)) = q30_to_bf16(s);
             }
+            if constexpr (R > 0) {
+                tk::store_done(lg + tile_off(R - 1u, 0, 2));
+            }
             noc_async_write(lg, g_acc.get_noc_addr(tr), 2048);
+        } else if constexpr (R > 0 && (SLOT || K > 0)) {
+            constexpr uint32_t last_slot = SLOT ? K : K - 1u;
+            tk::store_done(li + (tile_off(R - 1u, last_slot, ES) & ~3u));
         }
         noc_async_write(li, i_acc.get_noc_addr(tr), IPAGE);
         noc_async_write(lw, w_acc.get_noc_addr(tr), 2048);

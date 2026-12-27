@@ -9,6 +9,7 @@
 #include "api/dataflow/dataflow_api.h"
 #include "moe8_rows.h"
 #include "split.h"
+#include "store_done.h"
 
 constexpr uint32_t cb_x = 0, cb_w = 1, cb_ws = 2, cb_meta = 3, cb_scr = 9;
 
@@ -125,6 +126,9 @@ void kernel_main() {
                     }
                 }
                 made = t;
+                if constexpr (G > 1u) {
+                    tk::store_done(t + 2044u);
+                }
             } else {
                 noc_async_read(get_noc_addr(made), t, 2048);
                 noc_async_read_barrier();

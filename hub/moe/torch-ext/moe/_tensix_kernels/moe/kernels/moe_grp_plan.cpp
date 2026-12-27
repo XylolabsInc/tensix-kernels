@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 #include "moe8_rows.h"
 
 constexpr uint32_t cb_scr = 0;
@@ -111,6 +112,7 @@ void kernel_main() {
         tiles += te;
     }
     units[0] = u;
+    uint32_t last_word = scr + OFF_U;
     // rows in order, then slots: each pair at its expert's next free gathered row
     for (uint32_t r = 0; r < S; ++r) {
         const uint32_t base = (r >> 5) * 1024;
@@ -126,8 +128,10 @@ void kernel_main() {
             coef[p] = wts[at];
             inv[p] = (r << 8) | s;
             dst[at] = static_cast<uint16_t>(p);
+            last_word = scr + OFF_D + (at & ~1u) * 2u;
         }
     }
+    tk::store_done(last_word);
     noc_async_write(scr + OFF_U, u_acc.get_noc_addr(0), UBYTES);
     noc_async_write(scr + OFF_G, g_acc.get_noc_addr(0), NMAX * 4);
     noc_async_write(scr + OFF_C, c_acc.get_noc_addr(0), NMAX * 2);

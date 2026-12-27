@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 #include "moe_router_math.h"
 
 constexpr uint32_t cb_w1 = 2, cb_recv = 3, cb_gather = 4, cb_out_i = 5, cb_out_w = 6;
@@ -247,8 +248,10 @@ void kernel_main() {
                         out_c[j].key = INT64_MIN;
                         out_c[j].sc = 0;
                         out_c[j].id = E;
+                        asm volatile("" ::: "memory");
                         out_c[j].pad = 0;
                     }
+                    const uint32_t* last_word = &out_c[K - 1u].pad;
                     for (uint32_t e = 0; e < 32u; ++e) {
                         if (moe_rf::saturating_add(static_cast<int64_t>(hq[e]) << 2, bq[e]) < lk[K - 1]) {
                             continue;
@@ -265,16 +268,20 @@ void kernel_main() {
                         }
                         out_c[j].key = v;
                         out_c[j].sc = s;
+                        asm volatile("" ::: "memory");
                         out_c[j].id = e_base + e;
+                        last_word = &out_c[j].id;
                     }
-                    asm volatile("fence" ::: "memory");
                     if (cid != 0) {
+                        tk::store_done(last_word);
                         noc_async_write(
                             scr_base + 128u,
                             get_noc_addr(red_x[0], red_y[0], dst_addr),
                             REC_STRIDE);
                         noc_async_write_barrier();
                         noc_semaphore_inc(get_noc_addr(red_x[0], red_y[0], sem_red_addr), 1);
+                    } else {
+                        asm volatile("fence" ::: "memory");
                     }
                 } else {
                     RawCand* out_c = (cid == 0)
@@ -566,8 +573,8 @@ void kernel_main() {
                 ow[BASE_OUT + f] = 0x3F80u;
             }
         }
-        asm volatile("fence" ::: "memory");
-
+        constexpr uint32_t OUT_N = K + (HAS_SLOT ? 1u : 0u) + FIXED_ONES;
+        tk::store_done(ow + ((OUT_N - 1u) & ~1u));
         const auto i_acc = TensorAccessor(i_args, ids_addr, IDS_PAGE);
         const auto w_acc = TensorAccessor(w_args, wout_addr, W_PAGE);
         noc_async_write(li, i_acc.get_noc_addr(0), IDS_PAGE);

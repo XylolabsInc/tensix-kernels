@@ -24,6 +24,7 @@
 #include "api/dataflow/dataflow_api.h"
 #include "moe8_rows.h"
 #include "split.h"
+#include "store_done.h"
 
 constexpr uint32_t cb_x = 0, cb_w = 1, cb_ws = 2, cb_meta = 3, cb_b = 5, cb_bst = 6, cb_scr = 9;
 #ifndef WEIGHT_TILE_BYTES
@@ -152,6 +153,9 @@ void kernel_main() {
                         t[b + c] = vv;
                         t[b + 128 + c] = vv;
                     }
+                }
+                if constexpr (G > 1u) {
+                    tk::store_done(t + 511u);
                 }
             } else if (gi == 1) {
                 noc_async_read(get_noc_addr(made), get_write_ptr(cb_ws), 2048);
