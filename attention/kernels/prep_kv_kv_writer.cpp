@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 void kernel_main() {
     constexpr uint32_t cb_cache = 13, cb_meta = 14, cb_b8 = 17;
@@ -47,7 +48,10 @@ void kernel_main() {
             }
         }
         noc_async_read_barrier();
-        asm volatile("fence" ::: "memory");
+        if constexpr (DT > 0) {
+            const uint32_t last_exp = ((fd + 1u) * 16u + rd) & ~3u;
+            tk::store_done(lc + (DT - 1u) * cbytes + last_exp);
+        }
         for (uint32_t t = 0; t < DT; ++t) {
             noc_async_write(lc + t * cbytes, ca.get_noc_addr(page + t), cbytes);
         }

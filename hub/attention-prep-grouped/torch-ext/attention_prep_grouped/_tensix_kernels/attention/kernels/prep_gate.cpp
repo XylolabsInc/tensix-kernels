@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 constexpr uint32_t cb_x = 0, cb_scr = 8;
 constexpr uint32_t TB = 2048;
@@ -53,7 +54,9 @@ void kernel_main() {
                 d[128 + k] = s[128 + k];
             }
         }
-        asm volatile("fence" ::: "memory");
+        if (T != 0) {
+            tk::store_done(out + (n - 1u) * TB + 512u + (8u * T - 1u) * 4u);
+        }
         for (uint32_t i = 0; i < n; i++) {
             noc_async_write_page(c + i, g_acc, out + i * TB);
         }
