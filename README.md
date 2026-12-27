@@ -59,7 +59,7 @@ With a Tenstorrent card and its driver ([tt-installer](https://github.com/tensto
 | [`ternary_matmul/`](ternary_matmul/README.md) | Ternary `bfloat2_b` matmul with group scales and optional fused block Hadamard rotation |
 | [`attention/`](attention/README.md) | Single-dispatch decode head prep (`attention_prep`, `gated_join`, fused `attn_prep_kv` with direct DRAM Q and BFP8 paged KV update) for 1 to 4 rows, and `batch_attention_prep` and `batch_attention_join` for up to 32 users |
 | [`prefill_glu/`](prefill_glu/README.md) | Fused 2D multicast gate/up GLU prefill matmul (SwiGLU/GeGLU) with exact, FP32, and raw check modes |
-| [`gated_delta/`](gated_delta/README.md) | Linear-attention ops for hybrid models: Gated DeltaNet (SiLU/sigmoid gates), Kimi Delta Attention, Mamba-2 state/mixer, causal conv, and speculative state slots |
+| [`gated_delta/`](gated_delta/README.md) | Linear-attention ops for hybrid models: Gated DeltaNet (SiLU/sigmoid gates), Kimi Delta Attention, Mamba-2 chunked prefill and state, causal conv, and speculative state slots |
 | `mhc/` | 4-stream manifold Hyper-Connections (mHC) kernels: Sinkhorn mixing, fused `down_proj` + residual merge, and single-dispatch `mhc_mega_op` |
 | `ple/` | Per-Layer Embedding (PLE) INT2-b32 gather with n-gram hashing, fused PLE gate/dilated-conv ring decode, and token-ring advance |
 | `strata/` | Zero-semaphore Strata MoE decode/prefill, 4-stream Sinkhorn mHC, FPU KDA recurrence, dual-NOC reduce-add-RMSNorm, MLA prep, routers, and 160-dim PLE gather |

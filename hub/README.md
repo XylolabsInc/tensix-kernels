@@ -11,7 +11,7 @@ Projects for the Hugging Face [Kernel Hub](https://huggingface.co/docs/kernels),
 | [`gated-group-rmsnorm/`](gated-group-rmsnorm/CARD.md) | `Xylolabs/gated-group-rmsnorm-Tenstorrent-Tensix` | `dense_reader` (`fast_rmsnorm.gated_group_rmsnorm`) |
 | [`lm-head-topk/`](lm-head-topk/CARD.md) | `Xylolabs/lm-head-topk-Tenstorrent-Tensix` | `lm_head_topk` (`lmhead`, `fast_head`, `head_pick`) |
 | [`moe/`](moe/CARD.md) | `Xylolabs/moe-Tenstorrent-Tensix` | `moe` (`moe8`, `moe_fast`, `moe_grouped`, `moe_relu2`, `router_fused`) |
-| [`gated-delta/`](gated-delta/CARD.md) | `Xylolabs/gated-delta-Tenstorrent-Tensix` | `gated_delta` (`gdn_scan`, `gdn_verify`, `gdn_decode`, `gdn_conv`, `gdn_pconv`, `gdn_commit`, `mamba2`) |
+| [`gated-delta/`](gated-delta/CARD.md) | `Xylolabs/gated-delta-Tenstorrent-Tensix` | `gated_delta` (`gdn_scan`, `gdn_verify`, `gdn_decode`, `gdn_conv`, `gdn_pconv`, `gdn_commit`, `mamba2`, `mamba2_scan`) |
 | [`attention-prep-grouped/`](attention-prep-grouped/CARD.md) | `Xylolabs/attention-prep-grouped-Tenstorrent-Tensix` | `attention` (`prep`, `prep_kv`, `sdpa_sink`) |
 | [`mhc/`](mhc/CARD.md) | `Xylolabs/mhc-Tenstorrent-Tensix` | `mhc` (`mhc4`, `mega`) |
 | [`ple/`](ple/CARD.md) | `Xylolabs/ple-Tenstorrent-Tensix` | `ple` (`gather`, `fused`, `tok_ring`) |

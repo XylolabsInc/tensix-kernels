@@ -11,7 +11,7 @@ tags:
 
 Linear-attention and SSM kernels for Tenstorrent Tensix devices: chunked prefill (`gated_delta_rule`), multi-row
 recurrent verify (`gated_delta_verify`), single-row decode (`gated_delta_decode`), causal depthwise convolution
-(`gated_conv_step`, `prefill_conv`, `prefill_gates`), speculative state slot commit (`commit`), and `Mamba2Mixer`,
+(`gated_conv_step`, `prefill_conv`, `prefill_gates`), speculative state slot commit (`commit`), `mamba2_scan`, and `Mamba2Mixer`,
 from the `gated_delta` package of [tensix-kernels](https://github.com/XylolabsInc/tensix-kernels).
 
 ## Requirements
@@ -54,6 +54,7 @@ when `trust_remote_code` names it, as above.
 | `prefill_gates(x, *, a_col, b_col, HV, dt_bias, A_neg)` | ttnn TILE tensors | `(g, beta)` | Prompt gate preparation |
 | `commit(pairs, ncores=None)` | list of `(src, dst)` ttnn tensors | None | Copy accepted state slots into live states |
 | `Mamba2Mixer(device, w, ...)` | device, weight dict | `Mamba2Mixer` | Full Mamba-2 mixer module |
+| `mamba2_scan(x, B, C, dt, initial_state=None, ...)` | Interleaved TILE tensors | `(out, final_state)` | Chunked Mamba-2 prefill scan |
 | `reference(q, k, v, g, beta, ...)` | torch tensors | `(out, final_state)` float64 | Float64 host recurrent reference |
 
 ## Supported dtypes

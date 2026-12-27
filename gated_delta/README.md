@@ -19,6 +19,7 @@ Linear-attention kernels for hybrid language models on Tenstorrent Tensix cores 
 | `gdn_pconv.py` | Single-launch prompt conv (`prefill_conv`) and gate projection (`prefill_gates`) |
 | `gdn_commit.py` | Batched page-for-page tensor commit (`commit`) after speculative verify |
 | `mamba2.py` | Full Nemotron-H `Mamba2Mixer` with per-layer conv/SSM cache |
+| `mamba2_scan.py` | Chunked Mamba-2 prefill with tile and half-tile head widths |
 
 Full module details, per-test options, and shape/L1 limits live in [docs/gated-delta.md](../docs/gated-delta.md).
 

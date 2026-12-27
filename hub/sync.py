@@ -114,6 +114,7 @@ PROJECTS = {
         "gated_delta/gdn_pconv.py",
         "gated_delta/gdn_commit.py",
         "gated_delta/mamba2.py",
+        "gated_delta/mamba2_scan.py",
         "gated_delta/kernels",
     ],
     "attention-prep-grouped": COMMON
@@ -248,8 +249,8 @@ IMPORT = re.compile(
     r"^([ \t]*)from (common|dense_reader|lm_head_topk|moe|attention|mhc|ple|gated_delta|strata)((?:\.\w+)?) import ",
     re.M,
 )
-GDN_FROM = re.compile(r"^([ \t]*)from (gdn_\w+) import ", re.M)
-GDN_IMPORT = re.compile(r"^([ \t]*)import (gdn_\w+)\b", re.M)
+GDN_FROM = re.compile(r"^([ \t]*)from (gdn_\w+|mamba2_scan) import ", re.M)
+GDN_IMPORT = re.compile(r"^([ \t]*)import (gdn_\w+|mamba2_scan)\b", re.M)
 
 
 def relative(text, name):

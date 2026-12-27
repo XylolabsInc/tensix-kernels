@@ -4,7 +4,8 @@
 
 Wraps the `gated_delta` package of tensix-kernels: chunked prefill (`gated_delta_rule`), multi-row speculative verify
 (`gated_delta_verify`), single-row decode (`gated_delta_decode`), causal conv1d (`gated_conv_step`, `prefill_conv`,
-`prefill_gates`), speculative slot commit (`commit`), and `Mamba2Mixer`.
+`prefill_gates`), speculative slot commit (`commit`), chunked Mamba-2 scan (`mamba2_scan`), and
+`Mamba2Mixer`.
 
 ttnn (0.83.0) is imported at the first call. The device kernels (`_tensix_kernels/gated_delta/kernels/`) are compiled
 by tt-metal's JIT at their first call.
@@ -18,6 +19,7 @@ __all__ = [
     "gated_delta_decode",
     "gated_delta_rule",
     "gated_delta_verify",
+    "mamba2_scan",
     "open_device",
     "prefill_conv",
     "prefill_gates",
@@ -71,6 +73,13 @@ def _mamba2():
     from ._tensix_kernels.gated_delta import mamba2
 
     return mamba2
+
+
+def mamba2_scan(*args, **kwargs):
+    """Chunked Mamba-2 scan returning prompt outputs and the final recurrent state."""
+    from ._tensix_kernels.gated_delta.mamba2_scan import mamba2_scan as scan
+
+    return scan(*args, **kwargs)
 
 
 def open_device(device_id: int = 0):

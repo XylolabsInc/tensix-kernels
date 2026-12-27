@@ -5,6 +5,7 @@
 - Add dense output for four-rank single-row reduction, residual addition, and RMSNorm, with an optional second norm.
 - Zero the unused rows of a dense projection tile before returning it and serialize updates to cached launch arguments.
 - Keep the dense-reader, fast-rmsnorm, gated-group-rmsnorm, and LM head Hub payloads scoped to their exposed operations.
+- `gated_delta`: add chunked Mamba-2 prefill, FP32 prompt convolution with exact BF16 history, and expose `mamba2_scan` in the gated-delta Hub package.
 
 ## 0.3.0 (2026-12-27)
 

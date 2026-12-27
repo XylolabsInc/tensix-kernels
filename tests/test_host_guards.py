@@ -23,6 +23,9 @@ PACKAGES = (
     "gated_delta",
     "gdn_scan",
     "gdn_commit",
+    "gdn_conv",
+    "gdn_pconv",
+    "mamba2_scan",
     "prefill_glu",
     "mhc",
     "ple",
@@ -1343,3 +1346,83 @@ def test_route_program_tracks_device_stride_and_l1_limit(load):
     with pytest.raises(RuntimeError, match="moe8 route"):
         route(a, 64, 0x4000, 1)
     assert tt.generic_op.call_count == 4
+
+
+# Mamba-2 standalone prompt guards
+
+
+def mixer_tile(ttnn, device, shape, address):
+    t = tensor(ttnn, shape, ttnn.bfloat16, ttnn.TILE_LAYOUT)
+    t.device = lambda: device
+    t.padded_shape = (*shape[:-2], *(-(-dim // 32) * 32 for dim in shape[-2:]))
+    t.buffer_address = lambda: address
+    return t
+
+
+def assert_no_mixer_dispatch(ttnn):
+    ttnn.allocate_tensor_on_device.assert_not_called()
+    ttnn.to_device.assert_not_called()
+    ttnn.generic_op.assert_not_called()
+    ttnn.experimental.prepare_generic_op.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "case, message",
+    [
+        ("sharded", "output memory must be interleaved"),
+        ("state", "invalid convolution output state"),
+        ("alias", "out aliases"),
+        ("prepare", "prepare requires"),
+    ],
+)
+def test_fp32_prompt_conv_refuses_invalid_arguments(load, case, message):
+    conv = load("gdn_pconv")
+    ttnn = conv.ttnn
+    device = object()
+    ttnn.DRAM_MEMORY_CONFIG.is_sharded.return_value = False
+    ttnn.is_tensor_storage_on_device.return_value = False
+    x = mixer_tile(ttnn, device, (1, 65, 64), 0x1000)
+    taps = [mixer_tile(ttnn, device, (1, 1, 64), 0x2000) for _ in range(4)]
+    kw = {
+        "sharded": dict(memory_config=SimpleNamespace(is_sharded=lambda: True)),
+        "state": dict(out_state=mixer_tile(ttnn, device, (1, 4, 64), 0x3000)),
+        "alias": dict(out=mixer_tile(ttnn, device, x.shape, x.buffer_address())),
+        "prepare": dict(prepare=True),
+    }[case]
+    with pytest.raises(ValueError, match=message):
+        conv.prefill_conv(x, None, taps, channels=64, fp32_acc=True, split_state=False, **kw)
+    assert_no_mixer_dispatch(ttnn)
+
+
+@pytest.mark.parametrize(
+    "case, error, message",
+    [
+        ("decay", ValueError, "a_neg must be nonpositive"),
+        ("alias", ValueError, "out aliases"),
+        ("prepare", ValueError, "prepare requires"),
+        ("l1", MemoryError, "L1 bytes per worker"),
+    ],
+)
+def test_mamba_scan_refuses_invalid_arguments(load, case, error, message):
+    scan = load("mamba2_scan")
+    ttnn = scan.ttnn
+    device = object()
+    ttnn.DRAM_MEMORY_CONFIG.is_sharded.return_value = False
+    ttnn.get_memory_view.return_value = SimpleNamespace(largest_contiguous_bytes_free_per_bank=1_400_000)
+    rows = 65_536 if case == "l1" else 64
+    x, b, c, dt = (
+        mixer_tile(ttnn, device, (1, rows, width), address * 0x1000)
+        for address, width in enumerate((160, 32, 32, 2), 1)
+    )
+    kw = {}
+    if case == "alias":
+        kw["out"] = mixer_tile(ttnn, device, x.shape, x.buffer_address())
+    if case == "prepare":
+        kw["prepare"] = True
+    a_neg = [0.1, -0.5] if case == "decay" else [-0.2, -0.5]
+    with pytest.raises(error, match=message):
+        scan.mamba2_scan(
+            x, b, c, dt, num_heads=1, num_v_heads=2, head_k_dim=32, head_v_dim=80,
+            raw_gates=(a_neg, [0.0, 0.0]), ssm_d=[1.0, 1.0], **kw,
+        )
+    assert_no_mixer_dispatch(ttnn)
