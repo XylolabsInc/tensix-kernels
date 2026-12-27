@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 namespace fggn_w {
 
@@ -148,14 +149,14 @@ void kernel_main() {
         const tt_l1_ptr uint32_t* sl = reinterpret_cast<const tt_l1_ptr uint32_t*>(lp + off_l);
         const tt_l1_ptr uint32_t* sr = reinterpret_cast<const tt_l1_ptr uint32_t*>(lp + off_r);
         const uint32_t dst_tile = lscr + t * fggn_w::BF_TILE;
-        tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(dst_tile);
-        tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(dst_tile + 512u);
+        volatile tt_l1_ptr uint32_t* dl = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(dst_tile);
+        volatile tt_l1_ptr uint32_t* dr = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(dst_tile + 512u);
 #pragma GCC unroll 8
         for (uint32_t q = 0; q < 8; ++q) {
             dl[q] = sl[q];
             dr[q] = sr[q];
         }
-        asm volatile("fence" ::: "memory");
+        tk::store_done(dst_tile + 512u + 28u);
         const uint64_t oa = fggn_w::next_addr<OUT_DRAM>(out_addr, o_bank, o_boff);
         noc_async_write(dst_tile, oa, fggn_w::BF_TILE);
     }

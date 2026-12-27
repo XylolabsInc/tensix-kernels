@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 #include "dense_wload.h"
 
 constexpr uint32_t cb_w2 = 4, cb_out = 16;
@@ -285,6 +286,7 @@ void kernel_main() {
                 rec[TROWS * TOPK + t * TOPK + q] = idx[t][q];
             }
         }
+        tk::store_done(rec + 2u * TROWS * TOPK - 1u);
         noc_async_write_page(slot, r_acc, get_write_ptr(cb_rec));
         noc_async_write_barrier();
     }

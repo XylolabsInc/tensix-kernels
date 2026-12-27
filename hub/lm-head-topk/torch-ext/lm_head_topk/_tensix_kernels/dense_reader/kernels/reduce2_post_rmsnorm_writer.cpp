@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 namespace r2p_w {
 
@@ -78,8 +79,8 @@ inline void unpack_write(uint32_t rd, uint32_t lscr, uint32_t out_addr, uint32_t
         if constexpr (OUT_FP32) {
             const tt_l1_ptr uint32_t* sl = reinterpret_cast<const tt_l1_ptr uint32_t*>(rd + fl * 1024u + fr * 64u);
             const tt_l1_ptr uint32_t* sr = reinterpret_cast<const tt_l1_ptr uint32_t*>(rd + (fl + 1u) * 1024u + fr * 64u);
-            tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(dst);
-            tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(dst + 1024u);
+            volatile tt_l1_ptr uint32_t* dl = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(dst);
+            volatile tt_l1_ptr uint32_t* dr = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(dst + 1024u);
 #pragma GCC unroll 8
             for (uint32_t q = 0; q < 16; ++q) {
                 dl[q] = sl[q];
@@ -88,15 +89,15 @@ inline void unpack_write(uint32_t rd, uint32_t lscr, uint32_t out_addr, uint32_t
         } else {
             const tt_l1_ptr uint32_t* sl = reinterpret_cast<const tt_l1_ptr uint32_t*>(rd + fl * 512u + fr * 32u);
             const tt_l1_ptr uint32_t* sr = reinterpret_cast<const tt_l1_ptr uint32_t*>(rd + (fl + 1u) * 512u + fr * 32u);
-            tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(dst);
-            tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(dst + 512u);
+            volatile tt_l1_ptr uint32_t* dl = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(dst);
+            volatile tt_l1_ptr uint32_t* dr = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(dst + 512u);
 #pragma GCC unroll 8
             for (uint32_t q = 0; q < 8; ++q) {
                 dl[q] = sl[q];
                 dr[q] = sr[q];
             }
         }
-        asm volatile("fence" ::: "memory");
+        tk::store_done(dst + (OUT_FP32 ? 1084u : 540u));
         const uint64_t oa = get_noc_addr_from_bank_id<OUT_DRAM>(bank, out_addr + boff);
         if (++bank == NB) {
             bank = 0;
