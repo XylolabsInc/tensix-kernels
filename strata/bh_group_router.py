@@ -6,11 +6,16 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 import struct
 import ttnn
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from common import source as src_mod
+
+
 KERNELS = Path(__file__).parent / "kernels"
-_KERNEL_SRC = (KERNELS / "bh_group_router.cpp").read_text()
+_KERNEL_SRC = src_mod.load(KERNELS, "bh_group_router.cpp")
 _PROGRAMS: dict = {}
 
 
@@ -135,7 +140,7 @@ _GRL_PROGS: dict = {}
 def _grl_src(role: str) -> str:
     if role not in _GRL_SRC:
         p = KERNELS / "bh_group_router_logits.cpp"
-        _GRL_SRC[role] = f"#define {role} 1\n" + p.read_text()
+        _GRL_SRC[role] = src_mod.load(KERNELS, p.name, (f"{role} 1",))
     return _GRL_SRC[role]
 
 

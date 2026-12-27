@@ -3,6 +3,7 @@
 // Replaces 3 TT-NN ops (2 matmuls + add) with 1 trace-safe BRISC kernel.
 
 #include <cstdint>
+#include "store_done.h"
 #include "api/dataflow/dataflow_api.h"
 
 namespace {
@@ -113,7 +114,9 @@ void kernel_main() {
             }
         }
     }
-    asm volatile("fence" ::: "memory");
+    if constexpr (T_PER_CORE > 0u) {
+        tk::store_done(o_l1 + (T_PER_CORE - 1u) * BF_TILE + (256u + 3u * 16u + 14u) * 2u);
+    }
     for (uint32_t lt = 0; lt < T_PER_CORE; ++lt) {
         noc_async_write_page(cid * T_PER_CORE + lt, o_acc, o_l1 + lt * BF_TILE);
     }

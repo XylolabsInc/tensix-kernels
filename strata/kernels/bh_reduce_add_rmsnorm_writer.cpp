@@ -3,6 +3,7 @@
 // 0-semaphore multicore Fused (Reduce4 or Single) + Residual Add + RMSNorm Writer.
 
 #include <cstdint>
+#include "store_done.h"
 #include "api/dataflow/dataflow_api.h"
 
 namespace brar_w {
@@ -28,14 +29,14 @@ inline void unpack_and_write(uint32_t rd, uint32_t lscr, const Acc& acc, uint32_
         const uint32_t dst = lscr + i * BF_TILE;
         const tt_l1_ptr uint32_t* sl = reinterpret_cast<const tt_l1_ptr uint32_t*>(rd + off_l);
         const tt_l1_ptr uint32_t* sr = reinterpret_cast<const tt_l1_ptr uint32_t*>(rd + off_r);
-        tt_l1_ptr uint32_t* dl = reinterpret_cast<tt_l1_ptr uint32_t*>(dst);
-        tt_l1_ptr uint32_t* dr = reinterpret_cast<tt_l1_ptr uint32_t*>(dst + 512u);
+        volatile tt_l1_ptr uint32_t* dl = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(dst);
+        volatile tt_l1_ptr uint32_t* dr = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(dst + 512u);
 #pragma GCC unroll 8
         for (uint32_t q = 0; q < 8; ++q) {
             dl[q] = sl[q];
             dr[q] = sr[q];
         }
-        asm volatile("fence" ::: "memory");
+        tk::store_done(dr + 7u);
         noc_async_write_page(t0 + i, acc, dst);
     }
 }

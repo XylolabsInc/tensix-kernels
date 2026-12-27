@@ -20,6 +20,7 @@ import numpy as np
 import torch
 import ttnn
 
+from ..common import source as src_mod
 from ..strata.strata_format import (
     CODEC_BFP4_R,
     CODEC_S15,
@@ -50,10 +51,7 @@ _H128_DEV: Dict[int, object] = {}
 def _source(filename: str, role_define: str) -> str:
     key = (filename, role_define)
     if key not in _SOURCES:
-        txt = (KERNELS / filename).read_text()
-        if '#include "strata_compat.h"' in txt:
-            txt = txt.replace('#include "strata_compat.h"', (KERNELS / "strata_compat.h").read_text())
-        _SOURCES[key] = f"#define {role_define} 1\n{txt}"
+        _SOURCES[key] = src_mod.load(KERNELS, filename, (f"{role_define} 1",))
     return _SOURCES[key]
 
 

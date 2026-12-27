@@ -8,6 +8,7 @@
 //         beta    [1, 1, 1, 32] FP32 TILE (row 0 cols 0..NV-1 = sigmoid(b))
 
 #include <cstdint>
+#include "store_done.h"
 #include "api/dataflow/dataflow_api.h"
 
 namespace {
@@ -154,6 +155,9 @@ void kernel_main() {
         }
     }
 
+    if constexpr (NV > 0u) {
+        tk::store_done(NV <= 16u ? bp0 + NV - 1u : bp1 + NV - 17u);
+    }
     noc_async_write_page(0, gdec_acc, gdec_l1);
     noc_async_write_page(0, beta_acc, beta_l1);
     noc_async_write_barrier();

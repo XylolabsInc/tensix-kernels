@@ -3,6 +3,7 @@
 // for GLM-5.3-Flash decode (H=4096, hc_mult=4). Replaces 15 TT-NN ops with 1 single trace-safe op!
 
 #include <cstdint>
+#include "store_done.h"
 
 constexpr uint32_t BF_TILE = 2048;
 constexpr uint32_t FP32_TILE = 4096;
@@ -243,7 +244,7 @@ void kernel_main() {
     tx[0] = part_sq;
     for (uint32_t i = 0; i < 16u; ++i) tx[1u + i] = pt[i];
     for (uint32_t i = 0; i < 8u; ++i) tx[17u + i] = pt[256u + i];
-    asm volatile("fence" ::: "memory");
+    tk::store_done(tx + 24u);
     cb_pop_front(cb_proj, 1);
 
     // Send 128B partial (part_sq, proj[0..23]) to Core 0's red_base + cid * 128!
@@ -327,7 +328,7 @@ void kernel_main() {
         }
         volatile tt_l1_ptr float* pb = reinterpret_cast<volatile tt_l1_ptr float*>(pre_l1);
         for (uint32_t i = 0; i < 4u; ++i) pb[i] = pre[i];
-        asm volatile("fence" ::: "memory");
+        tk::store_done(pb + 3u);
 
         noc_async_write(tx_l1, pack_acc.get_noc_addr(0), 128u);
         for (uint32_t c = 1u; c < NCORES; ++c) {
@@ -373,7 +374,9 @@ void kernel_main() {
             ot[256u + col] = mhc_col::f32_to_bf16_rne(v1);
         }
     }
-    asm volatile("fence" ::: "memory");
+    if constexpr (T_PER_CORE > 0u) {
+        tk::store_done(out_l1 + (T_PER_CORE - 1u) * BF_TILE + 512u + 28u);
+    }
     for (uint32_t lt = 0; lt < T_PER_CORE; ++lt) {
         noc_async_write_page(cid * T_PER_CORE + lt, col_acc, out_l1 + lt * BF_TILE);
     }

@@ -5,6 +5,7 @@
 // 32 B/face = 64 B for f_raw) instead of full 2 KB / 4 KB tiles! ZERO floats on BRISC!
 
 #include <cstdint>
+#include "store_done.h"
 #include "api/dataflow/dataflow_api.h"
 
 namespace {
@@ -165,7 +166,7 @@ void kernel_main() {
         build_win_and_shift_slim(l_cs + i * 256u, l_in + i * 128u, win_ptr + i * BF_TILE, shift_qk);
     }
     build_win_and_shift_slim(l_cs + 8u * 256u, l_in + 8u * 128u, win_ptr + 8u * BF_TILE, true);
-    asm volatile("fence" ::: "memory");
+    tk::store_done(l_cs + 8u * 256u + 128u + 23u * 4u);
 
     cb_push_back(cb_c, 3);
     cb_push_back(cb_win, 9);

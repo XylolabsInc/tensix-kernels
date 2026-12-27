@@ -7,6 +7,7 @@
 // accumulates in FP32 in L1, and writes Y_out [t_pad, H] directly in TILE_LAYOUT (zero to_layout copies!).
 
 #include <cstdint>
+#include "store_done.h"
 #include "api/dataflow/dataflow_api.h"
 
 namespace {
@@ -145,7 +146,7 @@ void kernel_main() {
                     d1[j] = f32_to_bf16_rne(src[16u + j]);
                 }
             }
-            asm volatile("fence" ::: "memory");
+            tk::store_done(ob + face_row_off(31u) + 512u + 28u);
             noc_async_write_page(rt * HT + ct, yo_acc, ob);
         }
         noc_async_write_barrier();

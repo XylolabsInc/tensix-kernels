@@ -10,6 +10,7 @@
 //   - bkt_w    [MAX_BUCKETS, 32] u16: bf16 routing weights w[0..31] (0x0000 pad)
 
 #include <cstdint>
+#include "store_done.h"
 #include "api/dataflow/dataflow_api.h"
 
 void kernel_main() {
@@ -145,7 +146,7 @@ void kernel_main() {
     for (uint32_t j = 0; j < 32u; ++j) hp[j] = 0u;
     hp[0] = n_b;
     hp[1] = T;
-    asm volatile("fence" ::: "memory");
+    tk::store_done(hp + 1u);
 
     // 6) Write header + active buckets to DRAM.
     noc_async_write(hdr_l1, hdr_acc.get_noc_addr(0), 128u);

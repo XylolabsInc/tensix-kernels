@@ -20,6 +20,7 @@ import struct
 import sys
 import ttnn
 
+from ..common import source as src_mod
 from ..strata import strata_moe as sm
 
 KERNELS = Path(__file__).parent / "kernels"
@@ -37,11 +38,7 @@ _PROGRAMS: dict = {}
 def _source(filename: str, role_define: str | None = None) -> str:
     key = (filename, role_define or "")
     if key not in _SOURCES:
-        txt = (KERNELS / filename).read_text()
-        if '#include "strata_compat.h"' in txt:
-            compat = (KERNELS / "strata_compat.h").read_text()
-            txt = txt.replace('#include "strata_compat.h"', compat)
-        _SOURCES[key] = f"#define {role_define} 1\n{txt}" if role_define else txt
+        _SOURCES[key] = src_mod.load(KERNELS, filename, (f"{role_define} 1",) if role_define else ())
     return _SOURCES[key]
 
 

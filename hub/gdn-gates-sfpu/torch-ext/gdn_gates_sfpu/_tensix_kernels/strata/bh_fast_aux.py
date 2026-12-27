@@ -35,7 +35,8 @@ _PROGRAMS: dict = {}
 
 def _src(name: str) -> str:
     if name not in _SRCS:
-        _SRCS[name] = (KERNELS / name).read_text()
+        from ..common import source as src_mod
+        _SRCS[name] = src_mod.load(KERNELS, name)
     return _SRCS[name]
 
 
@@ -822,11 +823,7 @@ def _src_dense(name: str, role: str | None = None) -> str:
     k = f"sd:{name}:{role or ''}"
     if k not in _SRCS:
         from ..common import source as src_mod
-        txt = (KERNELS / name).read_text()
-        if '#include "dense_ops.h"' in txt:
-            dh = (src_mod.COMMON / "dense_ops.h").read_text()
-            txt = txt.replace('#include "dense_ops.h"', dh)
-        _SRCS[k] = f"#define {role} 1\n{txt}" if role else txt
+        _SRCS[k] = src_mod.load(KERNELS, name, (f"{role} 1",) if role else ())
     return _SRCS[k]
 
 

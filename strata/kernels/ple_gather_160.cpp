@@ -16,6 +16,7 @@
 //     hashes global row_ids[h_start..h_start+H_COUNT-1], gathers & unpacks [1, H_COUNT*160] BF16.
 
 #include <cstdint>
+#include "store_done.h"
 #include "api/dataflow/dataflow_api.h"
 
 namespace {
@@ -274,7 +275,9 @@ void kernel_main() {
                 unpack_row_int2_160(cptr, sptr, head_out);
             }
         }
-        asm volatile("fence" ::: "memory");
+        if constexpr (H_COUNT > 0u) {
+            tk::store_done(out_slot_l1 + OUT_ROW_BYTES - 4u);
+        }
     };
 
     if constexpr (HASH_MODE) {
@@ -302,7 +305,7 @@ void kernel_main() {
 
         hist_ptr[0] = prev_p1;
         hist_ptr[1] = tok;
-        asm volatile("fence" ::: "memory");
+        tk::store_done(hist_ptr + 1u);
         noc_async_write(ids_l1, hist_acc.get_noc_addr(0), 64u);
 
         const uint64_t s0 = static_cast<uint64_t>(tok);

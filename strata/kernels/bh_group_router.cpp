@@ -5,6 +5,7 @@
 // top-k (ZERO soft-float compares!), normalizes top-k weights, and writes ids_u16 + w_bf16 straight to L1!
 
 #include <cstdint>
+#include "store_done.h"
 #include "api/dataflow/dataflow_api.h"
 
 namespace {
@@ -168,7 +169,7 @@ void kernel_main() {
                 o_w[i] = 0u;
             }
         }
-        asm volatile("fence" ::: "memory");
+        tk::store_done(o_w + 30u);
         noc_async_write(ids_l1, ids_acc.get_noc_addr(r), OUT_PAGE);
         noc_async_write(w_l1, w_acc.get_noc_addr(r), OUT_PAGE);
         noc_async_write_barrier();

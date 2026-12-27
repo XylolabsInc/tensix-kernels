@@ -13,9 +13,14 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+import sys
 import struct
 import numpy as np
 import torch
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from common import source as src_mod
 
 KERNELS = Path(__file__).parent / "kernels"
 HEADS_TOTAL = 16
@@ -31,7 +36,7 @@ _PROGRAMS: dict = {}
 def _source() -> str:
     global _SRC_CACHE
     if _SRC_CACHE is None:
-        _SRC_CACHE = (KERNELS / "ple_gather_160.cpp").read_text()
+        _SRC_CACHE = src_mod.load(KERNELS, "ple_gather_160.cpp")
     return _SRC_CACHE
 
 

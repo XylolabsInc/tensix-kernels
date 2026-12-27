@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 // Generalized multi-core batched FWHT-128 (+ optional SmoothQuant inv_sxd[ids]) for Blackhole.
 #include <cstdint>
+#include "store_done.h"
 
 constexpr uint32_t BF_TILE = 2048;
 
@@ -228,6 +229,7 @@ void kernel_main() {
                 const uint32_t dst_t = wscr + (dr * 4u + c) * BF_TILE;
                 sfwht::copy32(dst_t, src_t + ro);
                 sfwht::copy32(dst_t + 512u, src_t + ro + 512u);
+                tk::store_done(dst_t + 512u + 28u);
                 noc_async_write_page(gr * 4u + c, y_acc, dst_t);
             }
         }

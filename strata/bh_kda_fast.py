@@ -9,7 +9,12 @@ from __future__ import annotations
 
 import struct
 from pathlib import Path
+import sys
 import torch
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from common import source as src_mod
 
 TILE = 32
 BF_TILE = 2048
@@ -22,7 +27,7 @@ _PROGS: dict[tuple, object] = {}
 
 def _src(name: str) -> str:
     if name not in _SRCS:
-        _SRCS[name] = (KDIR / name).read_text()
+        _SRCS[name] = src_mod.load(KDIR, name)
     return _SRCS[name]
 
 

@@ -9,6 +9,7 @@
 //   ch 8 + r*4 + c  : comb[c][r]  (transposed Sinkhorn-20 mixing coeff for stream r <- stream c)
 
 #include <cstdint>
+#include "store_done.h"
 #include "api/dataflow/dataflow_api.h"
 
 namespace {
@@ -175,7 +176,7 @@ void kernel_main() {
                 }
             }
         }
-        asm volatile("fence" ::: "memory");
+        tk::store_done(out_l1 + 23u * BF16_TILE + (512u + 15u * 16u) * 2u);
         for (uint32_t ch = 0; ch < 24u; ++ch) {
             noc_async_write_page(ch * rt_total + rt, out_acc, out_l1 + ch * BF16_TILE);
         }

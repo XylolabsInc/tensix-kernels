@@ -6,6 +6,7 @@
 // register-threshold top-k directly over cb_choice (16x fewer L1 loads than K*E scans!) -> L1 ids & w!
 
 #include <cstdint>
+#include "store_done.h"
 
 constexpr uint32_t FP32_TILE = 4096;
 constexpr uint32_t cb_logits = 0;
@@ -262,8 +263,8 @@ void kernel_main() {
     }
 
     const float inv_d = scale / denom;
-    tt_l1_ptr uint16_t* o_ids = reinterpret_cast<tt_l1_ptr uint16_t*>(ids_l1);
-    tt_l1_ptr uint16_t* o_w = reinterpret_cast<tt_l1_ptr uint16_t*>(w_l1);
+    volatile tt_l1_ptr uint16_t* o_ids = reinterpret_cast<volatile tt_l1_ptr uint16_t*>(ids_l1);
+    volatile tt_l1_ptr uint16_t* o_w = reinterpret_cast<volatile tt_l1_ptr uint16_t*>(w_l1);
     for (uint32_t i = 0; i < 32u; ++i) {
         if (i < TOP_K) {
             o_ids[i] = tk_id[i];
@@ -276,7 +277,7 @@ void kernel_main() {
             o_w[i] = 0u;
         }
     }
-    asm volatile("fence" ::: "memory");
+    tk::store_done(o_w + 30u);
     noc_async_write(ids_l1, ids_acc.get_noc_addr(0), OUT_PAGE);
     noc_async_write(w_l1, w_acc.get_noc_addr(0), OUT_PAGE);
     noc_async_write_barrier();

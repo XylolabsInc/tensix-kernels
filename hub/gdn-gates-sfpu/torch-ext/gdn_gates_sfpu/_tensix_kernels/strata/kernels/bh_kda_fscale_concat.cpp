@@ -10,6 +10,7 @@
 //   x_kda   [1, 1, 4*QL] BF16 TILE (4*QT tiles: [0..3*QT-1]=conv_3d, [3*QT..4*QT-1]=bf16((fp32(f_raw)+dt)*ea))
 
 #include <cstdint>
+#include "store_done.h"
 #include "api/dataflow/dataflow_api.h"
 
 namespace {
@@ -108,6 +109,7 @@ void kernel_main() {
                 d0[c] = f32_to_bf16_rne((bf16_to_f32(s0[c]) + dtp[c]) * eap[c]);
                 d1[c] = f32_to_bf16_rne((bf16_to_f32(s1[c]) + dtp[16u + c]) * eap[16u + c]);
             }
+            tk::store_done(d1 + 14u);
             noc_async_write_page(t, out_acc, buf_l1);
             noc_async_write_barrier();
         }

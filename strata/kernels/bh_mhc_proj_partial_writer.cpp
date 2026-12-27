@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 // 0-semaphore Writer for GLM-5.3 algebraic MHC partials: emits 128 B (24 proj + 1 sum_sq) per core.
 #include <cstdint>
+#include "store_done.h"
 #include "api/dataflow/dataflow_api.h"
 
 void kernel_main() {
@@ -26,6 +27,7 @@ void kernel_main() {
     o[24] = s[0];
     for (uint32_t i = 25u; i < 32u; ++i) o[i] = 0u;
 
+    tk::store_done(o + 31u);
     noc_async_write_page(core_id, out_acc, get_write_ptr(cb_out));
     noc_async_write_barrier();
     cb_pop_front(cb_proj, 1);
