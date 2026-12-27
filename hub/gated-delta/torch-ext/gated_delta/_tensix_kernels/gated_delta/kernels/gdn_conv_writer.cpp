@@ -10,6 +10,7 @@
 // DeviceZoneScopedN marks profiler zones and has no effect when profiling is disabled.
 #include "api/debug/kernel_profiler.hpp"
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 constexpr uint32_t cb_out = 16;
 constexpr uint32_t cb_wo = 22;  // writer-only: the group's output pages
@@ -63,7 +64,9 @@ void kernel_main() {
             }
             cb_pop_front(cb_out, 1);
         }
-        asm volatile("fence" ::: "memory");
+        if constexpr (T > 0) {
+            tk::store_done(wo + (m - 1u) * to + tidx(T - 1u, 0) * 2u + 512u + 28u);
+        }
         DeviceZoneScopedN("W-cwrite");
         for (uint32_t j = 0; j < m; j++) {
             const uint32_t it = i0 + j0 + j;

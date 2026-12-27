@@ -142,15 +142,19 @@ def worker_l1_kw(less=None):
 
 
 def source(name):
-    """Return kernel source with gdn_compat.h and gdn_ops.h inlined.
+    """Return kernel source with its local headers inlined.
 
     SOURCE_CODE kernels have no include path of their own."""
     if name not in _SOURCES:
         text = (KERNELS / name).read_text()
-        for header in ("gdn_compat.h", "gdn_ops.h"):
-            inc = f'#include "{header}"'
+        for header in (
+            KERNELS / "gdn_compat.h",
+            KERNELS / "gdn_ops.h",
+            KERNELS.parents[1] / "common" / "kernels" / "store_done.h",
+        ):
+            inc = f'#include "{header.name}"'
             if inc in text:
-                text = text.replace(inc, (KERNELS / header).read_text())
+                text = text.replace(inc, header.read_text())
         _SOURCES[name] = text
     return _SOURCES[name]
 

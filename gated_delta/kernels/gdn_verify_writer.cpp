@@ -19,6 +19,7 @@
 // DeviceZoneScopedN marks device profiler zones.
 #include "api/debug/kernel_profiler.hpp"
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 constexpr uint32_t cb_oasm = 4, cb_Sout = 15, cb_out = 16, cb_orow = 31;
 constexpr uint32_t cb_stage = 28;  // writer-only staging of a head's output tiles (never pushed)
@@ -213,7 +214,7 @@ void kernel_main() {
                     move_row(fx + c * tx, wr - 3, ws + c * tx, r);
                 }
             }
-            asm volatile("fence" ::: "memory");
+            tk::store_done(ws + c * tx + tidx(2, 16) * 2u + 28u);
             noc_async_write_page(page, cs_acc, ws + c * tx);
 #if GDN_FOLD_WINDOW
             noc_async_write_page(page, wb_acc, ww + c * tx);
@@ -264,7 +265,9 @@ void kernel_main() {
                 cb_pop_front(cb_out, Vt);
                 if (r + 1 == R) {
                     const uint32_t b = bh / HV, hv = bh % HV;
-                    asm volatile("fence" ::: "memory");
+                    if constexpr (Vt > 0) {
+                        tk::store_done(stage + (Vt - 1u) * to + tidx(r, 16) * eo + 16u * eo - 4u);
+                    }
                     for (uint32_t t = 0; t < Vt; t++) {
                         noc_async_write_page(b * HV * Vt + hv * Vt + t, o_acc, stage + t * to);
                     }
@@ -290,7 +293,9 @@ void kernel_main() {
                         copy_row(ro + t * to, hi * R + r, stage + t * to, r, eo);
                     }
                 }
-                asm volatile("fence" ::: "memory");
+                if constexpr (Vt > 0 && R > 0) {
+                    tk::store_done(stage + (Vt - 1u) * to + tidx(R - 1u, 16) * eo + 16u * eo - 4u);
+                }
                 for (uint32_t t = 0; t < Vt; t++) {
                     noc_async_write_page(b * HV * Vt + hv * Vt + t, o_acc, stage + t * to);
                 }

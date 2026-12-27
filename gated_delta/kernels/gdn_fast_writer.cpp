@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 constexpr uint32_t cb_v = 2, cb_oasm = 4, cb_S0 = 6, cb_q = 8, cb_k = 9, cb_Sout = 15, cb_out = 16, cb_rbuf = 26;
 constexpr uint32_t cb_orow = 31;
@@ -188,17 +189,18 @@ void kernel_main() {
         }
         // rows 0..2 <- window rows R .. R + 2 (the conv state's rows R.., then x's rows), in increasing order, in place
         uint32_t* s = reinterpret_cast<uint32_t*>(rb + o_cs + c * sx);
-        uint32_t* x = reinterpret_cast<uint32_t*>(rb + o_x + c * sx);
+        const uint32_t* x = reinterpret_cast<const uint32_t*>(rb + o_x + c * sx);
+        volatile uint32_t* d = s;
         for (uint32_t r = 0; r < 3; r++) {
             const uint32_t w = R + r;
-            uint32_t* from = (w < 3) ? s : x;
+            const uint32_t* from = (w < 3) ? s : x;
             const uint32_t fr = (w < 3) ? w : w - 3;
             for (uint32_t k = 0; k < 8; k++) {
-                s[at(r, 0) / 2 + k] = from[at(fr, 0) / 2 + k];
-                s[at(r, 16) / 2 + k] = from[at(fr, 16) / 2 + k];
+                d[at(r, 0) / 2 + k] = from[at(fr, 0) / 2 + k];
+                d[at(r, 16) / 2 + k] = from[at(fr, 16) / 2 + k];
             }
         }
-        asm volatile("fence" ::: "memory");
+        tk::store_done(d + at(2, 16) / 2 + 7u);
         const uint32_t page = page_of(c);
         noc_async_write(rb + o_cs + c * sx, cs_acc.get_noc_addr(page, 0), 3 * 32);
         noc_async_write(rb + o_cs + c * sx + 512, cs_acc.get_noc_addr(page, 512), 3 * 32);

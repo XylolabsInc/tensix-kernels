@@ -108,6 +108,7 @@ PROJECTS = {
         "dense_reader/kernels/fast_gated_gnorm_writer.cpp",
     ],
     "gated-delta": [
+        "common/kernels/store_done.h",
         "gated_delta/gdn_scan.py",
         "gated_delta/gdn_verify.py",
         "gated_delta/gdn_decode.py",

@@ -19,6 +19,7 @@
 // DeviceZoneScopedN marks profiler zones and has no effect when profiling is disabled.
 #include "api/debug/kernel_profiler.hpp"
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 constexpr uint32_t cb_in = 0;   // T + 3 tiles per group: the window, item j in row j
 constexpr uint32_t cb_w = 1;    // 5 tiles per group: w0, w1, w2, w3, bias (packed)
@@ -168,7 +169,7 @@ void kernel_main() {
                 for (uint32_t t = 0; t < T; t++) {
                     move_row(rx + j * tx, t, rw + j * ts, 3 + t);
                 }
-                asm volatile("fence" ::: "memory");
+                tk::store_done(rw + j * ts + tidx(2 + T, 0) * 2u + 512u + 28u);
                 noc_async_write_page((it / CT) * CT + it % CT, v_acc, rw + j * ts);
             }
         }
@@ -192,7 +193,7 @@ void kernel_main() {
                         }
                     }
                 }
-                asm volatile("fence" ::: "memory");
+                tk::store_done(sl + (NSLOT - 1u) * ts + tidx(2, 0) * 2u + 512u + 28u);
                 for (uint32_t a = 0; a < NSLOT; a++) {
                     const auto sl_acc = TensorAccessor(s_a, get_arg_val<uint32_t>(slot0 + a), ts);
                     noc_async_write_page((it / CT) * CT + it % CT, sl_acc, sl + a * ts);
@@ -212,7 +213,7 @@ void kernel_main() {
                 }
             }
         }
-        asm volatile("fence" ::: "memory");
+        tk::store_done(rs + (m - 1u) * ts + tidx(2, 0) * 2u + 512u + 28u);
         for (uint32_t j = 0; j < m; j++) {
             const uint32_t it = i0 + j0 + j;
             noc_async_write_page((it / CT) * CT + it % CT, s_acc, rs + j * ts);
