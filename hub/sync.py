@@ -35,6 +35,7 @@ COMMON = [
     "common/device.py",
     "common/kernels/dense_ops.h",
     "common/kernels/split.h",
+    "common/kernels/store_done.h",
 ]
 DENSE = [
     "dense_reader/__init__.py",

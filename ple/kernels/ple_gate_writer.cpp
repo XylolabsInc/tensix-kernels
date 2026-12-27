@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 namespace {
 
@@ -104,6 +105,7 @@ void kernel_main() {
             noc_async_write_multicast(gath_l1, mcast_dst, 2 * FP32_TILE_BYTES, G - 1);
             noc_async_write_barrier();
             *sem_mcast = 1;
+            tk::store_done(sem_mcast_addr);
             const uint64_t mcast_sem =
                 get_noc_multicast_addr(mcast_x0, mcast_y0, mcast_x1, mcast_y1, sem_mcast_addr);
             noc_semaphore_set_multicast(sem_mcast_addr, mcast_sem, G - 1);

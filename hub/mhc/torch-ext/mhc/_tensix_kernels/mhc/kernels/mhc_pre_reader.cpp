@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 constexpr uint32_t cb_h = 0, cb_b = 1, cb_inj = 2;
 constexpr uint32_t cb_psum = 7, cb_gath = 8, cb_gscr = 12;
@@ -115,7 +116,7 @@ void kernel_main() {
             noc_async_write_multicast(gath_base, mcast_data, FB, G - 1);
             noc_async_write_barrier();
             *sem_bcast = 1;
-            asm volatile("fence" ::: "memory");
+            tk::store_done(sem_bcast_addr);
             const uint64_t mcast_sem = get_noc_multicast_addr(mx0, my0, mx1, my1, sem_bcast_addr);
             noc_semaphore_set_multicast(sem_bcast_addr, mcast_sem, G - 1);
             noc_async_write_barrier();
