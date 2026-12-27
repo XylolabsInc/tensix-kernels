@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 constexpr uint32_t cb_y = 11, cb_out = 16;
 
@@ -41,6 +42,7 @@ void kernel_main() {
     for (uint32_t a = 0; a < 32; ++a) {
         copy_words(out + a * tx, y + row_off(a), 32);
         copy_words(out + a * tx + 512, y + row_off(a) + 512, 32);
+        tk::store_done(out + a * tx + 512u + 28u);
         noc_async_write_page(32 * b + a, o_acc, out + a * tx);
     }
     noc_async_write_barrier();
