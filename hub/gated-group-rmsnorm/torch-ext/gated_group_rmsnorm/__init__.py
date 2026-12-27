@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 """gated-group-rmsnorm: zero-semaphore per-group decode gated group RMSNorm for Tenstorrent Tensix devices.
 
-Computes `silu(z) * rms_norm_g(y, eps) * weight` on one row (`[1, 1, 1, K]`, split into `groups` groups where
+Computes `rms_norm_g(y * silu(z), eps) * weight` on one row (`[1, 1, 1, K]`, split into `groups` groups where
 `K % (32 * groups) == 0`) with one independent worker core per group, FP32 SiLU, HiFi4 sum-of-squares reduction,
 FP32 rsqrt, and single BF16 rounding.
 
@@ -44,7 +44,7 @@ def close_device(device) -> None:
 
 
 def gated_group_rmsnorm(y, z, weight, groups: int, eps: float = 1e-5, *, device=None):
-    """Compute `silu(z) * rms_norm_g(y, eps) * weight` for one token row on the device.
+    """Compute `rms_norm_g(y * silu(z), eps) * weight` for one token row on the device.
     y, z, weight: [..., K] torch tensors (1 row, K divisible by 32 * groups) or bf16 TILE ttnn tensors [1, 1, 1, K]."""
     ttnn, impl = _ttnn(), _impl()
     to_torch = isinstance(y, torch.Tensor)
@@ -86,7 +86,6 @@ def reference(y: torch.Tensor, z: torch.Tensor, weight: torch.Tensor, groups: in
     wb = weight.to(torch.bfloat16).double()
     lead = yb.shape[:-1]
     k = yb.shape[-1]
-    yg = yb.reshape(*lead, groups, k // groups)
-    rms = torch.rsqrt((yg * yg).mean(dim=-1, keepdim=True) + eps)
-    normed = (yg * rms).reshape(*lead, k)
-    return normed * wb * torch.nn.functional.silu(zb)
+    gated = (yb * torch.nn.functional.silu(zb)).reshape(*lead, groups, k // groups)
+    inv_rms = torch.rsqrt(gated.square().mean(dim=-1, keepdim=True) + eps)
+    return (gated * inv_rms).reshape(*lead, k) * wb

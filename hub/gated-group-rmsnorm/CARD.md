@@ -9,7 +9,7 @@ tags:
 
 # gated-group-rmsnorm-Tenstorrent-Tensix
 
-Single-row decode gated group RMSNorm (`silu(z) * rms_norm_g(y, eps) * weight`) for Tenstorrent Tensix devices,
+Single-row decode gated group RMSNorm (`rms_norm_g(y * silu(z), eps) * weight`) for Tenstorrent Tensix devices,
 assigning one independent worker core per group with zero inter-core semaphores, FP32 SiLU gating, HiFi4
 sum-of-squares reduction, FP32 rsqrt, and single BF16 rounding, from `dense_reader/fast_rmsnorm.py` in
 [tensix-kernels](https://github.com/XylolabsInc/tensix-kernels).
