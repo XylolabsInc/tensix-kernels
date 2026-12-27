@@ -20,6 +20,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 constexpr uint32_t cb_w = 1, cb_gu = 16, cb_h = 17;
 constexpr uint32_t FLAG_INVALID = 0, FLAG_VALID = 1;
@@ -77,6 +78,7 @@ void kernel_main() {
     volatile tt_l1_ptr uint32_t* recv_sem = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(sem_r);
     if (sender) {
         *recv_sem = FLAG_VALID;
+        tk::store_done(recv_sem);
     }
 
     // the sender's reads of pass p's K block kb into the next free block of c_1 (reserved here)

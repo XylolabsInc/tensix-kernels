@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 constexpr uint32_t cb_x = 0;
 constexpr uint32_t FLAG_INVALID = 0, FLAG_VALID = 1;
@@ -48,6 +49,7 @@ void kernel_main() {
     volatile tt_l1_ptr uint32_t* recv_sem = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(sem_r);
     if (sender) {
         *recv_sem = FLAG_VALID;  // the value multicast to the receivers' flags
+        tk::store_done(recv_sem);
     }
 
     for (uint32_t rb = 0; rb < NRB; ++rb) {
