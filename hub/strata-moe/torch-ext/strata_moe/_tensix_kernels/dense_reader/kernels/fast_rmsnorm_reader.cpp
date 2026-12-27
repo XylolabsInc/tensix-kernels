@@ -371,12 +371,12 @@ void kernel_main() {
                 }
             }
         }
+        asm volatile("fence" ::: "memory");
         if (n_own != 0u) {
             const uint32_t last = n_own - 1u;
             TK_CB_STORE_DONE(lx + (last >> 5) * X_CB_TILE + ((last & 16u) ? 3u : 1u) * (X_FP32 ? 1024u : 512u)
                              + ((last & 15u) + 1u) * (X_FP32 ? 64u : 32u) - 4u);
         }
-        asm volatile("fence" ::: "memory");
         cb_push_back(cb_xown, nd);
     }
 
