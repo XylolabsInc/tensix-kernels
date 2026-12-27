@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 namespace mmega {
 
@@ -454,7 +455,7 @@ void kernel_main() {
             mmega::wr32(l_gather + 4, s1);
             mmega::wr32(l_gather + 8, s2);
             mmega::wr32(l_gather + 12, s3);
-            asm volatile("fence" ::: "memory");
+            tk::store_done(l_gather + 12u);
             noc_async_write(l_gather, get_noc_addr(px[0], py[0], l_gather + idx * 16u), 16u);
             noc_async_write_barrier();
             noc_semaphore_inc(get_noc_addr(px[0], py[0], sem_g), 1);
@@ -508,7 +509,13 @@ void kernel_main() {
                     }
                 }
             }
-            asm volatile("fence" ::: "memory");
+            if constexpr (G > 1u) {
+                constexpr uint32_t last_col = G - 1u;
+                constexpr uint32_t last_word = last_col < 16u ? 48u + last_col : 256u + 48u + last_col - 16u;
+                tk::store_done(l_gt + last_word * 4u);
+            } else {
+                asm volatile("fence" ::: "memory");
+            }
             for (uint32_t p = 1; p < G; ++p) {
                 noc_async_write(l_gt, get_noc_addr(px[p], py[p], l_gt), 256);
                 if constexpr (G > 16u) {
@@ -524,7 +531,7 @@ void kernel_main() {
             mmega::wr32(l_gather + 4, s1);
             mmega::wr32(l_gather + 8, s2);
             mmega::wr32(l_gather + 12, s3);
-            asm volatile("fence" ::: "memory");
+            tk::store_done(l_gather + 12u);
             noc_async_write(l_gather, get_noc_addr(px[0], py[0], l_gather + idx * 16u), 16u);
             noc_async_write_barrier();
             noc_semaphore_inc(get_noc_addr(px[0], py[0], sem_g), 1);
@@ -602,7 +609,7 @@ void kernel_main() {
         cb_wait_front(c_part_dn, SBW0);
         const uint32_t lp_dn = get_read_ptr(c_part_dn);
         const uint32_t dst_slot = l_sumin + idx * mmega::F32_TILE;
-        if constexpr (PACK128) {
+        if constexpr (PACK128 && SBW0 > 0u) {
             for (uint32_t k = 0; k < SBW0; ++k) {
                 const uint32_t src = lp_dn + k * mmega::F32_TILE;
 #pragma GCC unroll 8
@@ -610,7 +617,7 @@ void kernel_main() {
                     mmega::wr32(src + 64u + 4u * w, mmega::rd32(src + 1024u + 4u * w));
                 }
             }
-            asm volatile("fence" ::: "memory");
+            tk::store_done(lp_dn + (SBW0 - 1u) * mmega::F32_TILE + 124u);
         }
         for (uint32_t k = 0; k < SBW0; ++k) {
             const uint32_t src = lp_dn + k * mmega::F32_TILE;
@@ -643,7 +650,7 @@ void kernel_main() {
                     mmega::wr32(my_g + 32u + 4u * w, mmega::rd32(la + 512u + 4u * w));
                 }
             }
-            asm volatile("fence" ::: "memory");
+            tk::store_done(my_g + 60u);
             for (uint32_t p = 0; p < G; ++p) {
                 if (p != idx) {
                     noc_async_write(my_g, get_noc_addr(px[p], py[p], my_g), 64u);
@@ -684,7 +691,7 @@ void kernel_main() {
             cb_wait_front(c_rpart, R_SBW0);
             const uint32_t lp_r = get_read_ptr(c_rpart);
             const uint32_t r_dst_slot = l_sumin + idx * mmega::F32_TILE;
-            if constexpr (PACK128) {
+            if constexpr (PACK128 && R_SBW0 > 0u) {
                 for (uint32_t k = 0; k < R_SBW0; ++k) {
                     const uint32_t src = lp_r + k * mmega::F32_TILE;
 #pragma GCC unroll 8
@@ -692,7 +699,7 @@ void kernel_main() {
                         mmega::wr32(src + 64u + 4u * w, mmega::rd32(src + 1024u + 4u * w));
                     }
                 }
-                asm volatile("fence" ::: "memory");
+                tk::store_done(lp_r + (R_SBW0 - 1u) * mmega::F32_TILE + 124u);
             }
             for (uint32_t k = 0; k < R_SBW0; ++k) {
                 const uint32_t src = lp_r + k * mmega::F32_TILE;

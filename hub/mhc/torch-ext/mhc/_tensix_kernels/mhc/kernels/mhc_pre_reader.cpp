@@ -110,8 +110,10 @@ void kernel_main() {
                 gtile[off] = all_ps[c * 4 + s];
             }
         }
-        asm volatile("fence" ::: "memory");
         if constexpr (G > 1) {
+            constexpr uint32_t last_core = G - 1u;
+            constexpr uint32_t last_word = last_core < 16u ? 48u + last_core : 256u + 48u + last_core - 16u;
+            tk::store_done(gtile + last_word);
             const uint64_t mcast_data = get_noc_multicast_addr(mx0, my0, mx1, my1, gath_base);
             noc_async_write_multicast(gath_base, mcast_data, FB, G - 1);
             noc_async_write_barrier();
@@ -121,10 +123,13 @@ void kernel_main() {
             noc_semaphore_set_multicast(sem_bcast_addr, mcast_sem, G - 1);
             noc_async_write_barrier();
             noc_semaphore_set(sem_bcast, 0);
+        } else {
+            asm volatile("fence" ::: "memory");
         }
         cb_push_back(cb_gath, 1);
     } else {
         noc_semaphore_set(sem_bcast, 0);
+        tk::store_done(local_buf + 3);
         noc_async_write(scr_base + cid * 16, get_noc_addr(c0_x, c0_y, scr_base + cid * 16), 16);
         noc_async_write_barrier();
         noc_semaphore_inc(get_noc_addr(c0_x, c0_y, sem_gath_addr), 1);

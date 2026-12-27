@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 constexpr uint32_t cb_wd1 = 2, cb_part = 3, cb_recv = 4, cb_act_local = 5, cb_inj_local = 6;
 constexpr uint32_t cb_act_all = 7, cb_wup1 = 9, cb_out = 16, cb_wr_scr = 18;
@@ -178,7 +179,7 @@ void kernel_main() {
                     noc_async_read_barrier();
                     invalidate_l1_cache();
                     clean_row0_tile(lsrc, scr);
-                    asm volatile("fence" ::: "memory");
+                    tk::store_done(scr + 512u + 28u);
                     const auto act_out_acc = TensorAccessor(out_args, out_addr, TB_BF16);
                     noc_async_write_page(cid, act_out_acc, scr);
                     noc_async_write_barrier();
@@ -210,7 +211,7 @@ void kernel_main() {
                     for (uint32_t s = 0; s < 4; ++s) {
                         dp[s * 16] = sp[s];
                     }
-                    asm volatile("fence" ::: "memory");
+                    tk::store_done(dp + 48u);
                     const auto inj_acc = TensorAccessor(inj_args, inj_addr, TB_BF16);
                     noc_async_write_page(0, inj_acc, scr);
                     noc_async_write_barrier();

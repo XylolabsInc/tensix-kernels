@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 namespace mmega {
 
@@ -374,7 +375,10 @@ void kernel_main() {
                     }
                 }
             }
-            asm volatile("fence" ::: "memory");
+            if constexpr (SBW1 > 0u && LR_T > SBW0) {
+                constexpr uint32_t packed = SBW1 < LR_T - SBW0 ? SBW1 : LR_T - SBW0;
+                tk::store_done(lp + (packed - 1u) * mmega::F32_TILE + 124u);
+            }
         }
         for (uint32_t k = 0; k < SBW1; ++k) {
             const uint32_t n = SBW0 + k;
@@ -419,7 +423,10 @@ void kernel_main() {
                         }
                     }
                 }
-                asm volatile("fence" ::: "memory");
+                if (sbw != 0u && n0 < LR_T) {
+                    const uint32_t packed = sbw < LR_T - n0 ? sbw : LR_T - n0;
+                    tk::store_done(lp + (packed - 1u) * mmega::F32_TILE + 124u);
+                }
             }
             for (uint32_t k = 0; k < sbw; ++k) {
                 const uint32_t n = n0 + k;
@@ -499,7 +506,7 @@ void kernel_main() {
                     mmega::wr32(my_g + 32u + 4u * w, mmega::rd32(la + 512u + 4u * w));
                 }
             }
-            asm volatile("fence" ::: "memory");
+            tk::store_done(my_g + 60u);
             for (uint32_t p = 0; p < G; ++p) {
                 if (p != idx) {
                     noc_async_write(my_g, get_noc_addr(px[p], py[p], my_g), 64u);
@@ -623,7 +630,7 @@ void kernel_main() {
         if constexpr (DUAL_NOC_COMM != 0u) {
             cb_wait_front(c_rpart, R_NT);
             const uint32_t lp = get_read_ptr(c_rpart) + R_SBW0 * mmega::F32_TILE;
-            if constexpr (PACK128) {
+            if constexpr (PACK128 && R_SBW1 > 0u) {
                 for (uint32_t k = 0; k < R_SBW1; ++k) {
                     const uint32_t src = lp + k * mmega::F32_TILE;
 #pragma GCC unroll 8
@@ -631,7 +638,7 @@ void kernel_main() {
                         mmega::wr32(src + 64u + 4u * w, mmega::rd32(src + 1024u + 4u * w));
                     }
                 }
-                asm volatile("fence" ::: "memory");
+                tk::store_done(lp + (R_SBW1 - 1u) * mmega::F32_TILE + 124u);
             }
             for (uint32_t k = 0; k < R_SBW1; ++k) {
                 const uint32_t n = R_SBW0 + k;
@@ -660,7 +667,9 @@ void kernel_main() {
                             mmega::wr32(src + 64u + 4u * w, mmega::rd32(src + 1024u + 4u * w));
                         }
                     }
-                    asm volatile("fence" ::: "memory");
+                    if (sbw != 0u) {
+                        tk::store_done(lp + (sbw - 1u) * mmega::F32_TILE + 124u);
+                    }
                 }
                 for (uint32_t k = 0; k < sbw; ++k) {
                     const uint32_t n = n0 + k;
@@ -715,11 +724,15 @@ void kernel_main() {
                         mmega::wr32(l_logits + 8u * j, lti[j]);
                         mmega::wr32(l_logits + 8u * j + 4u, mmega::rd32(lrr + off));
                     }
-                    asm volatile("fence" ::: "memory");
                     if (idx != 0u) {
+                        if constexpr (R_K > 0u) {
+                            tk::store_done(l_logits + 8u * (R_K - 1u) + 4u);
+                        }
                         noc_async_write(l_logits, get_noc_addr(px[0], py[0], l_logits + idx * CAND_BYTES), CAND_BYTES);
                         noc_async_write_barrier();
                         noc_semaphore_inc(get_noc_addr(px[0], py[0], sem_rf), 1);
+                    } else {
+                        asm volatile("fence" ::: "memory");
                     }
                 } else {
                     noc_async_write(lrr, get_noc_addr(px[0], py[0], l_logits + SG_OFF), 4u);
@@ -744,11 +757,13 @@ void kernel_main() {
                     mmega::wr32(dst_loc + 4u * w, mmega::rd32(lrr + 4u * w));
                     mmega::wr32(dst_loc + 64u + 4u * w, mmega::rd32(lrr + 1024u + 4u * w));
                 }
-                asm volatile("fence" ::: "memory");
                 if (idx != 0u) {
+                    tk::store_done(dst_loc + 124u);
                     noc_async_write(l_wscr, get_noc_addr(px[0], py[0], l_logits + idx * 128u), 128u);
                     noc_async_write_barrier();
                     noc_semaphore_inc(get_noc_addr(px[0], py[0], sem_rf), 1);
+                } else {
+                    asm volatile("fence" ::: "memory");
                 }
             }
             cb_pop_front(c_rred, 1);
@@ -838,7 +853,7 @@ void kernel_main() {
             }
             mmega::wr16(li + 2u * R_K, static_cast<uint16_t>(R_SLOT_ID));
             mmega::wr16(lwo + 2u * R_K, mmega::q30_to_bf16(mmega::sigmoid_q30(mmega::to_q32(sg_bits))));
-            asm volatile("fence" ::: "memory");
+            tk::store_done(lwo + ((2u * R_K) & ~3u));
 
             const auto ri_acc = TensorAccessor(ri_args, ri_addr, mmega::BF_TILE);
             const auto rw_acc = TensorAccessor(rw_args, rwout_addr, mmega::BF_TILE);
@@ -887,7 +902,7 @@ void kernel_main() {
             for (uint32_t s = 0; s < 4u; ++s) {
                 mmega::wr16(l_wscr + s * 32u, mmega::rd16(li_out + s * 2u));
             }
-            asm volatile("fence" ::: "memory");
+            tk::store_done(l_wscr + 96u);
             const auto inj_acc = TensorAccessor(inj_args, inj_out_addr, mmega::BF_TILE);
             noc_async_write(l_wscr, inj_acc.get_noc_addr(0, 0), mmega::BF_TILE);
             noc_async_write_barrier();
