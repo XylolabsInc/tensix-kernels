@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- On Blackhole, a data-movement core could send bytes from before its last store. The PLE ring and gate writers and
+  the mHC pre reader could also multicast an old flag and leave peers waiting. Order these sends and the affected
+  sends in attention, dense and RMSNorm, Flung, gated delta, LM head, mHC Mega, MoE, prefill GLU, Strata and ternary
+  matmul. No wrong output from this race has been seen.
+
+- The two four-rank RMSNorm writers also order their sends.
+
+## 0.4.0 (2026-12-27)
+
 - Add dense output for four-rank single-row reduction, residual addition, and RMSNorm, with an optional second norm.
 - Zero the unused rows of a dense projection tile before returning it and serialize updates to cached launch arguments.
 - Keep the dense-reader, fast-rmsnorm, gated-group-rmsnorm, and LM head Hub payloads scoped to their exposed operations.
