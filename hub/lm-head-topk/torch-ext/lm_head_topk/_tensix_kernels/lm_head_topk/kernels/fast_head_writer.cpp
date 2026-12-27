@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 namespace fhead {
 
@@ -142,6 +143,7 @@ void kernel_main() {
     [[maybe_unused]] uint16_t floor_r[ROWS];
     [[maybe_unused]] uint32_t rec_ptr = 0;
     [[maybe_unused]] volatile tt_l1_ptr uint32_t* rec_buf = nullptr;
+    [[maybe_unused]] uint32_t last_record_word = 2u * ROWS * TOPK - 1u;
 
     if constexpr (ROWS == 1) {
         for (uint32_t q = 0; q < TOPK; ++q) {
@@ -224,7 +226,8 @@ void kernel_main() {
                                 const uint32_t k = fhead::bf16_key(b);
                                 if (k > floor && c < cn) {
                                     rec_buf[base + low_idx] = k;
-                                    rec_buf[ROWS * TOPK + base + low_idx] = g0 + c;
+                                    last_record_word = ROWS * TOPK + base + low_idx;
+                                    rec_buf[last_record_word] = g0 + c;
                                     uint32_t lo = 0;
                                     uint32_t lo_k = rec_buf[base];
                                     for (uint32_t q = 1; q < TOPK; ++q) {
@@ -314,9 +317,7 @@ void kernel_main() {
         asm volatile("fence" ::: "memory");
         noc_async_write_page(slot, r_acc, out_ptr);
     } else {
-        uint32_t sink = rec_buf[2 * ROWS * TOPK - 1];
-        asm volatile("" : "+r"(sink));
-        asm volatile("fence" ::: "memory");
+        tk::store_done(rec_buf + last_record_word);
         noc_async_write_page(slot, r_acc, rec_ptr);
     }
     noc_async_write_barrier();
