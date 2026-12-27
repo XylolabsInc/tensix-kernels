@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //
 // Compute of dense_reader/fast_rmsnorm.py::reduce4_add_rmsnorm.
-// Sums 4 rank partials and the optional residual in FP32, then rounds once to BF16
-// as bh_rar_v2 does with a residual and reduce4 does without one. Squares in FP32, unpacks the
-// FP32 inverse norm without rounding, and normalizes only this core's dense tile my_pt.
+// Sums four rank partials and the optional residual in FP32, then rounds once to BF16.
+// Squares in FP32, unpacks the FP32 inverse norm without rounding, and normalizes only
+// this core's dense tile, my_pt.
 
 #pragma GCC optimize("O2")
 
