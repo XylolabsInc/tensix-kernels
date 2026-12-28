@@ -25,15 +25,15 @@ push	dense_reader/kernels/fast_gated_gnorm_reader.cpp	const uint32_t last = TG -
 push	dense_reader/kernels/fast_gated_gnorm_writer.cpp	const uint32_t last = TG - 1u; TK_CB_STORE_DONE(lpw + (last >> 5) * 2048u + ((last & 16u) ? 3u : 1u) * 512u + ((last & 15u) + 1u) * 32u - 4u); }
 send	dense_reader/kernels/fast_gated_gnorm_writer.cpp	} tk::store_done(dst_tile + 512u + 28u); const uint64_t oa = fggn_w::next_addr<OUT_DRAM>(out_addr, o_bank, o_boff);
 push	dense_reader/kernels/fast_linear_reader.cpp	asm volatile("fence" ::: "memory"); TK_CB_STORE_DONE(dst + (XROWS > 0 ? 135u : 511u)); cb_push_back(cb_sc, 1);
-push	dense_reader/kernels/fast_rmsnorm_reader.cpp	asm volatile("fence" ::: "memory"); TK_CB_STORE_DONE(get_write_ptr(cb_one) + 2044u); cb_push_back(cb_one, 1);
-push	dense_reader/kernels/fast_rmsnorm_reader.cpp	const uint32_t last = KT0 - 1u; TK_CB_STORE_DONE(lp + (last >> 5) * X_CB_TILE + ((last & 16u) ? 3u : 1u) * (X_FP32 ? 1024u : 512u) + ((last & 15u) + 1u) * (X_FP32 ? 64u : 32u) - 4u); }
-push	dense_reader/kernels/fast_rmsnorm_reader.cpp	asm volatile("fence" ::: "memory"); if (n_own != 0u) { const uint32_t last = n_own - 1u; TK_CB_STORE_DONE(lx + (last >> 5) * X_CB_TILE + ((last & 16u) ? 3u : 1u) * (X_FP32 ? 1024u : 512u) + ((last & 15u) + 1u) * (X_FP32 ? 64u : 32u) - 4u); }
-push	dense_reader/kernels/fast_rmsnorm_reader.cpp	const uint32_t last = KT0 - 1u; TK_CB_STORE_DONE(ladd0 + (last >> 5) * 2048u + ((last & 16u) ? 3u : 1u) * 512u + ((last & 15u) + 1u) * 32u - 4u); }
-push	dense_reader/kernels/fast_rmsnorm_reader.cpp	const uint32_t last = n_own - 1u; TK_CB_STORE_DONE(lres + (last >> 5) * 2048u + ((last & 16u) ? 3u : 1u) * 512u + ((last & 15u) + 1u) * 32u - 4u); }
-push	dense_reader/kernels/fast_rmsnorm_reader.cpp	const uint32_t last = n_own - 1u; TK_CB_STORE_DONE(lw + (NW - 1u) * nd * frms::BF_TILE + (last >> 5) * 2048u + ((last & 16u) ? 3u : 1u) * 512u + ((last & 15u) + 1u) * 32u - 4u); }
+push	dense_reader/kernels/fast_rmsnorm_reader.cpp	asm volatile("fence" ::: "memory"); tk::store_done(get_write_ptr(cb_one) + 2044u); cb_push_back(cb_one, 1);
+push	dense_reader/kernels/fast_rmsnorm_reader.cpp	const uint32_t last = KT0 - 1u; tk::store_done(lp + (last >> 5) * X_CB_TILE + ((last & 16u) ? 3u : 1u) * (X_FP32 ? 1024u : 512u) + ((last & 15u) + 1u) * (X_FP32 ? 64u : 32u) - 4u); }
+push	dense_reader/kernels/fast_rmsnorm_reader.cpp	asm volatile("fence" ::: "memory"); if (n_own != 0u) { const uint32_t last = n_own - 1u; tk::store_done(lx + (last >> 5) * X_CB_TILE + ((last & 16u) ? 3u : 1u) * (X_FP32 ? 1024u : 512u) + ((last & 15u) + 1u) * (X_FP32 ? 64u : 32u) - 4u); }
+push	dense_reader/kernels/fast_rmsnorm_reader.cpp	const uint32_t last = KT0 - 1u; tk::store_done(ladd0 + (last >> 5) * 2048u + ((last & 16u) ? 3u : 1u) * 512u + ((last & 15u) + 1u) * 32u - 4u); }
+push	dense_reader/kernels/fast_rmsnorm_reader.cpp	const uint32_t last = n_own - 1u; tk::store_done(lres + (last >> 5) * 2048u + ((last & 16u) ? 3u : 1u) * 512u + ((last & 15u) + 1u) * 32u - 4u); }
+push	dense_reader/kernels/fast_rmsnorm_reader.cpp	const uint32_t last = n_own - 1u; tk::store_done(lw + (NW - 1u) * nd * frms::BF_TILE + (last >> 5) * 2048u + ((last & 16u) ? 3u : 1u) * 512u + ((last & 15u) + 1u) * 32u - 4u); }
 send	dense_reader/kernels/fast_rmsnorm_writer.cpp	} tk::store_done(dst + (OUT_FP32 ? 1084u : 540u)); const uint64_t ya = next_x_addr<OUT_DRAM, OUT_FP32>(y_addr, bank, boff);
-push	dense_reader/kernels/fast_rmsnorm_writer.cpp	const uint32_t last = KT1 - 1u; TK_CB_STORE_DONE(lp1 + (last >> 5) * (X_FP32 ? frms_w::FP32_TILE : frms_w::BF_TILE) + ((last & 16u) ? 3u : 1u) * (X_FP32 ? 1024u : 512u) + ((last & 15u) + 1u) * (X_FP32 ? 64u : 32u) - 4u); }
-push	dense_reader/kernels/fast_rmsnorm_writer.cpp	const uint32_t last = KT1 - 1u; TK_CB_STORE_DONE(ladd1 + (last >> 5) * 2048u + ((last & 16u) ? 3u : 1u) * 512u + ((last & 15u) + 1u) * 32u - 4u); }
+push	dense_reader/kernels/fast_rmsnorm_writer.cpp	const uint32_t last = KT1 - 1u; tk::store_done(lp1 + (last >> 5) * (X_FP32 ? frms_w::FP32_TILE : frms_w::BF_TILE) + ((last & 16u) ? 3u : 1u) * (X_FP32 ? 1024u : 512u) + ((last & 15u) + 1u) * (X_FP32 ? 64u : 32u) - 4u); }
+push	dense_reader/kernels/fast_rmsnorm_writer.cpp	const uint32_t last = KT1 - 1u; tk::store_done(ladd1 + (last >> 5) * 2048u + ((last & 16u) ? 3u : 1u) * 512u + ((last & 15u) + 1u) * 32u - 4u); }
 send	dense_reader/kernels/reduce2_add_rmsnorm_writer.cpp	if (n_own != 0) { tk::store_done(lscr + (n_own - 1u) * BF_TILE + 512u + 28u); }
 push	dense_reader/kernels/reduce2_add_rmsnorm_writer.cpp	asm volatile("fence" ::: "memory"); TK_CB_STORE_DONE(get_write_ptr(cb_one) + 2044u); cb_push_back(cb_one, 1);
 push	dense_reader/kernels/reduce2_add_rmsnorm_writer.cpp	const uint32_t last = r0 + n_own - 1u; TK_CB_STORE_DONE(lw + ((last & 16u) ? 3u : 1u) * 512u + ((last & 15u) + 1u) * 32u - 4u); }
@@ -185,4 +185,7 @@ push	ternary_matmul/kernels/t2_reader.cpp	} TK_CB_STORE_DONE(get_write_ptr(cb_h)
 push	ternary_matmul/kernels/t2_reader.cpp	} TK_CB_STORE_DONE(page + row_off(31u) + 540u); cb_push_back(cb_xb, 1);
 push	ternary_matmul/kernels/t2_reader.cpp	if constexpr (!XDMA && KW > 0u) { TK_CB_STORE_DONE(ring + (slot + KW - 1u) * tx + row_off(((kt0 + KW - 1u) / GT) & 31u) + 540u); }
 push	ternary_matmul/kernels/t2_wload.h	if (pages != 0u) { TK_CB_STORE_DONE(base + (pages - 1u) * tb + 60u); }
+push	strata/kernels/bh_reduce_add_rmsnorm_reader.cpp	if (i + 1u == count) tk::store_done(dr + 7u);
+push	strata/kernels/bh_reduce_add_rmsnorm_reader.cpp	tk::store_done(op + 511u); cb_push_back(cb_one, 1);
+push	strata/kernels/bh_reduce_add_rmsnorm_reader.cpp	if (i + 1u == n_own) tk::store_done(dr + 7u);
 send	ternary_matmul/kernels/t2_writer.cpp	} tk::store_done(rec + 2u * TOPK - 1u); noc_async_write_page(slot, r_acc, get_write_ptr(cb_rec));

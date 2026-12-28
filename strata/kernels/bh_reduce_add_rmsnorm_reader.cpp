@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include "api/dataflow/dataflow_api.h"
+#include "store_done.h"
 
 namespace brar {
 
@@ -37,6 +38,7 @@ inline void pack_rows_to_dense(uint32_t src_base, uint32_t dst_base, uint32_t co
             dl[q] = sl[q];
             dr[q] = sr[q];
         }
+        if (i + 1u == count) tk::store_done(dr + 7u);
     }
 }
 
@@ -148,6 +150,7 @@ void kernel_main() {
     tt_l1_ptr uint32_t* op = reinterpret_cast<tt_l1_ptr uint32_t*>(get_write_ptr(cb_one));
     for (uint32_t i = 0; i < 512; ++i) op[i] = 0x3F803F80u;
     asm volatile("fence" ::: "memory");
+    tk::store_done(op + 511u);
     cb_push_back(cb_one, 1);
 
     const uint64_t z = get_noc_addr(MEM_ZEROS_BASE);
@@ -200,6 +203,7 @@ void kernel_main() {
             dl[q] = sw[q];
             dr[q] = sw[8u + q];
         }
+        if (i + 1u == n_own) tk::store_done(dr + 7u);
     }
 
     asm volatile("fence" ::: "memory");
