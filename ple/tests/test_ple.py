@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
-"""Device tests for the ple/ package: INT2-b32 gather (hash_mode=False/True, single/two-tensor, OOB zeroing),
+"""Device tests for the ple/ package: INT2-b32 and BFP4 gather (hash_mode=False/True, single/two-tensor, OOB zeroing),
 fused PLE gate + 12-step dilated-conv ring decode against float64 reference, and tok_advance_ring wraparound."""
 
 import math
 import sys
 from pathlib import Path
 
+import pytest
 import torch
 import ttnn
 
@@ -18,11 +19,13 @@ from ple import (
     dequant_ple_int2_b32_sym,
     history,
     ngram_row_ids,
+    pack_ple_bfp4_pages,
     pack_ple_int2_b32_sym,
     pack_ple_int2_pages,
     ple_conv_ring_add_fused,
     ple_gate_fused,
     ple_gather_int2,
+    unpack_ple_bfp4_pages,
 )
 
 
@@ -95,20 +98,40 @@ def make_single_bank_sharded(device, pages_i32, bank_id):
     dg = device.dram_grid_size()
     coord = ttnn.CoreCoord(bank_id % dg.x, bank_id // dg.x)
     grid = ttnn.CoreRangeSet({ttnn.CoreRange(coord, coord)})
-    spec = ttnn.ShardSpec(grid, (n_pages, 160), ttnn.ShardOrientation.ROW_MAJOR)
+    spec = ttnn.ShardSpec(grid, (n_pages, pages_i32.shape[1]), ttnn.ShardOrientation.ROW_MAJOR)
     mc = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.HEIGHT_SHARDED, ttnn.BufferType.DRAM, spec)
     return ttnn.from_torch(
         pages_i32, dtype=ttnn.uint32, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=mc
     )
 
 
-def test_ple_gather_int2(device):
+def int2_table(w):
+    """(the table as the device should return it, a function that packs rows [start, stop) into pages)"""
+    packed, scales = pack_ple_int2_b32_sym(w)
+    return dequant_ple_int2_b32_sym(packed, scales), lambda a, b: pack_ple_int2_pages(
+        packed[a:b], scales[a:b]
+    )
+
+
+def bfp4_table(w):
+    w = w.clone()
+    w[3] = 0
+    w[5, :16] = torch.tensor([2.0**-126 * (1 + i % 2) for i in range(16)]).to(torch.bfloat16)
+    pages = pack_ple_bfp4_pages(w)
+    ref = unpack_ple_bfp4_pages(pages, w.shape[0])
+    assert torch.equal(pack_ple_bfp4_pages(ref), pages) and not ref[3].any()
+    big = w.float().reshape(-1, 16).abs().amax(1, keepdim=True)
+    assert ((ref.float() - w.float()).reshape(-1, 16).abs() <= big / 4).all()
+    return ref, lambda a, b: pack_ple_bfp4_pages(w[a:b])
+
+
+@pytest.mark.parametrize("bits", [2, 4])
+def test_ple_gather(device, bits):
     torch.manual_seed(11)
     total_rows = 200  # non-multiple of 16 to test partial final page
     w = (torch.randn(total_rows, 128) * 0.75).to(torch.bfloat16)
-    packed, scales = pack_ple_int2_b32_sym(w)
-    ref_table = dequant_ple_int2_b32_sym(packed, scales)
-    pages_all = pack_ple_int2_pages(packed, scales)
+    ref_table, pack = {2: int2_table, 4: bfp4_table}[bits](w)
+    pages_all = pack(0, total_rows)
 
     # 1. Single-tensor interleaved DRAM, hash_mode=False, multi-token S=5 + OOB IDs.
     dram_all = ttnn.from_torch(
@@ -118,7 +141,7 @@ def test_ple_gather_int2(device):
         device=device,
         memory_config=ttnn.DRAM_MEMORY_CONFIG,
     )
-    table_single = PleTable(device, dram_all, total_rows)
+    table_single = PleTable(device, dram_all, total_rows, bits=bits)
 
     seq_len = 5
     ids_host = torch.randint(0, total_rows, (seq_len, 16), dtype=torch.int64)
@@ -162,8 +185,8 @@ def test_ple_gather_int2(device):
         80  # 5 pages in single-bank HEIGHT_SHARDED, remaining 120 rows in interleaved DRAM
     )
     bank_id = min(1, dev.dram_banks(device) - 1)
-    pages_sharded = pack_ple_int2_pages(packed[:sharded_rows], scales[:sharded_rows])
-    pages_dram = pack_ple_int2_pages(packed[sharded_rows:], scales[sharded_rows:])
+    pages_sharded = pack(0, sharded_rows)
+    pages_dram = pack(sharded_rows, total_rows)
     sharded_dev = make_single_bank_sharded(device, pages_sharded, bank_id)
     dram_rest = ttnn.from_torch(
         pages_dram,
@@ -186,6 +209,7 @@ def test_ple_gather_int2(device):
         sharded_bank_id=bank_id,
         meta=(mults, vocabs, offsets),
         eos_token_id=eos,
+        bits=bits,
     )
 
     # First verify hash_mode=False on the split table with the same mixed IDs.
@@ -406,7 +430,8 @@ def test_tok_advance_ring(device):
 
 
 TESTS = {
-    "test_ple_gather_int2": test_ple_gather_int2,
+    "test_ple_gather_2_bits": lambda device: test_ple_gather(device, 2),
+    "test_ple_gather_4_bits": lambda device: test_ple_gather(device, 4),
     "test_ple_fused_12_steps": test_ple_fused_12_steps,
     "test_tok_advance_ring": test_tok_advance_ring,
 }

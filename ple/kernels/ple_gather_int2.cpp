@@ -3,7 +3,9 @@
 //
 // ple_gather_int2.cpp: INT2-b32 symmetric 128-dim per-layer embedding gather and RNE BF16 unpacker.
 // Each row is 40 B (8 uint32 words of 16 little-endian 2-bit codes + 4 BF16 block scales); 16 rows pack into one
-// 640 B page. Supports:
+// 640 B page. Compiled with PLE_BFP4, a row is 72 B instead (16 uint32 words of 32 little-endian BFP4 codes, sign and
+// 3-bit mantissa, then 8 shared exponents, one per 16 values), 8 rows a 576 B page, and unpacks to the exact values.
+// Supports:
 //   - Two-tensor generic storage: rows [0, SHARDED_ROWS) in a single-bank HEIGHT_SHARDED DRAM tensor on logical bank
 //     SHARDED_BANK_ID, rows [SHARDED_ROWS, TOTAL_ROWS) in an interleaved DRAM tensor. Out-of-range IDs unpack to zero.
 //   - HASH_MODE == 0: reads [1, 1, S, 16] uint32 row IDs and unpacks [tok_start, tok_start + tok_count) into
@@ -19,10 +21,43 @@
 namespace {
 
 constexpr uint32_t HEADS = 16;
+#ifdef PLE_BFP4
+constexpr uint32_t ROW_BYTES = 72;
+constexpr uint32_t PAGE_SHIFT = 3;       // 8 rows a page
+#else
 constexpr uint32_t ROW_BYTES = 40;
-constexpr uint32_t PAGE_BYTES = 640;     // 16 rows * 40 B, multiple of 64 B
+constexpr uint32_t PAGE_SHIFT = 4;       // 16 rows a page
+#endif
+constexpr uint32_t PAGE_BYTES = ROW_BYTES << PAGE_SHIFT;  // 576 or 640 B, multiple of 64 B
 constexpr uint32_t OUT_ROW_BYTES = 4096; // 16 * 128 * 2 B, multiple of 64 B
 
+#ifdef PLE_BFP4
+// The BF16 value of BFP4 magnitude m (1 to 7) with shared exponent e: m * 2^(e - 129). Subnormal results are 0.
+static inline uint16_t bfp4_bf16(uint32_t m, uint32_t e) {
+    const uint32_t down = (m >= 4u) ? 0u : (m >= 2u) ? 1u : 2u;
+    return (e <= down) ? 0u : static_cast<uint16_t>(((e - down) << 7) | (((m << down) & 3u) << 5));
+}
+
+static inline void unpack_row_128(const volatile tt_l1_ptr uint32_t* row_words, volatile tt_l1_ptr uint32_t* dst32) {
+    const volatile tt_l1_ptr uint8_t* exponents = reinterpret_cast<const volatile tt_l1_ptr uint8_t*>(row_words + 16);
+    for (uint32_t b = 0; b < 8; ++b) {
+        const uint32_t e = exponents[b];
+        uint16_t lut[16];
+        lut[0] = lut[8] = 0u;
+        for (uint32_t m = 1; m < 8; ++m) {
+            lut[m] = bfp4_bf16(m, e);
+            lut[8u + m] = lut[m] ? static_cast<uint16_t>(lut[m] | 0x8000u) : 0u;
+        }
+        for (uint32_t w = 0; w < 2; ++w) {
+            uint32_t bits = row_words[2 * b + w];
+            for (uint32_t j = 0; j < 4; ++j) {
+                *dst32++ = static_cast<uint32_t>(lut[bits & 15u]) | (static_cast<uint32_t>(lut[(bits >> 4) & 15u]) << 16);
+                bits >>= 8;
+            }
+        }
+    }
+}
+#else
 static inline uint16_t mul_half_bf16(uint16_t s) {
     const uint16_t sign = static_cast<uint16_t>(s & 0x8000u);
     const uint32_t exp = (s >> 7) & 0xFFu;
@@ -76,6 +111,8 @@ static inline uint16_t mul_1p5_bf16(uint16_t s) {
     return static_cast<uint16_t>(sign | ((exp + 1u) << 7) | (q & 0x7Fu));
 }
 
+#endif
+
 static inline uint64_t umod64(uint64_t n, uint64_t d) {
     uint64_t r = 0;
     for (int i = 63; i >= 0; --i) {
@@ -97,6 +134,7 @@ static inline uint64_t euclid_mod64(int64_t a, int64_t b) {
     return (r == 0ULL) ? 0ULL : (ub - r);
 }
 
+#ifndef PLE_BFP4
 static inline void unpack_row_128(const volatile tt_l1_ptr uint32_t* row_words, volatile tt_l1_ptr uint32_t* dst32) {
     const volatile tt_l1_ptr uint16_t* scales = reinterpret_cast<const volatile tt_l1_ptr uint16_t*>(row_words + 8);
     for (uint32_t b = 0; b < 4; ++b) {
@@ -128,6 +166,7 @@ static inline void unpack_row_128(const volatile tt_l1_ptr uint32_t* row_words, 
         }
     }
 }
+#endif
 
 }  // namespace
 
@@ -180,7 +219,7 @@ void kernel_main() {
             const uint32_t dst_l1 = pages_l1 + h * PAGE_BYTES;
             if constexpr (SHARDED_ROWS > 0) {
                 if (id < SHARDED_ROWS) {
-                    const uint32_t page_idx = id >> 4;
+                    const uint32_t page_idx = id >> PAGE_SHIFT;
                     noc_async_read(
                         get_noc_addr_from_bank_id<true>(SHARDED_BANK_ID, sharded_addr + page_idx * PAGE_BYTES),
                         dst_l1,
@@ -188,7 +227,7 @@ void kernel_main() {
                     continue;
                 }
             }
-            const uint32_t page_idx = (id - SHARDED_ROWS) >> 4;
+            const uint32_t page_idx = (id - SHARDED_ROWS) >> PAGE_SHIFT;
             noc_async_read(dram_acc.get_noc_addr(page_idx), dst_l1, PAGE_BYTES);
         }
         noc_async_read_barrier();
@@ -204,7 +243,7 @@ void kernel_main() {
                 }
                 continue;
             }
-            const uint32_t row_in_page = id & 15u;
+            const uint32_t row_in_page = id & ((1u << PAGE_SHIFT) - 1u);
             const volatile tt_l1_ptr uint32_t* row_ptr =
                 reinterpret_cast<const volatile tt_l1_ptr uint32_t*>(pages_l1 + h * PAGE_BYTES + row_in_page * ROW_BYTES);
             unpack_row_128(row_ptr, head_out);

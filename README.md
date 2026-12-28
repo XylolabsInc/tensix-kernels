@@ -61,7 +61,7 @@ With a Tenstorrent card and its driver ([tt-installer](https://github.com/tensto
 | [`prefill_glu/`](prefill_glu/README.md) | Fused 2D multicast gate/up GLU prefill matmul (SwiGLU/GeGLU) with exact, FP32, and raw check modes |
 | [`gated_delta/`](gated_delta/README.md) | Linear-attention ops for hybrid models: Gated DeltaNet (SiLU/sigmoid gates), Kimi Delta Attention, Mamba-2 chunked prefill and state, causal conv, and speculative state slots |
 | `mhc/` | 4-stream manifold Hyper-Connections (mHC) kernels: Sinkhorn mixing, fused `down_proj` + residual merge, and single-dispatch `mhc_mega_op` |
-| `ple/` | Per-Layer Embedding (PLE) INT2-b32 gather with n-gram hashing, fused PLE gate/dilated-conv ring decode, and token-ring advance |
+| `ple/` | Per-Layer Embedding (PLE) gather from an INT2-b32 or BFP4 table with n-gram hashing, fused PLE gate/dilated-conv ring decode, and token-ring advance |
 | `strata/` | Zero-semaphore Strata MoE decode/prefill, 4-stream Sinkhorn mHC, FPU KDA recurrence, dual-NOC reduce-add-RMSNorm, MLA prep, routers, and 160-dim PLE gather |
 | [`flung/`](flung/README.md) | FLUNG-8B semi-autoregressive kernels: persistent KV tail writer, FP32-dest SwiGLU split, and 6-way `ROW_MAJOR` modulation LUT unpacker |
 | `common/` | Kernel source loader, device/compute helpers (`kernels/dense_ops.h`, `kernels/split.h`), and test runner |

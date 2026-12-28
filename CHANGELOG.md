@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `ple/`: a table in BFP4 (`pack_ple_bfp4_pages`, `PleTable(bits=4)`), 72 bytes a row instead of 40. `ple_gather_int2` returns
+  its values exactly, so a table exported in BFP4 is no longer rounded a second time.
+
 ## 0.4.0 (2026-12-28)
 
 ### Added
