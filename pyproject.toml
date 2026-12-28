@@ -1,0 +1,28 @@
+[build-system]
+requires = ["hatchling>=1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tensix-kernels"
+version = "0.4.0"
+description = "TT-NN kernel launchers and sources for model inference on Tenstorrent devices"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{name = "Jiyong Youn (hletrd), Xylolabs Inc."}]
+
+[tool.hatch.build.targets.wheel]
+packages = [
+  "tensix_kernels", "attention", "common", "dense_reader", "flung", "gated_delta",
+  "int4", "lm_head_topk", "mhc", "moe", "ple", "prefill_glu", "strata", "ternary_matmul",
+]
+exclude = ["**/tests", "**/benchmarks", "**/examples"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "tensix_kernels", "attention", "common", "dense_reader", "flung", "gated_delta",
+  "int4", "lm_head_topk", "mhc", "moe", "ple", "prefill_glu", "strata", "ternary_matmul",
+  "docs", "examples", "scripts", "tests", "conftest.py", "README.md", "RUNNING.md",
+  "CHANGELOG.md", "LICENSE", "NOTICE", "uv.lock",
+]

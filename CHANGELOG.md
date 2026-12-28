@@ -1,20 +1,26 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-28)
+
+### Added
+
+- Four-rank decode for dense models: single-row reduction, residual addition and RMSNorm in one op, with an optional
+  second norm ([guide](docs/dense-tp4.md)).
+- `gated_delta/mamba2_scan.py`: Mamba-2 prompts in chunks instead of one token at a time, with an FP32 prompt
+  convolution and exact BF16 history. It is also in the gated-delta Hub package.
+- A Python distribution with the kernel sources, and a source distribution with the usage guide.
+
+### Fixed
 
 - On Blackhole, a data-movement core could send bytes from before its last store. The PLE ring and gate writers and
-  the mHC pre reader could also multicast an old flag and leave peers waiting. Order these sends and the affected
-  sends in attention, dense and RMSNorm, Flung, gated delta, LM head, mHC Mega, MoE, prefill GLU, Strata and ternary
-  matmul. No wrong output from this race has been seen.
-
-- The two four-rank RMSNorm writers also order their sends.
-
-## 0.4.0 (2026-12-27)
-
-- Add dense output for four-rank single-row reduction, residual addition, and RMSNorm, with an optional second norm.
-- Zero the unused rows of a dense projection tile before returning it and serialize updates to cached launch arguments.
-- Keep the dense-reader, fast-rmsnorm, gated-group-rmsnorm, and LM head Hub payloads scoped to their exposed operations.
-- `gated_delta`: add chunked Mamba-2 prefill, FP32 prompt convolution with exact BF16 history, and expose `mamba2_scan` in the gated-delta Hub package.
+  the mHC pre reader could also multicast an old flag and leave peers waiting. These sends now wait for the store, in
+  attention, dense and RMSNorm, Flung, gated delta, LM head, mHC, MoE, prefill GLU, Strata and ternary matmul. We have
+  seen no wrong output from this race and did not measure how often it happens.
+- RMSNorm and the four-chip reduction also wait for the last store before they hand data to the next circular buffer. The
+  other kernels do this only when built with `TK_ENABLE_CB_STORE_READBACK`.
+- The unused rows of a dense projection tile are zero before it is returned, and updates to cached launch arguments
+  are serialized.
+- The dense-reader, fast-rmsnorm, gated-group-rmsnorm and LM head Hub packages hold only the operations they expose.
 
 ## 0.3.0 (2026-12-27)
 
