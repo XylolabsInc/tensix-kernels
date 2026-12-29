@@ -280,6 +280,28 @@ def test_route(device):
     )
 
 
+def test_pack_host_tiles(device):
+    """The host pack from stored tiles is the one from their values, with the shared expert as the last expert."""
+    for name, tiles, values in (("bfp4", moe8.bfp4_tiles, moe8.bfp4_values), ("bfp8", moe8.bfp8_tiles, moe8.bfp8_values)):
+        gu, dn = experts(11)  # [E, H, up | gate], [E, I, H]
+        e, h, i = gu.shape[0], gu.shape[1], gu.shape[2] // 2
+        back = lambda a: torch.from_numpy(values(a)).transpose(1, 2).reshape(a.shape[0] * 32, a.shape[1] * 32)  # noqa: B023, E731
+        up, gate, down = ([tiles(m) for m in part] for part in (gu[:, :, :i], gu[:, :, i:], dn))
+        want = moe8.pack_host(
+            torch.stack([torch.cat([back(u), back(g)], 1) for u, g in zip(up, gate)]), torch.stack([back(d) for d in down]), 7, 2, dtype=name
+        )
+        got = moe8.pack_host_tiles(gate, up, down, 7, 2, dtype=name)
+        assert (got["E"], got["H"], got["I"]) == (e, h, i) and got.keys() == want.keys()
+        check(f"{name}: tiles against values", all((got[k] == want[k]).all() for k in ("gu_data", "dn_data", "table")))
+        if name == "bfp4":
+            less = {k: v[:-1] for k, v in (("gate", gate), ("up", up), ("down", down))}
+            fold = moe8.append_shared_expert(
+                moe8.pack_host_tiles(**less, banks=7, cores_per_bank=2), torch.cat([back(up[-1]), back(gate[-1])], 1), back(down[-1])
+            )
+            check("shared expert as the last one", all((got[k] == fold[k]).all() for k in ("gu_data", "dn_data", "table")))
+    raises("a matrix of another size", ValueError, lambda: moe8.pack_host_tiles(gate, up, up, 7))
+
+
 def test_pack_cache(device):
     gu, dn = experts(9)
     banks = moe8.dram_banks(device)

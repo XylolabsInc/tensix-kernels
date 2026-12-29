@@ -346,9 +346,25 @@ def _pack_host(gate_up, down, banks, cpb, gu_bias=None, kblock=False, dtype=ttnn
     dt, tb = _resolve_dtype(dtype)
     tile_fn = bfp8_tiles if dt == ttnn.bfloat8_b else bfp4_tiles
     E, H, I2 = gate_up.shape
-    I = I2 // 2
+    kt, it = H // TILE, I2 // 2 // TILE
+    return _fill_host(
+        E,
+        kt,
+        it,
+        banks,
+        cpb,
+        tb,
+        lambda e: tile_fn(gate_up[e], kblock=kblock).reshape(kt, 2, it, tb),
+        lambda e: tile_fn(down[e], kblock=kblock).reshape(it, kt, tb),
+        gu_bias,
+    )
+
+
+def _fill_host(E, kt, it, banks, cpb, tb, gu_tiles, dn_tiles, gu_bias=None):
+    """_pack_host's layout from an expert's tiles: gu_tiles(e) uint8 [KT, 2 (up, gate), IT, tb], dn_tiles(e) uint8
+    [IT, KT, tb]."""
     assert banks <= 16, "moe8: a table row holds 16 banks"
-    kt, it, ht = H // TILE, I // TILE, H // TILE
+    ht = kt
     npairs = it
     cols = _split(ht, banks)
     per_core = [_split(c, cpb) for _, c in cols]
@@ -362,7 +378,7 @@ def _pack_host(gate_up, down, banks, cpb, gu_bias=None, kblock=False, dtype=ttnn
     table = np.zeros((E, 16), np.uint32)
     fill = [0] * banks
     for e in range(E):
-        t = tile_fn(gate_up[e], kblock=kblock).reshape(kt, 2, it, tb)
+        t = gu_tiles(e)
         t = t[:, ::-1].transpose(0, 2, 1, 3).reshape(kt, 2 * it, tb)
         bt = _bias_tiles(gu_bias[e], it) if gu_bias is not None else None
         for b in range(banks):
@@ -376,7 +392,7 @@ def _pack_host(gate_up, down, banks, cpb, gu_bias=None, kblock=False, dtype=ttnn
             table[e, b] = fill[b]
             gu_data[b, fill[b] : fill[b] + blk.size] = blk
             fill[b] += blk.size
-        d = tile_fn(down[e], kblock=kblock).reshape(it, ht, tb)
+        d = dn_tiles(e)
         base = e * it * width * tb
         for b, (c0, _) in enumerate(cols):
             for j0, jc in per_core[b]:
@@ -578,6 +594,45 @@ def pack_host(gate_up, down, banks, cores_per_bank=3, cache=None, gu_bias=None, 
         "dn_width": max(c for _, c in cols),
         "gu_bias": gu_bias is not None,
         "kblock": bool(kblock),
+        "dtype": dt,
+        "tb": tb,
+    }
+
+
+def pack_host_tiles(gate, up, down, banks, cores_per_bank=3, dtype=ttnn.bfloat4_b):
+    """pack_host's result from tiles that are already in dtype, without decoding them: gate and up are sequences of E
+    uint8 arrays [KT, IT, tb], down of E uint8 arrays [IT, KT, tb], each tile with its block along the outputs (as
+    tensix-bfp-gptq stores a transposed matrix). Byte for byte what pack_host makes of the tiles' values (no gu_bias,
+    no kblock) when each block's exponent is that of its largest value; other blocks keep their own exponent and hold
+    the same values."""
+    dt, tb = _resolve_dtype(dtype)
+    E = len(gate)
+    kt, it = gate[0].shape[:2]
+    if not E or len(up) != E or len(down) != E:
+        raise ValueError(f"moe8.pack_host_tiles: {E} gate, {len(up)} up and {len(down)} down matrices")
+    for name, part, want in (("gate", gate, (kt, it, tb)), ("up", up, (kt, it, tb)), ("down", down, (it, kt, tb))):
+        for e, a in enumerate(part):
+            if a.dtype != np.uint8 or a.shape != want:
+                raise ValueError(f"moe8.pack_host_tiles: {name}[{e}] is {a.dtype} {a.shape}, expected uint8 {want}")
+    cols = _split(kt, banks)
+    gu_data, dn_data, table = _fill_host(
+        E, kt, it, banks, cores_per_bank, tb, lambda e: np.stack([up[e], gate[e]], axis=1), lambda e: down[e]
+    )
+    return {
+        "version": PACK_VERSION,
+        "E": E,
+        "H": kt * TILE,
+        "I": it * TILE,
+        "banks": banks,
+        "cpb": cores_per_bank,
+        "gu_data": gu_data,
+        "dn_data": dn_data,
+        "table": table,
+        "dn_cols": cols,
+        "dn_core": [_split(c, cores_per_bank) for _, c in cols],
+        "dn_width": max(c for _, c in cols),
+        "gu_bias": False,
+        "kblock": False,
         "dtype": dt,
         "tb": tb,
     }
