@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Routing for expert counts that are not a multiple of 32 and for output scales up to 16, in `moe8.route` and the fused router. Nemotron-3.5-Bolt-74B-A9B needs both.
+
 ## 0.5.1 (2026-12-30)
 
 ### Added

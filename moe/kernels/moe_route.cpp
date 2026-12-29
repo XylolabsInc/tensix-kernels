@@ -23,8 +23,8 @@
 // FLAGS:
 // - NORM (bit 0): the weights over their sum (the kinds above). Without it (the sigmoid kinds
 //   only), each weight is the pick's own sigmoid.
-// - SCALE: every weight times a constant (Q2.30, 2^30 for none: a routed scaling factor),
-//   folded into the one division a row.
+// - SCALE: the low word of the Q4.30 weight factor (2^30 for none). Its high bits are in
+//   FLAGS bits 8..9. The factor is folded into the one division a row.
 // - GROUPS (bit 2, KIND 1 only; DeepSeek-V3's group-limited routing): the experts in NG groups
 //   of E / NG in order; a group's score the sum of its two largest keys (score + bias); the TG best
 //   groups kept (the lower group among equal scores), the rest masked; the top k of the kept by key.
@@ -154,7 +154,7 @@ inline void sigmoid_bounds(int64_t x, uint32_t& lo, uint32_t& hi) {
     }
 }
 
-// w in Q0.30 (0 .. 2^30) -> bf16 bits, round to nearest even
+// w in Q4.30 -> bf16 bits, round to nearest even
 inline uint16_t q30_to_bf16(uint64_t w) {
     if (w == 0) {
         return 0;
@@ -199,7 +199,8 @@ void kernel_main() {
     constexpr bool NORM = (FLAGS & 1) != 0;
     constexpr bool SLOT = (FLAGS & 2) != 0;
     constexpr bool GROUPS = (FLAGS & 4) != 0;
-    constexpr uint32_t SCALE = get_compile_time_arg_val(7);  // the weights' factor, Q2.30 (2^30: none)
+    constexpr uint64_t SCALE =
+        (static_cast<uint64_t>((FLAGS >> 8) & 3u) << 32) | get_compile_time_arg_val(7);
     constexpr uint32_t SLOT_ID = get_compile_time_arg_val(8);
     constexpr uint32_t NG = get_compile_time_arg_val(9);  // GROUPS: groups, and those kept
     constexpr uint32_t TG = get_compile_time_arg_val(10);
@@ -209,14 +210,16 @@ void kernel_main() {
     constexpr auto w_args = TensorAccessorArgs<i_args.next_compile_time_args_offset()>();
     constexpr auto b_args = TensorAccessorArgs<w_args.next_compile_time_args_offset()>();
     constexpr auto g_args = TensorAccessorArgs<b_args.next_compile_time_args_offset()>();
-    static_assert(E % 32 == 0 && K >= 1 && K <= 16 && R >= 1 && R <= 32, "moe8.route: shapes");
+    static_assert(K >= 1 && K <= E && K <= 16 && R >= 1 && R <= 32, "moe8.route: shapes");
+    static_assert(!SHARED || E % 32 == 0, "moe8.route: shared needs E % 32 == 0");
     static_assert(KIND <= 3, "moe8.route: kind");
     static_assert(NORM || KIND != 0, "moe8.route: the softmax kind is normalized");
     static_assert(K + (SLOT ? 1 : 0) <= 16, "moe8.route: k + the fixed slot");
     static_assert(!GROUPS || (KIND == 1 && NG >= 1 && NG <= 32 && E % NG == 0 && E / NG >= 2 && TG >= 1 &&
                               TG <= NG && TG * (E / NG) >= K),
                   "moe8.route: groups");
-    constexpr uint32_t ET = E / 32;
+    constexpr uint32_t ET = (E + 31u) / 32u;
+    constexpr uint32_t E_STRIDE = ET * 32u;
     constexpr uint32_t ES = IDS32 ? 4 : 2;
     constexpr uint32_t IPAGE = 1024 * ES;
 
@@ -238,19 +241,19 @@ void kernel_main() {
     for (uint32_t tr = tile0; tr < tile0 + ntiles; ++tr) {
         // the logits' rows: row r, columns 0-15 and 16-31 of each tile, 64 bytes each
         cb_reserve_back(cb_l, 1);
-        const uint32_t lv = get_write_ptr(cb_l);  // [R][E] fp32 bits
+        const uint32_t lv = get_write_ptr(cb_l);  // [R][E_STRIDE] fp32 bits
         for (uint32_t t = 0; t < ET; ++t) {
             for (uint32_t r = 0; r < R; ++r) {
                 const uint32_t src = ((r >> 4) * 2) * 1024 + (r & 15) * 64;
-                const uint32_t dst = lv + (r * E + t * 32) * 4;
+                const uint32_t dst = lv + (r * E_STRIDE + t * 32) * 4;
                 noc_async_read(l_acc.get_noc_addr(tr * WT + t, src), dst, 64);
                 noc_async_read(l_acc.get_noc_addr(tr * WT + t, src + 1024), dst + 64, 64);
             }
         }
         // KIND 1 and 3: the bias's row 0, after the logits
-        const uint32_t lb = lv + R * E * 4;
+        const uint32_t lb = lv + R * E_STRIDE * 4;
         // SHARED: each row's columns E .. E + 15 (64 bytes), after the sigmoid kind's scratch
-        const uint32_t lsg = lb + E * 4 + (8 + 8 + 4) * E;
+        const uint32_t lsg = lb + E_STRIDE * 4 + (8 + 8 + 4) * E;
         if constexpr (SHARED) {
             for (uint32_t r = 0; r < R; ++r) {
                 const uint32_t src = ((r >> 4) * 2) * 1024 + (r & 15) * 64;
@@ -292,7 +295,7 @@ void kernel_main() {
         volatile tt_l1_ptr uint32_t* bias = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(lb);
         // KIND 1's and 3's per-expert scratch after the bias: the bias and the row's x in Q32.32, the upper
         // bounds (Q2.30)
-        int64_t* bq = reinterpret_cast<int64_t*>(lb + E * 4);
+        int64_t* bq = reinterpret_cast<int64_t*>(lb + E_STRIDE * 4);
         int64_t* xq = bq + E;
         uint32_t* hq = reinterpret_cast<uint32_t*>(xq + E);
         if constexpr (BIAS) {
@@ -310,7 +313,7 @@ void kernel_main() {
                     ti[j] = E;
                 }
                 for (uint32_t e = 0; e < E; ++e) {
-                    const uint32_t kk = order_key(vals[r * E + e]);
+                    const uint32_t kk = order_key(vals[r * E_STRIDE + e]);
                     if (kk <= tk[K - 1]) {
                         continue;  // equal keys: the lower id (seen first) stays
                     }
@@ -325,16 +328,16 @@ void kernel_main() {
                 }
                 if constexpr (KIND == 0) {
                     // exp(l - lmax) over the k
-                    const int64_t lmax = to_q32(vals[r * E + ti[0]]);
+                    const int64_t lmax = to_q32(vals[r * E_STRIDE + ti[0]]);
                     for (uint32_t j = 0; j < K; ++j) {
                         const uint64_t d =
-                            static_cast<uint64_t>(lmax) - static_cast<uint64_t>(to_q32(vals[r * E + ti[j]]));
+                            static_cast<uint64_t>(lmax) - static_cast<uint64_t>(to_q32(vals[r * E_STRIDE + ti[j]]));
                         sc[j] = d > (static_cast<uint64_t>(64) << 32) ? 0 : exp_q30(-static_cast<int64_t>(d));
                     }
                 } else {
                     // the picks' sigmoids
                     for (uint32_t j = 0; j < K; ++j) {
-                        sc[j] = sigmoid_q30(to_q32(vals[r * E + ti[j]]));
+                        sc[j] = sigmoid_q30(to_q32(vals[r * E_STRIDE + ti[j]]));
                     }
                 }
             } else if constexpr (KIND == 3) {
@@ -345,7 +348,7 @@ void kernel_main() {
                     ti[j] = E;
                 }
                 for (uint32_t e = 0; e < E; ++e) {
-                    const int64_t v = saturating_add(to_q32(vals[r * E + e]), bq[e]);
+                    const int64_t v = saturating_add(to_q32(vals[r * E_STRIDE + e]), bq[e]);
                     if (ti[K - 1] != E && v <= tk[K - 1]) {
                         continue;
                     }
@@ -359,13 +362,13 @@ void kernel_main() {
                     ti[j] = e;
                 }
                 for (uint32_t j = 0; j < K; ++j) {
-                    sc[j] = sigmoid_q30(to_q32(vals[r * E + ti[j]]));
+                    sc[j] = sigmoid_q30(to_q32(vals[r * E_STRIDE + ti[j]]));
                 }
             } else if constexpr (GROUPS) {
                 // every expert's key exactly: (sigmoid << 2) + bias in Q32.32 (kept in xq), its score in hq
                 constexpr uint32_t GS = E / NG;
                 for (uint32_t e = 0; e < E; ++e) {
-                    const uint64_t s = sigmoid_q30(to_q32(vals[r * E + e]));
+                    const uint64_t s = sigmoid_q30(to_q32(vals[r * E_STRIDE + e]));
                     hq[e] = static_cast<uint32_t>(s);
                     xq[e] = saturating_add(static_cast<int64_t>(s) << 2, bq[e]);
                 }
@@ -436,7 +439,7 @@ void kernel_main() {
                     lk[j] = INT64_MIN;
                 }
                 for (uint32_t e = 0; e < E; ++e) {
-                    const int64_t x = to_q32(vals[r * E + e]);
+                    const int64_t x = to_q32(vals[r * E_STRIDE + e]);
                     xq[e] = x;
                     uint32_t lo, hi;
                     sigmoid_bounds(x, lo, hi);
@@ -486,7 +489,7 @@ void kernel_main() {
             }
             // NORM: one division a row, SCALE * 2^60 / sum, then products (sum >= the largest weight's
             // scale); 2^60 / sum without a scale
-            const uint64_t inv = NORM && sum ? udiv64(static_cast<uint64_t>(SCALE) << 30, sum) : 0;
+            const uint64_t inv = NORM && sum ? udiv64(SCALE << 30, sum) : 0;
             for (uint32_t j = 0; j < K; ++j) {
                 uint64_t q;
                 if constexpr (NORM) {

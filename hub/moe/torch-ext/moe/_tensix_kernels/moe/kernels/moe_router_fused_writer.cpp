@@ -6,7 +6,7 @@
 // 2. Drains FP32 partial tiles from cb_part subblock-by-subblock and scatters row-0 128 B slices (64 B face 0 + 64 B
 //    face 1) to reduction cores 0..NT-1 into cb_recv[cid].
 // 3. On reduction cores 0..NT-1: waits for all G partials, pushes cb_recv to compute, then runs parallel per-tile
-//    local top-k (32 experts/core) and sends only the K local winners to Core 0 (skipping NOC/semaphore when NT == 1).
+//    local top-k (up to 32 experts/core) and sends the local records to Core 0 (skipping NOC/semaphore when NT == 1).
 // 4. On Core 0: merges the ET * K local winners (lower expert ID wins ties), computes Q30 softmax/sigmoid (+ optional
 //    shared-expert slot), and writes ids_out (uint16) and w_out (bf16) via TensorAccessor.
 
@@ -62,8 +62,11 @@ void kernel_main() {
     constexpr uint32_t W_PAGE = get_compile_time_arg_val(10);
     constexpr bool HAS_BIAS = get_compile_time_arg_val(11) != 0;
     constexpr uint32_t KIND = get_compile_time_arg_val(12);  // 0 softmax, 1 sigmoid + score_bias, 2 sigmoid
-    constexpr bool NORM = get_compile_time_arg_val(13) != 0;
-    constexpr uint32_t SCALE_Q30 = get_compile_time_arg_val(14);
+    constexpr uint32_t FLAGS = get_compile_time_arg_val(13);
+    constexpr bool NORM = (FLAGS & 1u) != 0;
+    // Keep the high bits in the existing flags word so the accessors start at the same slot.
+    constexpr uint64_t SCALE_Q30 =
+        (static_cast<uint64_t>((FLAGS >> 8) & 3u) << 32) | get_compile_time_arg_val(14);
     constexpr bool HAS_SCORE_BIAS = get_compile_time_arg_val(15) != 0;
     constexpr uint32_t FIXED_ONES = get_compile_time_arg_val(16);
     constexpr auto i_args = TensorAccessorArgs<17>();
@@ -71,7 +74,8 @@ void kernel_main() {
     constexpr auto b_args = TensorAccessorArgs<w_args.next_compile_time_args_offset()>();
     constexpr auto sb_args = TensorAccessorArgs<b_args.next_compile_time_args_offset()>();
 
-    constexpr uint32_t ET = E / 32u;
+    static_assert(!HAS_SLOT || E % 32u == 0u, "moe_router_fused: slot needs E % 32 == 0");
+    constexpr uint32_t ET = (E + 31u) / 32u;
     constexpr bool PAR_TOPK = (KIND == 1u) && (ET > 1u) && (K <= 16u);
     constexpr uint32_t REC_BYTES = (KIND == 1u) ? (K * sizeof(SigmoidCand)) : (K * sizeof(RawCand));
     constexpr uint32_t REC_STRIDE = ((REC_BYTES + 15u) / 16u) * 16u;
@@ -213,6 +217,7 @@ void kernel_main() {
             const volatile tt_l1_ptr uint32_t* rv = reinterpret_cast<const volatile tt_l1_ptr uint32_t*>(rptr);
             if (cid < ET) {
                 const uint32_t e_base = cid * 32u;
+                const uint32_t e_lim = (cid + 1u == ET) ? E - e_base : 32u;
                 const uint32_t dst_addr = gather_base + cid * REC_STRIDE;
                 if constexpr (KIND == 1u) {
                     const volatile tt_l1_ptr uint32_t* sbias =
@@ -223,7 +228,7 @@ void kernel_main() {
                     for (uint32_t j = 0; j < K; ++j) {
                         lk[j] = INT64_MIN;
                     }
-                    for (uint32_t e = 0; e < 32u; ++e) {
+                    for (uint32_t e = 0; e < e_lim; ++e) {
                         bq[e] = moe_rf::to_q32(sbias[e]);
                         const int64_t x = moe_rf::to_q32(tile_row0_f32(rv, e));
                         xq[e] = x;
@@ -252,7 +257,7 @@ void kernel_main() {
                         out_c[j].pad = 0;
                     }
                     const uint32_t* last_word = &out_c[K - 1u].pad;
-                    for (uint32_t e = 0; e < 32u; ++e) {
+                    for (uint32_t e = 0; e < e_lim; ++e) {
                         if (moe_rf::saturating_add(static_cast<int64_t>(hq[e]) << 2, bq[e]) < lk[K - 1]) {
                             continue;
                         }
@@ -293,7 +298,7 @@ void kernel_main() {
                         out_c[j].id = E;
                         out_c[j].pad = 0u;
                     }
-                    for (uint32_t e = 0; e < 32u; ++e) {
+                    for (uint32_t e = 0; e < e_lim; ++e) {
                         const uint32_t bits = tile_row0_f32(rv, e);
                         const uint32_t kk = moe_rf::order_key(bits);
                         if (out_c[K - 1].id != E && kk <= out_c[K - 1].key) {
@@ -319,10 +324,12 @@ void kernel_main() {
                     }
                 }
             } else if constexpr (HAS_SLOT) {
-                // Slot core (cid == ET): send slot logit word (16 B aligned) to Core 0
-                noc_async_write(rptr, get_noc_addr(red_x[0], red_y[0], gather_base + ET * REC_STRIDE), 16);
-                noc_async_write_barrier();
-                noc_semaphore_inc(get_noc_addr(red_x[0], red_y[0], sem_red_addr), 1);
+                if (cid == ET) {
+                    // Send the slot logit word (16 B aligned) to Core 0.
+                    noc_async_write(rptr, get_noc_addr(red_x[0], red_y[0], gather_base + ET * REC_STRIDE), 16);
+                    noc_async_write_barrier();
+                    noc_semaphore_inc(get_noc_addr(red_x[0], red_y[0], sem_red_addr), 1);
+                }
             }
             cb_pop_front(cb_red_out, 1);
         } else {
@@ -344,7 +351,7 @@ void kernel_main() {
         zero_l1(lw, W_PAGE > 64 ? W_PAGE : 64);
 
         if constexpr (NT > 1u) {
-            constexpr uint32_t WAIT_N = PAR_TOPK ? (NT - 1u) : NT;
+            constexpr uint32_t WAIT_N = PAR_TOPK ? (ET - 1u + (HAS_SLOT ? 1u : 0u)) : NT;
             noc_semaphore_wait(sem_red, WAIT_N);
             noc_semaphore_set(sem_red, 0);
         }
@@ -436,7 +443,7 @@ void kernel_main() {
                 }
             }
         } else {
-            // Single-tile (E == 32, NT == 1 or NT == 2 with slot) or K > 16 fallback
+            // Directly read the single reduction tile, or use the serial gather.
             uint32_t vals[E];
             if constexpr (NT == 1u) {
                 const volatile tt_l1_ptr uint32_t* rv =
@@ -546,7 +553,7 @@ void kernel_main() {
         for (uint32_t j = 0; j < K; ++j) {
             sum += sc[j];
         }
-        const uint64_t inv = NORM && sum ? moe_rf::udiv64(static_cast<uint64_t>(SCALE_Q30) << 30, sum) : 0;
+        const uint64_t inv = NORM && sum ? moe_rf::udiv64(SCALE_Q30 << 30, sum) : 0;
 
         volatile tt_l1_ptr uint16_t* oi = reinterpret_cast<volatile tt_l1_ptr uint16_t*>(li);
         volatile tt_l1_ptr uint16_t* ow = reinterpret_cast<volatile tt_l1_ptr uint16_t*>(lw);

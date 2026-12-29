@@ -196,6 +196,8 @@ def pack_weight(
     With glu_up provided, gate and up output tiles are interleaved as [g0, u0, g1, u1, ...] so
     each subblock holds sbw // 2 complete (gate, up) pairs in one contiguous DRAM stream.
 
+    mesh_axis="none" keeps the full weight on each chip of a mesh.
+
     tiles (and glu_tiles, for glu_up) are w's dtype tiles, uint8 [KT, NT, tile bytes], as an export
     stores them and _pack_tiles_nk makes them. They are then only put in bank order: w is not packed
     again, and the caller vouches that they hold w's values. One chip only.
@@ -213,12 +215,15 @@ def pack_weight(
         if tuple(glu_up.shape) != (n_out, k_dim):
             raise ValueError(f"fast_linear: glu_up shape {tuple(glu_up.shape)} != {(n_out, k_dim)}")
 
-    if mesh_axis not in ("col", "row"):
-        raise ValueError(f"fast_linear: mesh_axis must be 'col' or 'row', got {mesh_axis!r}")
+    if mesh_axis not in ("col", "row", "none"):
+        raise ValueError(f"fast_linear: mesh_axis must be 'col', 'row', or 'none', got {mesh_axis!r}")
     if glu and mesh_axis == "row":
         raise ValueError("fast_linear: GLU cannot use mesh_axis='row'")
     n_chips = max(1, int(mesh_chips))
-    if mesh_axis == "row":
+    if mesh_axis == "none":
+        mesh_split = False
+        k_local, n_local = k_dim, n_out
+    elif mesh_axis == "row":
         mesh_split = n_chips > 1 and (k_dim % (TILE * n_chips) == 0)
         k_local = k_dim // n_chips if mesh_split else k_dim
         n_local = n_out

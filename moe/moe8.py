@@ -1469,8 +1469,8 @@ def route(
     slot=None,
 ):
     """The router's top k and their weights into moe8's buffers, on one core (moe_route.cpp), in place of ttnn.topk and
-    the weights' ops. logits [1, 1, R, E] float32 TILE (the router's linear with dtype float32), R <= 32, E a multiple of
-    32; ids [1, 1, R, k] uint16 (uint32 with ids32) and w [1, 1, R, k] bf16, TILE, each written whole (zero past the
+    the weights' ops. logits [1, 1, R, E] float32 TILE (the router's linear with dtype float32), R <= 32;
+    ids [1, 1, R, k] uint16 (uint32 with ids32) and w [1, 1, R, k] bf16, TILE, each written whole (zero past the
     picks). Slots in decreasing order of the pick's key; among equal keys the lower id.
     - kind "softmax" (the softmax over the experts, top k, renormalized): the top k by logit, compared in fp32; the
       weights the softmax over the k.
@@ -1480,7 +1480,7 @@ def route(
       sigmoid kind, from the logits without the bias.
     experts: E, the experts' columns 0 .. E - 1 of logits (default all; the router's matmul may carry more columns).
     shared: a [1, 1, R, 1] bf16 TILE that gets sigmoid(logits[:, E]) (a shared expert's gate folded into the router's
-    matmul as column E). scale: every weight times it (0 < scale < 4: a routed scaling factor). norm=False (the sigmoid
+    matmul as column E, requiring E % 32 == 0). scale: every weight times it (0 < scale < 16). norm=False (the sigmoid
     kinds): each weight is the pick's own sigmoid, not divided by their sum. groups=(n_group, topk_group) (the sigmoid
     kind with a bias; DeepSeek-V3's group-limited routing): the experts in n_group groups of E / n_group in order, a
     group's score the sum of its two largest keys (score + bias), the topk_group best groups kept (the lower group among
@@ -1493,8 +1493,9 @@ def route(
     E = experts or W
     assert E <= W and (shared is None or E + 1 <= W), (E, W)
     assert logits.dtype == ttnn.float32 and logits.layout == ttnn.TILE_LAYOUT, logits.dtype
-    assert R <= 32 and E % TILE == 0 and 1 <= k <= 16, (R, E, k)
-    assert 0 < scale < 4, scale
+    assert 1 <= R <= 32 and 1 <= k <= min(E, 16), (R, E, k)
+    assert shared is None or E % TILE == 0, "moe8.route: shared needs E % 32 == 0"
+    assert 0 < scale < 16, scale
     assert norm or kind != "softmax", "moe8.route: norm=False is for the sigmoid kinds"
     assert slot is None or (k + 1 <= 16 and 0 <= int(slot) < (1 << 32 if ids32 else 1 << 16)), (k, slot)
     # (no groups: 1, 1, so the kernel's discarded GROUPS branch still compiles: E / NG, arrays of NG)
@@ -1504,6 +1505,10 @@ def route(
         assert ng <= 32 and E % ng == 0 and E // ng >= 2 and 1 <= tg <= ng and tg * (E // ng) >= k, (E, groups, k)
     flags = int(bool(norm)) | (2 if slot is not None else 0) | (4 if groups is not None else 0)
     scale_q30 = round(scale * (1 << 30))
+    assert scale_q30 < (1 << 34), scale
+    scale_lo = scale_q30 & 0xFFFFFFFF
+    # The high bits fit in the existing flags word, leaving the accessors at the same offset.
+    flags |= (scale_q30 >> 32) << 8
     assert ids.dtype == (ttnn.uint32 if ids32 else ttnn.uint16) and ids.layout == ttnn.TILE_LAYOUT
     assert w.dtype == ttnn.bfloat16 and w.layout == ttnn.TILE_LAYOUT
     # the kernel's kinds: 0 softmax, 1 sigmoid with a bias, 2 sigmoid without (the pick by logit), 3 logit + bias
@@ -1517,6 +1522,7 @@ def route(
     gt = shared if shared is not None else w
     device = logits.device()
     stride = logits.padded_shape[-1] // TILE
+    e_stride = -(-E // TILE) * TILE
     key = (
         "route",
         dev.cache_device_id(device),
@@ -1545,17 +1551,18 @@ def route(
     if cached is None:
         cores = ttnn.CoreRangeSet([ttnn.CoreRange(core, core)])
         bf = ttnn.bfloat16
+        scratch = (R + 1) * e_stride * 4 + (8 + 8 + 4) * E + R * 64
         specs = [
             # the logits' rows and the bias (fp32 bits), then the sigmoid kind's scratch: the bias and a row's x in
             # Q32.32, the upper bounds
-            (0, bf, (R + 1) * E * 4 + (8 + 8 + 4) * E + R * 64, 1),
+            (0, bf, -(-scratch // 64) * 64, 1),
             (1, bf, 1024 * (4 if ids32 else 2), 1),  # the ids' page
             (2, bf, 2048, 1),  # the weights' page
             (3, bf, 2048, 1),  # the shared expert's gate page
         ]
         cbs = _cbs(device, cores, specs, "route")
         # (WT: the logits' width in tiles; the kernel's run of row tiles is tile 0 alone here)
-        ct = [E, k, R, int(ids32), kcode, int(shared is not None), flags, scale_q30, int(slot or 0), ng, tg]
+        ct = [E, k, R, int(ids32), kcode, int(shared is not None), flags, scale_lo, int(slot or 0), ng, tg]
         ct.append(stride)
         for t in (logits, ids, w, b, gt):
             ct.extend(ttnn.TensorAccessorArgs(t).get_compile_time_args())

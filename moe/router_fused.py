@@ -4,7 +4,7 @@
 
 Computes x @ [W_router^T | w_shared_gate^T] in FP32 across G = banks * cores_per_bank workers with dual-NOC weight
 streaming, parallel row-0 FP32 SFPU reduction on cores 0..NT-1, exact integer top-k selection (lower expert ID wins
-ties) and Q30 fixed-point softmax on Core 0, plus optional gated shared-expert slot (slot k = (slot_id,
+ties) and Q30 fixed-point softmax or sigmoid on Core 0, plus optional gated shared-expert slot (slot k = (slot_id,
 sigmoid_q30(logit[E]))). Outputs ids_out (uint16) and w_out (bf16) in TILE or ROW_MAJOR layout, DRAM or L1.
 
 Entry points:
@@ -66,8 +66,10 @@ def _pack_router_tiles(router_weight, shared_gate, banks, cores_per_bank):
             f"pack_router_splitk: router_weight must be 2D [E, H], got {tuple(router_weight.shape)}"
         )
     E, H = int(router_weight.shape[0]), int(router_weight.shape[1])
-    if E <= 0 or E % TILE or E > 512:
-        raise ValueError(f"pack_router_splitk: E={E} must be a multiple of 32 in 32..512")
+    if not 1 <= E <= 512:
+        raise ValueError(f"pack_router_splitk: E={E} must be in 1..512")
+    if shared_gate is not None and E % TILE:
+        raise ValueError(f"pack_router_splitk: shared_gate requires E % 32 == 0, got E={E}")
     if H <= 0 or H % TILE:
         raise ValueError(f"pack_router_splitk: H={H} must be a positive multiple of 32")
     if cores_per_bank < 1:
@@ -168,14 +170,16 @@ def moe_router_fused(
     fixed_ones=0,
 ):
     """Fused Split-K decode router: computes logits = x @ W_sk in FP32, selects top-k experts (ties to lower ID),
-    computes Q30 softmax weights (+ optional slot k = (slot_id, sigmoid_q30(logit[e]))), and writes ids_out (uint16)
-    and w_out (bf16) in TILE or ROW_MAJOR layout, DRAM or L1. Returns (ids_out, w_out)."""
+    computes Q30 softmax or sigmoid weights (plus an optional slot k = (slot_id, sigmoid_q30(logit[e]))),
+    and writes ids_out (uint16) and w_out (bf16) in TILE or ROW_MAJOR layout, DRAM or L1. Returns (ids_out, w_out)."""
     E, K = int(e), int(k)
-    if E <= 0 or E % TILE or E > 512:
-        raise ValueError(f"moe_router_fused: e={E} must be a multiple of 32 in 32..512")
-    if not 1 <= K <= 15:
-        raise ValueError(f"moe_router_fused: k={K} must be in 1..15")
+    if not 1 <= E <= 512:
+        raise ValueError(f"moe_router_fused: e={E} must be in 1..512")
+    if not 1 <= K <= min(E, 15):
+        raise ValueError(f"moe_router_fused: k={K} must be in 1..{min(E, 15)}")
     has_slot = slot_id is not None
+    if has_slot and E % TILE:
+        raise ValueError(f"moe_router_fused: slot_id requires e % 32 == 0, got e={E}")
     fixed_ones = int(fixed_ones)
     if fixed_ones < 0:
         raise ValueError(f"moe_router_fused: fixed_ones must be >= 0, got {fixed_ones}")
@@ -243,8 +247,10 @@ def moe_router_fused(
         raise ValueError("moe_router_fused: softmax kind requires norm=True")
     kind_id = 0 if kind == "softmax" else (1 if has_score_bias else 2)
     scale_q30 = int(round(float(scale) * (1 << 30)))
-    if scale_q30 <= 0 or scale_q30 >= (1 << 32):
-        raise ValueError(f"moe_router_fused: scale={scale} out of Q2.30 range")
+    if scale_q30 <= 0 or scale_q30 >= (1 << 34):
+        raise ValueError(f"moe_router_fused: scale={scale} out of Q4.30 range")
+    scale_lo = scale_q30 & 0xFFFFFFFF
+    flags = int(bool(norm)) | ((scale_q30 >> 32) << 8)
     has_bias = bias is not None
     if has_bias:
         if bias.dtype != ttnn.float32 or bias.layout != ttnn.TILE_LAYOUT:
@@ -291,11 +297,11 @@ def moe_router_fused(
     w_page = _page_bytes(w_out, 2)
     ids_cb_bytes = -(-max(64, ids_page) // 64) * 64
     w_cb_bytes = -(-max(64, w_page) // 64) * 64
-    et = E // TILE
+    et = math.ceil(E / TILE)
     rec_bytes = k * (24 if kind_id == 1 else 16)
     rec_stride = -(-rec_bytes // 16) * 16
     par_need = et * rec_stride + 64 + max(rec_stride + 128, 256)
-    ser_need = nt * 128 + 64 + (E * 4 if kind_id == 1 else 0)
+    ser_need = nt * 128 + 64 + (et * 128 if kind_id == 1 else 0)
     gather_raw = max(par_need, ser_need)
     gather_bytes = -(-gather_raw // 64) * 64
 
@@ -404,8 +410,8 @@ def moe_router_fused(
             w_page,
             int(has_bias),
             kind_id,
-            int(bool(norm)),
-            scale_q30,
+            flags,
+            scale_lo,
             int(has_score_bias),
             fixed_ones,
             *ttnn.TensorAccessorArgs(ids_out).get_compile_time_args(),
