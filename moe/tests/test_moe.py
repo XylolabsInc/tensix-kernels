@@ -292,13 +292,15 @@ def test_pack_host_tiles(device):
         )
         got = moe8.pack_host_tiles(gate, up, down, 7, 2, dtype=name)
         assert (got["E"], got["H"], got["I"]) == (e, h, i) and got.keys() == want.keys()
-        check(f"{name}: tiles against values", all((got[k] == want[k]).all() for k in ("gu_data", "dn_data", "table")))
+        for k in ("gu_data", "dn_data", "table"):
+            same(f"{name}: tiles against values" + f", {k}", torch.from_numpy(got[k]), torch.from_numpy(want[k]))
         if name == "bfp4":
             less = {k: v[:-1] for k, v in (("gate", gate), ("up", up), ("down", down))}
             fold = moe8.append_shared_expert(
                 moe8.pack_host_tiles(**less, banks=7, cores_per_bank=2), torch.cat([back(up[-1]), back(gate[-1])], 1), back(down[-1])
             )
-            check("shared expert as the last one", all((got[k] == fold[k]).all() for k in ("gu_data", "dn_data", "table")))
+            for k in ("gu_data", "dn_data", "table"):
+                same("shared expert as the last one" + f", {k}", torch.from_numpy(got[k]), torch.from_numpy(fold[k]))
     raises("a matrix of another size", ValueError, lambda: moe8.pack_host_tiles(gate, up, up, 7))
 
 
