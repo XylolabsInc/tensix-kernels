@@ -7,7 +7,7 @@ Detailed weight packing, `moe_grouped` pipeline, tuning knobs, and shape limits 
 
 ## Routing and activations (`moe8.py`)
 
-- `route(logits, ids, w, k, kind=...)`: picks top-`k` by fp32 logit (lower ID breaks ties) with softmax weights or sigmoid scores, supporting optional score bias, DeepSeek-V3 group-limited routing (`groups=`), routed scaling factor (`scale=`), unnormalized sigmoid weights (`norm=False`), a fixed shared-expert slot (`slot=`), and shared-expert sigmoid gate folding (`shared=`).
+- `route(logits, ids, w, k, kind=...)`: picks top-`k` by fp32 logit (lower ID breaks ties) with softmax weights or sigmoid scores, supporting optional score bias, a bias on the logit (`kind="sigmoid_logit_add"`), DeepSeek-V3 group-limited routing (`groups=`), routed scaling factor (`scale=`), unnormalized sigmoid weights (`norm=False`), a fixed shared-expert slot (`slot=`), and shared-expert sigmoid gate folding (`shared=`).
 - `gate_up` activations: `"silu"` (SwiGLU), `"gelu_tanh"` (GeGLU), and `"swiglu_oai"` (`min(g, 7) * sigmoid(1.702 * min(g, 7)) * (clamp(u, -7, 7) + 1)`), with optional per-expert gate/up bias.
 - `pack(device, gate_up, down)` converts `[E, H, 2I]` (`[up | gate]`) and `[E, I, H]` into whole `BFP4_b` tiles (`bfp4_tiles`; values already on the BFP4 grid stay exact). `kblock=True` transposes blocks so shared exponents align along `K` (for GPTQ-along-K exports). `cache=` writes a fingerprinted + SHA-256 host cache (`prepack`, `pack_cached`, `repack_down`; mismatch raises `PackCacheMismatch`).
 - Overridable module attributes: `LOADERS`, `ROWS_LOADERS`, `SPLIT_SHARE`, `GU_CPB`, `GU_ROWS_CPB`, `ROWS_SFPU`, `L1_MARGIN`, and `common.device.MAX_BANKS`.

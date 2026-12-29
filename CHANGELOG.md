@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `moe8.route(kind="sigmoid_logit_add")` for Kolibri-1.1: the top k by logit plus bias, weights from the sigmoid without the
+  bias. `tensix-runner` 0.5.0 asks for it, so Kolibri stops with an assertion on `tensix-kernels` 0.5.0.
+
 ## 0.5.0 (2026-12-29)
 
 ### Added

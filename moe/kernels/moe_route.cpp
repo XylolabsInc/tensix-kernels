@@ -16,6 +16,8 @@
 //   picks' scores over their sum.
 // - KIND 2 (the sigmoid kind without a bias): the pick by logit as KIND 0
 //   (sigmoid is increasing), the weights the picks' sigmoids over their sum.
+// - KIND 3 (the pick by logit + bias, the weights without the bias; Kolibri-1.1): the keys summed
+//   exactly in Q32.32, the weights the picks' sigmoids over their sum.
 // SHARED: the logits' column E (the next one after the experts: a shared expert's gate folded
 // into the router's matmul) as sigmoid(logit) in bf16 at row r, column 0 of a [1, 1, R, 1] tile.
 // FLAGS:
@@ -190,7 +192,8 @@ void kernel_main() {
     constexpr uint32_t K = get_compile_time_arg_val(1);
     constexpr uint32_t R = get_compile_time_arg_val(2);
     constexpr bool IDS32 = get_compile_time_arg_val(3) != 0;
-    constexpr uint32_t KIND = get_compile_time_arg_val(4);  // 0 softmax, 1 sigmoid + bias, 2 sigmoid
+    constexpr uint32_t KIND = get_compile_time_arg_val(4);  // 0 softmax, 1 sigmoid + bias, 2 sigmoid, 3 logit + bias
+    constexpr bool BIAS = KIND == 1 || KIND == 3;
     constexpr bool SHARED = get_compile_time_arg_val(5) != 0;
     constexpr uint32_t FLAGS = get_compile_time_arg_val(6);
     constexpr bool NORM = (FLAGS & 1) != 0;
@@ -207,7 +210,7 @@ void kernel_main() {
     constexpr auto b_args = TensorAccessorArgs<w_args.next_compile_time_args_offset()>();
     constexpr auto g_args = TensorAccessorArgs<b_args.next_compile_time_args_offset()>();
     static_assert(E % 32 == 0 && K >= 1 && K <= 16 && R >= 1 && R <= 32, "moe8.route: shapes");
-    static_assert(KIND <= 2, "moe8.route: kind");
+    static_assert(KIND <= 3, "moe8.route: kind");
     static_assert(NORM || KIND != 0, "moe8.route: the softmax kind is normalized");
     static_assert(K + (SLOT ? 1 : 0) <= 16, "moe8.route: k + the fixed slot");
     static_assert(!GROUPS || (KIND == 1 && NG >= 1 && NG <= 32 && E % NG == 0 && E / NG >= 2 && TG >= 1 &&
@@ -244,7 +247,7 @@ void kernel_main() {
                 noc_async_read(l_acc.get_noc_addr(tr * WT + t, src + 1024), dst + 64, 64);
             }
         }
-        // KIND 1: the bias's row 0, after the logits
+        // KIND 1 and 3: the bias's row 0, after the logits
         const uint32_t lb = lv + R * E * 4;
         // SHARED: each row's columns E .. E + 15 (64 bytes), after the sigmoid kind's scratch
         const uint32_t lsg = lb + E * 4 + (8 + 8 + 4) * E;
@@ -254,7 +257,7 @@ void kernel_main() {
                 noc_async_read(l_acc.get_noc_addr(tr * WT + ET, src), lsg + r * 64, 64);
             }
         }
-        if constexpr (KIND == 1) {
+        if constexpr (BIAS) {
             for (uint32_t t = 0; t < ET; ++t) {
                 noc_async_read(b_acc.get_noc_addr(t, 0), lb + t * 128, 64);
                 noc_async_read(b_acc.get_noc_addr(t, 1024), lb + t * 128 + 64, 64);
@@ -287,12 +290,12 @@ void kernel_main() {
 
         volatile tt_l1_ptr uint32_t* vals = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(lv);
         volatile tt_l1_ptr uint32_t* bias = reinterpret_cast<volatile tt_l1_ptr uint32_t*>(lb);
-        // KIND 1's per-expert scratch after the bias: the bias and the row's x in Q32.32, the upper
+        // KIND 1's and 3's per-expert scratch after the bias: the bias and the row's x in Q32.32, the upper
         // bounds (Q2.30)
         int64_t* bq = reinterpret_cast<int64_t*>(lb + E * 4);
         int64_t* xq = bq + E;
         uint32_t* hq = reinterpret_cast<uint32_t*>(xq + E);
-        if constexpr (KIND == 1) {
+        if constexpr (BIAS) {
             for (uint32_t e = 0; e < E; ++e) {
                 bq[e] = to_q32(bias[e]);
             }
@@ -300,7 +303,7 @@ void kernel_main() {
         for (uint32_t r = 0; r < R; ++r) {
             uint32_t ti[K];
             uint64_t sc[K];  // the picks' weights before the renormalization, Q2.30
-            if constexpr (KIND != 1) {
+            if constexpr (!BIAS) {
                 uint32_t tk[K];
                 for (uint32_t j = 0; j < K; ++j) {
                     tk[j] = 0;
@@ -333,6 +336,30 @@ void kernel_main() {
                     for (uint32_t j = 0; j < K; ++j) {
                         sc[j] = sigmoid_q30(to_q32(vals[r * E + ti[j]]));
                     }
+                }
+            } else if constexpr (KIND == 3) {
+                // the top k by logit + bias (the lower id among equal keys), then the picks' sigmoids
+                int64_t tk[K];
+                for (uint32_t j = 0; j < K; ++j) {
+                    tk[j] = INT64_MIN;
+                    ti[j] = E;
+                }
+                for (uint32_t e = 0; e < E; ++e) {
+                    const int64_t v = saturating_add(to_q32(vals[r * E + e]), bq[e]);
+                    if (ti[K - 1] != E && v <= tk[K - 1]) {
+                        continue;
+                    }
+                    uint32_t j = K - 1;
+                    while (j > 0 && (ti[j - 1] == E || v > tk[j - 1])) {
+                        tk[j] = tk[j - 1];
+                        ti[j] = ti[j - 1];
+                        --j;
+                    }
+                    tk[j] = v;
+                    ti[j] = e;
+                }
+                for (uint32_t j = 0; j < K; ++j) {
+                    sc[j] = sigmoid_q30(to_q32(vals[r * E + ti[j]]));
                 }
             } else if constexpr (GROUPS) {
                 // every expert's key exactly: (sigmoid << 2) + bias in Q32.32 (kept in xq), its score in hq

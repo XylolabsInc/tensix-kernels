@@ -1476,23 +1476,26 @@ def route(
       weights the softmax over the k.
     - kind "sigmoid": the top k by sigmoid(logit) + bias (bias [1, 1, 1, E] float32 TILE, or None: by logit, exactly as
       the softmax kind picks); the weights the picks' sigmoids over their sum.
+    - kind "sigmoid_logit_add" (Kolibri-1.1): the top k by logit + bias (bias as above, required); the weights as in the
+      sigmoid kind, from the logits without the bias.
     experts: E, the experts' columns 0 .. E - 1 of logits (default all; the router's matmul may carry more columns).
     shared: a [1, 1, R, 1] bf16 TILE that gets sigmoid(logits[:, E]) (a shared expert's gate folded into the router's
     matmul as column E). scale: every weight times it (0 < scale < 4: a routed scaling factor). norm=False (the sigmoid
-    kind): each weight is the pick's own sigmoid, not divided by their sum. groups=(n_group, topk_group) (the sigmoid
+    kinds): each weight is the pick's own sigmoid, not divided by their sum. groups=(n_group, topk_group) (the sigmoid
     kind with a bias; DeepSeek-V3's group-limited routing): the experts in n_group groups of E / n_group in order, a
     group's score the sum of its two largest keys (score + bias), the topk_group best groups kept (the lower group among
     equal scores), the top k of their experts by key. slot: an id written as slot k of every row at weight 1.0 (a shared
     expert without a gate as moe8's slot k + 1; ids and w then hold k + 1 slots, and moe8 runs with k + 1). Fixed point
     on the core's RISC-V, then bf16. Returns w."""
-    assert kind in ("softmax", "sigmoid"), f"moe8.route: kind {kind!r}"
+    assert kind in ("softmax", "sigmoid", "sigmoid_logit_add"), f"moe8.route: kind {kind!r}"
+    assert kind != "sigmoid_logit_add" or bias is not None, "moe8.route: sigmoid_logit_add needs a bias"
     R, W = logits.shape[-2], logits.shape[-1]
     E = experts or W
     assert E <= W and (shared is None or E + 1 <= W), (E, W)
     assert logits.dtype == ttnn.float32 and logits.layout == ttnn.TILE_LAYOUT, logits.dtype
     assert R <= 32 and E % TILE == 0 and 1 <= k <= 16, (R, E, k)
     assert 0 < scale < 4, scale
-    assert norm or kind == "sigmoid", "moe8.route: norm=False is for the sigmoid kind"
+    assert norm or kind != "softmax", "moe8.route: norm=False is for the sigmoid kinds"
     assert slot is None or (k + 1 <= 16 and 0 <= int(slot) < (1 << 32 if ids32 else 1 << 16)), (k, slot)
     # (no groups: 1, 1, so the kernel's discarded GROUPS branch still compiles: E / NG, arrays of NG)
     ng, tg = (1, 1) if groups is None else (int(groups[0]), int(groups[1]))
@@ -1503,9 +1506,9 @@ def route(
     scale_q30 = round(scale * (1 << 30))
     assert ids.dtype == (ttnn.uint32 if ids32 else ttnn.uint16) and ids.layout == ttnn.TILE_LAYOUT
     assert w.dtype == ttnn.bfloat16 and w.layout == ttnn.TILE_LAYOUT
-    # the kernel's kinds: 0 softmax, 1 sigmoid with a bias, 2 sigmoid without (the pick by logit)
-    sig = kind == "sigmoid" and bias is not None
-    kcode = 0 if kind == "softmax" else (1 if sig else 2)
+    # the kernel's kinds: 0 softmax, 1 sigmoid with a bias, 2 sigmoid without (the pick by logit), 3 logit + bias
+    sig = kind != "softmax" and bias is not None
+    kcode = 0 if kind == "softmax" else (3 if kind == "sigmoid_logit_add" else (1 if sig else 2))
     if sig:
         assert bias.dtype == ttnn.float32 and bias.layout == ttnn.TILE_LAYOUT and bias.shape[-1] == E
     if shared is not None:
@@ -1579,8 +1582,8 @@ def route(
 def route_reference(logits, k, kind="softmax", bias=None, scale=1.0, norm=True, groups=None, slot=None):
     """moe8.route's result on the host: (ids [R, k] long, w [R, k] float64) for float32 logits [R, E] (float64 math):
     softmax, the top k by logit and the softmax over the k; sigmoid, the top k by sigmoid + bias (bias [E]; without a
-    bias by logit) and the picks' sigmoids over their sum (norm=False: not divided). The lower id first among equal
-    keys. groups=(n_group, topk_group): a group's score the sum of its two largest keys, the topk_group best groups
+    bias by logit) and the picks' sigmoids over their sum (norm=False: not divided); sigmoid_logit_add, the top k by logit +
+    bias and the same weights. The lower id first among equal keys. groups=(n_group, topk_group): a group's score the sum of its two largest keys, the topk_group best groups
     kept (the lower group first among equal scores), the rest masked to -inf. Weights times scale. slot: an extra
     column of that id at weight 1.0 (ids and w [R, k + 1])."""
     lg = logits.float().double()
@@ -1591,7 +1594,7 @@ def route_reference(logits, k, kind="softmax", bias=None, scale=1.0, norm=True, 
         s = torch.sigmoid(lg)
         # without a bias the pick is by logit: sigmoid is increasing, and float64's saturates (1.0 exactly above
         # about 37), which would tie logits that differ
-        pick = lg if bias is None else s + bias.float().double().reshape(1, -1)
+        pick = lg if bias is None else (s if kind == "sigmoid" else lg) + bias.float().double().reshape(1, -1)
         if groups is not None:
             ng, tg = groups
             R, E = pick.shape
