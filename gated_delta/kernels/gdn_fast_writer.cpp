@@ -64,7 +64,9 @@ void kernel_main() {
     constexpr auto s_args = TensorAccessorArgs<o_args.next_compile_time_args_offset()>();  // the state and the slots
 #ifdef GDN_FOLD
     constexpr auto cs_args = TensorAccessorArgs<s_args.next_compile_time_args_offset()>();  // the conv state
+#if GDN_FOLD_WINDOW
     constexpr auto wb_args = TensorAccessorArgs<cs_args.next_compile_time_args_offset()>();  // the window
+#endif
 #endif
 
     uint32_t i = 0;
