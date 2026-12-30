@@ -9,6 +9,7 @@ Single-dispatch decode attention-prep and output-gate kernels in `prep.py` (`ker
 - `gated_join`: packs decode SDPA per-head outputs back into one row per token and applies an optional vector or per-head sigmoid output gate.
 - `batch_attention_prep` in `batch_prep.py` prepares Q and writes K and V into disjoint paged KV caches for 1 to 32 users on one Blackhole chip.
 - `batch_attention_join` in the same module copies paged SDPA output into the rows for the output projection.
+- `mla_decode.prepare` and `mla_decode.expand_value` in `mla_decode.py` run the latent attention of GLM-4.7-Flash for one token on one or two chips, before and after TT-NN's flash MLA.
 
 ## API
 
