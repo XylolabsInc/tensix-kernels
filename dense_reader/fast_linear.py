@@ -176,6 +176,13 @@ def _check_tiles(name, tiles, shape):
         )
 
 
+def pack_weight_tiles(device, tiles, dtype, **kwargs):
+    """Pack a whole [KT, NT, tile bytes] weight directly, including on a mesh."""
+    if tiles.ndim != 3:
+        raise ValueError("fast_linear: expected a three-dimensional tile grid")
+    return pack_weight(device, None, dtype, tiles=tiles, **kwargs)
+
+
 def pack_weight(
     device,
     w,
@@ -200,13 +207,16 @@ def pack_weight(
 
     tiles (and glu_tiles, for glu_up) are w's dtype tiles, uint8 [KT, NT, tile bytes], as an export
     stores them and _pack_tiles_nk makes them. They are then only put in bank order: w is not packed
-    again, and the caller vouches that they hold w's values. One chip only.
+    again, and the caller vouches that they hold w's values. With tiles alone, w can be None.
     """
     if dtype not in TILE_BYTES:
         raise ValueError(f"fast_linear: unsupported dtype {dtype!r}")
-    if w.ndim != 2:
+    if w is None and tiles is not None:
+        k_dim, n_out = (int(s) * TILE for s in tiles.shape[:2])
+    elif w.ndim == 2:
+        n_out, k_dim = int(w.shape[0]), int(w.shape[1])
+    else:
         raise ValueError(f"fast_linear: expected 2D weight, got {tuple(w.shape)}")
-    n_out, k_dim = int(w.shape[0]), int(w.shape[1])
     if n_out <= 0 or k_dim <= 0 or k_dim % TILE:
         raise ValueError(f"fast_linear: shape {(n_out, k_dim)} needs positive out and in % 32 == 0")
 
@@ -252,14 +262,13 @@ def pack_weight(
         raise ValueError(f"fast_linear: GLU requires even sbw, got {sbw!r}")
 
     if tiles is not None or glu_tiles is not None:
-        if n_chips > 1:
-            raise ValueError("fast_linear: tiles are supported on one chip only")
         if tiles is None or (glu_tiles is None) is glu:
             raise ValueError("fast_linear: a GLU weight needs both tiles and glu_tiles, any other weight tiles alone")
-        _check_tiles("tiles", tiles, (kt, nt_out, tb))
+        shape = (k_dim // TILE, math.ceil(n_out / TILE), tb)
+        _check_tiles("tiles", tiles, shape)
         if glu:
-            _check_tiles("glu_tiles", glu_tiles, (kt, nt_out, tb))
-            tiles = torch.stack((tiles, glu_tiles), dim=2).reshape(kt, nt_real, tb)
+            _check_tiles("glu_tiles", glu_tiles, shape)
+            tiles = torch.stack((tiles, glu_tiles), dim=2).flatten(1, 2)
 
     bank_nt_min = math.ceil(nt_real / banks)
     bank_nsb = max(1, math.ceil(bank_nt_min / sbw))
@@ -270,16 +279,20 @@ def pack_weight(
     bank_t0 = [b * bank_nt for b in range(banks)]
     bank_valid = [max(0, min(bank_nt, nt_real - t0)) for t0 in bank_t0]
 
-    def _pack_slice(w_sl, u_sl):
+    def _pack_slice(w_sl, u_sl, tile_sl):
         data = torch.zeros((banks, shard_bytes), dtype=torch.uint8)
-        src_dt = w_sl.dtype if w_sl.dtype in (torch.bfloat16, torch.float32) else torch.float32
+        src_dt = (
+            w_sl.dtype
+            if w_sl is not None and w_sl.dtype in (torch.bfloat16, torch.float32)
+            else torch.float32
+        )
         for b in range(banks):
             t0 = bank_t0[b]
             nv = bank_valid[b]
             if nv == 0:
                 continue
-            if tiles is not None:
-                own = tiles[:, t0 : t0 + nv]
+            if tile_sl is not None:
+                own = tile_sl[:, t0 : t0 + nv]
                 if nv < bank_nt:  # the last bank's padding tiles are zero, as packing zeros gives
                     own = torch.nn.functional.pad(own, (0, 0, 0, bank_nt - nv))
                 data[b] = own.reshape(kt, bank_nsb, sbw, tb).permute(1, 0, 2, 3).reshape(-1)
@@ -312,16 +325,19 @@ def pack_weight(
         del data
         return t_
 
-    w_cpu = w.detach().cpu()
-    u_cpu = glu_up.detach().cpu() if glu else None
+    w_cpu = w.detach().cpu() if tiles is None else None
+    u_cpu = glu_up.detach().cpu() if glu and tiles is None else None
     rows = shard_bytes // 64
     grid = dev_mod.bank_grid(banks)
     spec = ttnn.ShardSpec(grid, (rows, 64), ttnn.ShardOrientation.ROW_MAJOR)
     mc = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, spec)
     if mesh_split:
-        if mesh_axis == "row":
+        if tiles is not None:
+            dim = 0 if mesh_axis == "row" else 1
+            parts = [_pack_slice(None, None, part) for part in tiles.chunk(n_chips, dim=dim)]
+        elif mesh_axis == "row":
             parts = [
-                _pack_slice(w_cpu[:, r * k_local : (r + 1) * k_local], None)
+                _pack_slice(w_cpu[:, r * k_local : (r + 1) * k_local], None, None)
                 for r in range(n_chips)
             ]
         else:
@@ -329,6 +345,7 @@ def pack_weight(
                 _pack_slice(
                     w_cpu[r * n_local : (r + 1) * n_local],
                     u_cpu[r * n_local : (r + 1) * n_local] if glu else None,
+                    None,
                 )
                 for r in range(n_chips)
             ]
@@ -346,7 +363,7 @@ def pack_weight(
             ttnn.synchronize_device(device)
         del t_all
     elif n_chips > 1:
-        t = _pack_slice(w_cpu, u_cpu)
+        t = _pack_slice(w_cpu, u_cpu, tiles)
         w_dev = ttnn.from_torch(
             t,
             dtype=ttnn.uint8,
@@ -357,7 +374,7 @@ def pack_weight(
         )
         del t
     else:
-        t = _pack_slice(w_cpu, u_cpu)
+        t = _pack_slice(w_cpu, u_cpu, tiles)
         w_dev = ttnn.from_torch(
             t, dtype=ttnn.uint8, layout=ttnn.ROW_MAJOR_LAYOUT, device=device, memory_config=mc
         )

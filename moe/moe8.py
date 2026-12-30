@@ -275,19 +275,14 @@ def _sharded_mesh(device, data_list, banks):
     page_w = 16384 if nbytes >= 16384 else 64
     padded = ((nbytes + page_w - 1) // page_w) * page_w
     rows = padded // page_w
-    parts = []
-    for d in data_list:
-        if padded > nbytes:
-            buf = np.zeros((banks, padded), dtype=np.uint8)
-            buf[:, :nbytes] = d
-        else:
-            buf = d
-        parts.append(
-            torch.from_numpy(
-                np.ascontiguousarray(buf.reshape(banks, rows, page_w).transpose(1, 0, 2))
-            ).reshape(rows, banks * page_w)
-        )
-    t_all = torch.cat(parts, dim=0).contiguous()
+    stacked = np.empty((len(data_list), rows, banks, page_w), dtype=np.uint8)
+    complete, tail = divmod(nbytes, page_w)
+    for dst, src in zip(stacked, data_list):
+        dst[:complete] = src[:, :complete * page_w].reshape(banks, complete, page_w).transpose(1, 0, 2)
+        if tail:
+            dst[complete, :, :tail] = src[:, complete * page_w :]
+            dst[complete, :, tail:] = 0
+    t_all = torch.from_numpy(stacked.reshape(len(data_list) * rows, banks * page_w))
     spec = ttnn.ShardSpec(bank_grid(banks), (rows, page_w), ttnn.ShardOrientation.ROW_MAJOR)
     mc = ttnn.MemoryConfig(ttnn.TensorMemoryLayout.WIDTH_SHARDED, ttnn.BufferType.DRAM, spec)
     t = ttnn.from_torch(

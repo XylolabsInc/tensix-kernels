@@ -13,6 +13,7 @@ import json
 import struct
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import torch
@@ -55,50 +56,15 @@ def up_groups(it, banks, max_gw=4):
 
 
 def _array_sums(arrays):
-    return {n: hashlib.sha256(a.tobytes()).hexdigest() for n, a in zip(("up", "dn", "table"), arrays)}
+    return {
+        n: hashlib.sha256(memoryview(np.ascontiguousarray(a)).cast("B")).hexdigest()
+        for n, a in zip(("up", "dn", "table"), arrays)
+    }
 
 
-def _pack_relu2_host(up, down, banks, cpb, dtype=ttnn.bfloat4_b):
-    """Pack up [E, H, I] and down [E, I, H] into DRAM bank arrays matching moe8's down layout."""
-    E, H, I = up.shape
-    assert down.shape == (E, I, H), (up.shape, down.shape)
+def _host_layout(E, H, I, banks, cpb, dt):
     assert banks <= 16, "moe_relu2: a table row holds at most 16 banks"
-    dt = moe8.NAME_DTYPE[dtype] if isinstance(dtype, str) else dtype
-    if dt not in moe8.DTYPE_TB:
-        raise ValueError(f"moe_relu2: unsupported dtype {dtype!r}")
-    tb = moe8.DTYPE_TB[dt]
-    tile_fn = moe8.bfp8_tiles if dt == ttnn.bfloat8_b else moe8.bfp4_tiles
-    kt, it, ht = H // TILE, I // TILE, H // TILE
-    cols = moe8._split(ht, banks)
-    per_core = [moe8._split(c, cpb) for _, c in cols]
-    width = max(c for _, c in cols)
-    G, gw = up_groups(it, banks)
-    per_tile = tb * kt
-    sizes = [sum(moe8.gu_pairs(e, b, banks, it)[1] * per_tile for e in range(E)) for b in range(banks)]
-    size = max(64, -(-max(sizes) // 64) * 64)
-    up_data = np.zeros((banks, size), np.uint8)
-    dn_data = np.zeros((banks, E * it * width * tb), np.uint8)
-    table = np.zeros((E, 16), np.uint32)
-    fill = [0] * banks
-    for e in range(E):
-        t = tile_fn(up[e]).reshape(kt, it, tb)
-        for b in range(banks):
-            p0, cnt = moe8.gu_pairs(e, b, banks, it)
-            blk = t[:, p0 : p0 + cnt]
-            if G > 1:
-                blk = np.concatenate([blk[:, c : c + gw].reshape(-1) for c in range(0, cnt, gw)])
-            else:
-                blk = blk.reshape(-1)
-            table[e, b] = fill[b]
-            up_data[b, fill[b] : fill[b] + blk.size] = blk
-            fill[b] += blk.size
-        d = tile_fn(down[e]).reshape(it, ht, tb)
-        base = e * it * width * tb
-        for b, (c0, _) in enumerate(cols):
-            for j0, jc in per_core[b]:
-                blk = d[:, c0 + j0 : c0 + j0 + jc].reshape(-1)
-                off = base + it * j0 * tb
-                dn_data[b, off : off + blk.size] = blk
+    cols = moe8._split(H // TILE, banks)
     return {
         "version": PACK_VERSION,
         "kind": "relu2",
@@ -108,16 +74,152 @@ def _pack_relu2_host(up, down, banks, cpb, dtype=ttnn.bfloat4_b):
         "banks": banks,
         "cpb": cpb,
         "dtype": dt,
-        "tb": tb,
-        "up_data": up_data,
-        "dn_data": dn_data,
-        "table": table,
+        "tb": moe8.DTYPE_TB[dt],
         "dn_cols": cols,
-        "dn_core": per_core,
-        "dn_width": width,
+        "dn_core": [moe8._split(c, cpb) for _, c in cols],
+        "dn_width": max(c for _, c in cols),
         "kblock": False,
         "dn8": False,
     }
+
+
+def _fill_relu2(hosts, experts):
+    """Stripe one up/down pair per expert across the ranks' banks."""
+    h = hosts[0]
+    E, kt, it, banks, tb = h["E"], h["H"] // TILE, h["I"] // TILE, h["banks"], h["tb"]
+    cols, per_core, width = h["dn_cols"], h["dn_core"], h["dn_width"]
+    _, gw = up_groups(it, banks)
+    up_cols = moe8._split(it, banks)
+    per_tile = tb * kt
+    sizes = [sum(up_cols[(b - e) % banks][1] * per_tile for e in range(E)) for b in range(banks)]
+    size = max(64, -(-max(sizes) // 64) * 64)
+    for host in hosts:
+        host["up_data"] = np.zeros((banks, size), np.uint8)
+        host["dn_data"] = np.zeros((banks, E * it * width * tb), np.uint8)
+        host["table"] = np.zeros((E, 16), np.uint32)
+    fill = [0] * banks
+    for e, (up, down) in enumerate(experts):
+        base = e * it * width * tb
+        for r, host in enumerate(hosts):
+            lo, hi = r * it, (r + 1) * it
+            t, d = up[:, lo:hi], down[lo:hi]
+            # Whole padding tiles stay zero in the bank buffers.
+            valid = t.shape[1]
+            for b, (c0, _) in enumerate(cols):
+                u0, cnt = up_cols[(b - e) % banks]
+                off = fill[b]
+                host["table"][e, b] = off
+                for col in range(u0, u0 + cnt, gw):
+                    n = min(gw, u0 + cnt - col)
+                    end = off + per_tile * n
+                    take = max(0, min(n, valid - col))
+                    host["up_data"][b, off:end].reshape(kt, n, tb)[:, :take] = t[:, col : col + take]
+                    off = end
+                for j0, jc in per_core[b]:
+                    off = base + it * j0 * tb
+                    end = off + it * jc * tb
+                    host["dn_data"][b, off:end].reshape(it, jc, tb)[:valid] = d[:, c0 + j0 : c0 + j0 + jc]
+        for b in range(banks):
+            fill[b] += up_cols[(b - e) % banks][1] * per_tile
+
+
+def _pack_relu2_host(up, down, banks, cpb, dtype=ttnn.bfloat4_b):
+    """Pack up [E, H, I] and down [E, I, H] into DRAM bank arrays matching moe8's down layout."""
+    E, H, I = up.shape
+    assert down.shape == (E, I, H), (up.shape, down.shape)
+    dt, _ = moe8._resolve_dtype(dtype)
+    tile_fn = moe8.bfp8_tiles if dt == ttnn.bfloat8_b else moe8.bfp4_tiles
+    host = _host_layout(E, H, I, banks, cpb, dt)
+    _fill_relu2([host], ((tile_fn(u), tile_fn(d)) for u, d in zip(up, down)))
+    return host
+
+
+def pack_relu2_host_tiles(experts, shape, banks, cpb=3, dtype=ttnn.bfloat4_b, *, shards=1, cache=None):
+    """Make one host pack per rank from E pairs of stored uint8 tile grids [KT, IT, tb] and
+    [IT, KT, tb]. shape is (E, H, I) before padding. cache, when given, must identify the inputs."""
+    E, H, I = shape
+    if min(E, H, I, shards) <= 0 or H % TILE or I % TILE:
+        raise ValueError(f"moe_relu2: expected whole tiles, got {shape} on {shards} shards")
+    dt, tb = moe8._resolve_dtype(dtype)
+    kt, it = H // TILE, I // TILE
+    loc = -(-it // shards)
+    hosts = [_host_layout(E, H, loc * TILE, banks, cpb, dt) for _ in range(shards)]
+
+    def checked():
+        count = 0
+        for up, down in experts:
+            count += 1
+            if (
+                count > E
+                or up.shape != (kt, it, tb)
+                or down.shape != (it, kt, tb)
+                or up.dtype != np.uint8
+                or down.dtype != np.uint8
+            ):
+                raise ValueError(f"moe_relu2: unexpected tile grids for expert {count - 1}")
+            yield up, down
+        if count != E:
+            raise ValueError(f"moe_relu2: expected {E} experts, got {count}")
+
+    if cache is None:
+        _fill_relu2(hosts, checked())
+        return hosts
+
+    # Legacy caches fingerprint BF16 inputs. Stored tiles can encode the same values differently.
+    meta = {
+        "version": PACK_VERSION,
+        "kind": "relu2",
+        "source": "stored",
+        "dtype": moe8.DTYPE_NAME[dt],
+        "banks": banks,
+        "cpb": cpb,
+        "E": E,
+        "H": H,
+        "I": loc * TILE,
+        "unpadded_I": I,
+        "shards": shards,
+    }
+    paths = [Path(cache) / f"tp{shards}_s{r}" for r in range(shards)]
+    keys = ("up_data", "dn_data", "table")
+    for r, path in enumerate(paths):
+        arrays = _read_relu2_cache(path, dict(meta, rank=r))
+        if arrays is None:
+            break
+        hosts[r].update(up_data=arrays[0], dn_data=arrays[1], table=np.array(arrays[2]))
+        del arrays
+    else:
+        return hosts
+    for host in hosts:
+        for key in keys:
+            host.pop(key, None)
+    _fill_relu2(hosts, checked())
+    for r, (path, host) in enumerate(zip(paths, hosts)):
+        _write_relu2_cache(path, dict(meta, rank=r), tuple(host[key] for key in keys))
+    return hosts
+
+
+def _read_relu2_cache(path, meta):
+    try:
+        if json.loads((path / "meta.json").read_text()) == meta:
+            arrays = tuple(np.load(path / f"{n}.npy", mmap_mode="r") for n in ("up", "dn", "table"))
+            if json.loads((path / "sums.json").read_text()) == _array_sums(arrays):
+                return arrays
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _write_relu2_cache(path, meta, arrays):
+    path.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=path) as tmp:
+        tmp = Path(tmp)
+        files = ["up.npy", "dn.npy", "table.npy"]
+        for name, arr in zip(files, arrays):
+            np.save(tmp / name, arr)
+        (tmp / "sums.json").write_text(json.dumps(_array_sums(arrays)))
+        (tmp / "meta.json").write_text(json.dumps(meta))
+        for name in (*files, "sums.json", "meta.json"):
+            (tmp / name).replace(path / name)
 
 
 def pack_relu2_host(up, down, banks, cpb=3, cache=None, rebuild=False, dtype=ttnn.bfloat4_b):
@@ -125,7 +227,6 @@ def pack_relu2_host(up, down, banks, cpb=3, cache=None, rebuild=False, dtype=ttn
     dt = moe8.NAME_DTYPE[dtype] if isinstance(dtype, str) else dtype
     if dt not in moe8.DTYPE_TB:
         raise ValueError(f"moe_relu2: unsupported dtype {dtype!r}")
-    tb = moe8.DTYPE_TB[dt]
     if cache is not None:
         path = Path(cache)
         E, H, I = up.shape
@@ -141,41 +242,13 @@ def pack_relu2_host(up, down, banks, cpb=3, cache=None, rebuild=False, dtype=ttn
             "up": moe8._fingerprint(up),
             "down": moe8._fingerprint(down),
         }
-        if not rebuild and (path / "meta.json").is_file() and (path / "sums.json").is_file():
-            try:
-                got_meta = json.loads((path / "meta.json").read_text())
-                if got_meta == meta:
-                    arrays = tuple(np.load(path / f"{n}.npy", mmap_mode="r") for n in ("up", "dn", "table"))
-                    if json.loads((path / "sums.json").read_text()) == _array_sums(arrays):
-                        cols = moe8._split(H // TILE, banks)
-                        return {
-                            "version": PACK_VERSION,
-                            "kind": "relu2",
-                            "E": E,
-                            "H": H,
-                            "I": I,
-                            "banks": banks,
-                            "cpb": cpb,
-                            "dtype": dt,
-                            "tb": tb,
-                            "up_data": arrays[0],
-                            "dn_data": arrays[1],
-                            "table": np.array(arrays[2]),
-                            "dn_cols": cols,
-                            "dn_core": [moe8._split(c, cpb) for _, c in cols],
-                            "dn_width": max(c for _, c in cols),
-                            "kblock": False,
-                            "dn8": False,
-                        }
-            except (OSError, ValueError):
-                pass
+        arrays = None if rebuild else _read_relu2_cache(path, meta)
+        if arrays is not None:
+            host = _host_layout(E, H, I, banks, cpb, dt)
+            host.update(up_data=arrays[0], dn_data=arrays[1], table=np.array(arrays[2]))
+            return host
         host = _pack_relu2_host(up, down, banks, cpb, dtype=dt)
-        path.mkdir(parents=True, exist_ok=True)
-        arrays = (host["up_data"], host["dn_data"], host["table"])
-        for n, arr in zip(("up", "dn", "table"), arrays):
-            np.save(path / f"{n}.npy", arr)
-        (path / "sums.json").write_text(json.dumps(_array_sums(arrays)))
-        (path / "meta.json").write_text(json.dumps(meta))
+        _write_relu2_cache(path, meta, (host["up_data"], host["dn_data"], host["table"]))
         return host
     return _pack_relu2_host(up, down, banks, cpb, dtype=dt)
 

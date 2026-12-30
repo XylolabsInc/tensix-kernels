@@ -28,9 +28,8 @@ import ttnn
 
 from ..common import device as dev_mod  # noqa: E402
 from ..common import source as src_mod  # noqa: E402
-from ..dense_reader import linear  # noqa: E402
+from ..dense_reader import fast_linear, linear  # noqa: E402
 from ..lm_head_topk import head_pick, lmhead  # noqa: E402
-from ..moe import moe8  # noqa: E402
 
 KERNELS = Path(__file__).parent / "kernels"
 TILE = dev_mod.TILE
@@ -176,11 +175,7 @@ def pack_lmhead_subblock(
             src = weight_vh[r0:r1] if weight_vh is not None else rows_fn(r0, r1)
             sub[: r1 - r0] = src.to(torch.bfloat16)
             del src
-            if dtype == ttnn.bfloat4_b:
-                tiles = moe8.bfp4_tiles(sub.T.contiguous())
-            else:
-                from ..dense_reader import fast_linear as _fl
-                tiles = _fl._pack_tiles_nk(sub, dtype).numpy()
+            tiles = fast_linear._pack_tiles_nk(sub, dtype).numpy()
             sb_tiles = tiles.reshape(kt, bank_nsb, sbw, tb).transpose(1, 0, 2, 3)
             arr[b] = np.ascontiguousarray(sb_tiles).reshape(-1)
             del sub, tiles, sb_tiles
