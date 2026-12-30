@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.3 (2026-12-30)
+
+### Added
+
+- `attention/mla_decode.py`: one decode step of multi-head latent attention for GLM-4.7-Flash. It splits the joined query and latent projection, applies the
+  norms and the rotary embedding, writes the latent cache and expands the values.
+- `moe_relu2`: the host pack from experts already stored as BFP4 or BFP8 tiles, with padding for tensor parallel and an
+  optional cache on disk.
+
 ## 0.5.2 (2026-12-30)
 
 ### Added
