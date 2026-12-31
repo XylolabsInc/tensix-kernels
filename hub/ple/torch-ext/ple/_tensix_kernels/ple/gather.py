@@ -27,7 +27,7 @@ import ttnn
 from ..common import device as dev
 from ..common import source as src
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 HEADS = 16
 ROW_DIM = 128
 BLOCK = 32

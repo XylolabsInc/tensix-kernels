@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common import device as dev
 from common import source as src
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 TILE = 32
 BF16_TILE_BYTES = 2048
 FP32_TILE_BYTES = 4096

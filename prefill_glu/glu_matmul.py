@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common import device as dev  # noqa: E402
 from common import source as src  # noqa: E402
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 TILE = 32
 MODES = {"exact": 0, "fp32": 1, "raw": 2}
 ACTS = {"silu": 0, "gelu": 1, "gelu_tanh": 2}

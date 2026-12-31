@@ -31,7 +31,7 @@ from common.device import (
     resolve_banks,
 )
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 TB_BF16 = 2048
 FB = 4096
 L1_MARGIN = 32 * 1024

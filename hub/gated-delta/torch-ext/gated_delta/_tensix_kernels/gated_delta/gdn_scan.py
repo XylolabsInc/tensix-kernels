@@ -35,7 +35,7 @@ from pathlib import Path
 import torch
 import ttnn
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 CHUNK = 64
 EPS = 1e-6
 TILE = 32

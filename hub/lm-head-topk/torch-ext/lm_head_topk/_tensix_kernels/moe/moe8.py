@@ -71,7 +71,7 @@ from ..common.device import (  # noqa: E402
     split_arg,
 )
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 TB = 576  # a BFP4_b tile: 64 exponent bytes, 512 bytes of sign + 3-bit magnitudes
 TB8 = 1088  # a BFP8_b tile: 64 exponent bytes, 1024 bytes of sign + 7-bit magnitudes
 DTYPE_TB = {ttnn.bfloat4_b: TB, ttnn.bfloat8_b: TB8}

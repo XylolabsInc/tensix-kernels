@@ -45,7 +45,7 @@ from ..common.device import (  # noqa: E402,F401  (re-exported for the other pac
     split_arg,
 )
 
-KERNELS = Path(__file__).resolve().parent / "kernels"
+KERNELS = Path(__file__).parent / "kernels"
 BFP8_TILE = 1088
 NATIVE_TILES = {ttnn.bfloat8_b: BFP8_TILE, ttnn.bfloat4_b: 576, ttnn.bfloat16: 2048}
 

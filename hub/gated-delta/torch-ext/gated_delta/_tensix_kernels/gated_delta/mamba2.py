@@ -37,7 +37,7 @@ from pathlib import Path
 import torch
 import ttnn
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).parent
 from . import gdn_conv
 from . import gdn_verify
 
