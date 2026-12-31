@@ -15,7 +15,7 @@ authors = [{name = "Jiyong Youn (hletrd), Xylolabs Inc."}]
 [project.optional-dependencies]
 ttnn = [
   "ttnn==0.85.0; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
-  "torch==2.15.0; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "torch==2.16.0; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
 
 [[tool.uv.index]]

@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 #
 # setup_ttsim.sh DIR: everything the checks need without a Tenstorrent card, in DIR (made if absent):
-#   DIR/venv   a Python venv with ttnn 0.85.0 and torch 2.15.0 from PyPI
+#   DIR/venv   a Python venv with ttnn 0.85.0 and torch 2.16.0 from PyPI
 #   DIR/sim    ttsim's Blackhole library and tt-metal v0.85.0's soc descriptor beside it
 #   SFPI 8.6.0 (tt-metal v0.85.0's SFPI compiler), unpacked into the venv's ttnn/runtime, with its version and
 #              archive sha256 checked against the wheel and the pinned sha256
@@ -20,9 +20,9 @@ mkdir -p "$DIR/sim" "$DIR/cache" "$DIR/tmp"
 DIR=$(cd "$DIR" && pwd)
 export PIP_CACHE_DIR="$DIR/pip-cache"
 
-echo "== venv ($("$PYTHON" -V 2>&1)), ttnn 0.85.0 and torch 2.15.0 from PyPI"
+echo "== venv ($("$PYTHON" -V 2>&1)), ttnn 0.85.0 and torch 2.16.0 from PyPI"
 [ -x "$DIR/venv/bin/python" ] || "$PYTHON" -m venv "$DIR/venv"
-"$DIR/venv/bin/python" -m pip install --quiet ttnn==0.85.0 torch==2.15.0
+"$DIR/venv/bin/python" -m pip install --quiet ttnn==0.85.0 torch==2.16.0
 
 echo "== ttsim $TTSIM_VERSION and tt-metal v0.85.0's soc descriptor"
 cd "$DIR/sim"
@@ -41,6 +41,7 @@ TXZ="sfpi_${SFPI_VERSION}_x86_64_debian.txz"
 curl -fsSLO "https://github.com/tenstorrent/sfpi/releases/download/$SFPI_VERSION/$TXZ"
 echo "$SFPI_SHA256  $TXZ" | sha256sum -c --quiet
 mkdir -p "$TTNN/runtime"
+rm -rf "${TTNN:?}/runtime/sfpi"  # an older compiler must not stay mixed in
 tar -xJf "$TXZ" -C "$TTNN/runtime"
 
 cat >"$DIR/env.sh" <<EOF

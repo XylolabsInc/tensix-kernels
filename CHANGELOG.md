@@ -5,7 +5,7 @@
 ### Changed
 
 - TT-NN 0.85.0 and SFPI 8.6.0.
-- On Blackhole, the prompt GLU computes SiLU times the gate in one SFPU call, as `ttnn.mul` does in TT-NN 0.85.0.
+- On Blackhole, the prompt GLU computes `silu(gate) * up` in one SFPU call, as `ttnn.mul` does in TT-NN 0.85.0.
 
 ### Fixed
 

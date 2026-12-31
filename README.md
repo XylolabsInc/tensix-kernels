@@ -33,7 +33,8 @@ These steps are for Ubuntu 24.04 on x86-64 and need no card. They install TT-NN 
 
 ```sh
 sudo apt update && sudo apt install -y curl git python3.12 python3.12-venv libatomic1 libmpc3 xz-utils
-cd port/kernels
+git clone --branch v0.6.0 --depth 1 https://github.com/XylolabsInc/tensix-kernels.git
+cd tensix-kernels
 PIP_EXTRA_INDEX_URL=https://download.pytorch.org/whl/cpu ./scripts/install.sh --ttsim
 source .ttsim/env.sh
 python -s dense_reader/tests/test_dense_reader.py

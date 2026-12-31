@@ -47,12 +47,12 @@ fi
 
 if command -v uv >/dev/null 2>&1; then
     [[ -x "$VENV/bin/python" ]] || uv venv --python 3.12 "$VENV"
-    uv pip install --python "$VENV/bin/python" torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+    uv pip install --python "$VENV/bin/python" torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
     uv pip install --python "$VENV/bin/python" ttnn==0.85.0 pytest
 else
     command -v python3.12 >/dev/null 2>&1 || { echo "Missing python3.12 (or install uv)." >&2; exit 1; }
     [[ -x "$VENV/bin/python" ]] || python3.12 -m venv "$VENV"
-    "$VENV/bin/python" -m pip install --quiet torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+    "$VENV/bin/python" -m pip install --quiet torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
     "$VENV/bin/python" -m pip install --quiet ttnn==0.85.0 pytest
 fi
 
@@ -70,6 +70,7 @@ if ! grep -Fxq "Version: $SFPI_VERSION" "$RT/sfpi/README.md" 2>/dev/null; then
     curl -fsSL -o "$TMP_DL/$TXZ" "https://github.com/tenstorrent/sfpi/releases/download/$SFPI_VERSION/$TXZ"
     echo "$SFPI_SHA256  $TMP_DL/$TXZ" | sha256sum -c --quiet
     mkdir -p "$RT"
+    rm -rf "${RT:?}/sfpi"  # an older compiler must not stay mixed in
     tar -xJf "$TMP_DL/$TXZ" -C "$RT"
 fi
 

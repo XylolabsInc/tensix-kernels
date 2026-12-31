@@ -50,7 +50,7 @@ Install a host-only environment from the v0.6.0 tag. It has no ttnn and opens no
 ```sh
 git clone --branch v0.6.0 --depth 1 https://github.com/XylolabsInc/tensix-kernels.git && cd tensix-kernels
 uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+uv pip install --python .venv/bin/python torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
 uv pip install --python .venv/bin/python pytest==9.2.0 numpy==2.5.5
 ```
 
@@ -64,7 +64,7 @@ Smoke test without a device: the host guard tests import every package against a
 Needs the device (or ttsim). These steps install and import ttnn:
 
 ```sh
-./scripts/install.sh            # .venv: Python 3.12, torch 2.15.0 (CPU), ttnn 0.85.0, pytest, SFPI 8.6.0
+./scripts/install.sh            # .venv: Python 3.12, torch 2.16.0 (CPU), ttnn 0.85.0, pytest, SFPI 8.6.0
 source .venv/bin/activate
 python -c "import importlib.metadata as m; print(m.version('ttnn'))"   # 0.85.0
 python -s dense_reader/tests/test_dense_reader.py
@@ -73,7 +73,7 @@ python -s dense_reader/tests/test_dense_reader.py
 Without a card, use Blackhole ttsim:
 
 ```sh
-PIP_EXTRA_INDEX_URL=https://download.pytorch.org/whl/cpu ./scripts/install.sh --ttsim    # .ttsim/: venv, ttnn 0.85.0, torch 2.15.0 (CPU), ttsim v1.16.0, SFPI 8.6.0, env.sh
+PIP_EXTRA_INDEX_URL=https://download.pytorch.org/whl/cpu ./scripts/install.sh --ttsim    # .ttsim/: venv, ttnn 0.85.0, torch 2.16.0 (CPU), ttsim v1.16.0, SFPI 8.6.0, env.sh
 source .ttsim/env.sh
 python -s dense_reader/tests/test_dense_reader.py
 ```
