@@ -12,7 +12,7 @@ tags:
 A subblock-major TRID-ring linear operator for Tenstorrent Tensix devices (`y = x @ W^T`, optional fused residual add,
 SwiGLU, GeGLU, or ReLU-squared activation, decode and K-chunked M-blocked prefill over the same packed DRAM layout,
 and multi-chip mesh packing), from `dense_reader/fast_linear.py` in
-[tensix-kernels 0.6.0](https://github.com/XylolabsInc/tensix-kernels).
+[tensix-kernels 0.6.1](https://github.com/XylolabsInc/tensix-kernels).
 
 ## Requirements
 

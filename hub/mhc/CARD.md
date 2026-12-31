@@ -12,7 +12,7 @@ tags:
 4-stream manifold Hyper-Connections (mHC) decode kernels for Tenstorrent Tensix devices: Sinkhorn-projected stream
 mixing (`mhc_pre`, `mhc_inject_pre`), fused `down_proj` and stream residual merge (`mhc_down_up`, `mhc_down_mid`,
 `mhc_up_combine`), and single-dispatch `mhc_mega_op` with compact gamma packing and optional fused MoE routing, from
-the `mhc` package of [tensix-kernels 0.6.0](https://github.com/XylolabsInc/tensix-kernels).
+the `mhc` package of [tensix-kernels 0.6.1](https://github.com/XylolabsInc/tensix-kernels).
 
 ## Requirements
 

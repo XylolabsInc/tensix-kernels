@@ -11,7 +11,7 @@ tags:
 
 Decode attention head preparation, RoPE, paged KV cache update, gated output join, and paged GQA decode SDPA with
 optional attention sinks for Tenstorrent Tensix devices, from the `attention` package of
-[tensix-kernels 0.6.0](https://github.com/XylolabsInc/tensix-kernels).
+[tensix-kernels 0.6.1](https://github.com/XylolabsInc/tensix-kernels).
 
 ## Requirements
 

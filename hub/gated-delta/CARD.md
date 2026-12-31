@@ -12,7 +12,7 @@ tags:
 Linear-attention and SSM kernels for Tenstorrent Tensix devices: chunked prefill (`gated_delta_rule`), multi-row
 recurrent verify (`gated_delta_verify`), single-row decode (`gated_delta_decode`), causal depthwise convolution
 (`gated_conv_step`, `prefill_conv`, `prefill_gates`), speculative state slot commit (`commit`), `mamba2_scan`, and `Mamba2Mixer`,
-from the `gated_delta` package of [tensix-kernels 0.6.0](https://github.com/XylolabsInc/tensix-kernels).
+from the `gated_delta` package of [tensix-kernels 0.6.1](https://github.com/XylolabsInc/tensix-kernels).
 
 ## Requirements
 

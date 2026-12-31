@@ -11,7 +11,7 @@ tags:
 
 Single-dispatch multi-core decode RMSNorm for Tenstorrent Tensix devices (`K % 32 == 0`) with FP32 reduction, optional
 BF16 gamma weight, optional fused BF16 or FP32 residual addition, post-norm scalar, and BF16 or FP32 output, from
-`dense_reader/fast_rmsnorm.py` in [tensix-kernels 0.6.0](https://github.com/XylolabsInc/tensix-kernels).
+`dense_reader/fast_rmsnorm.py` in [tensix-kernels 0.6.1](https://github.com/XylolabsInc/tensix-kernels).
 
 ## Requirements
 

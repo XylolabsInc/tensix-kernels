@@ -10,7 +10,7 @@ tags:
 # lm-head-topk-Tenstorrent-Tensix
 
 An LM head for Tenstorrent Tensix devices that returns token ids instead of logits, from the `lm_head_topk` and
-`dense_reader` packages of [tensix-kernels 0.6.0](https://github.com/XylolabsInc/tensix-kernels). Includes both chunked
+`dense_reader` packages of [tensix-kernels 0.6.1](https://github.com/XylolabsInc/tensix-kernels). Includes both chunked
 vocabulary-block search (`prepare_head`) and single-dispatch subblock-major TRID-ring search (`prepare_fast_head`) for
 `bfloat4_b`, `bfloat8_b` and `bfloat16` weights.
 
