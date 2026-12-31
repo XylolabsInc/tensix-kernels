@@ -9,11 +9,9 @@ tags:
 
 # gdn-gates-sfpu-Tenstorrent-Tensix
 
-Fused kernels for linear attention (GDN/KDA), MLA prep, MoE routing, multi-chip reduction, and
-160-dim per-layer embeddings on Tenstorrent Tensix devices, from the `strata` package of
-[tensix-kernels](https://github.com/XylolabsInc/tensix-kernels).
-
-These files are tensix-kernels 0.6.0 (commit c0f16939), for TT-NN 0.85.0.
+Fused kernels for linear attention (GDN, KDA), MLA prep, MoE routing, multi-chip reduction, and
+160-dim PLE on Tenstorrent Tensix devices, from the `strata` package of
+[tensix-kernels 0.6.0](https://github.com/XylolabsInc/tensix-kernels).
 
 ## Requirements
 

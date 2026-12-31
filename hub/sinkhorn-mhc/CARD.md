@@ -14,9 +14,7 @@ single-row and batched 4x4 Sinkhorn projection (`sinkhorn_mhc_4x4`, `sinkhorn_mh
 (`mhc_rms_flat`), fused projection and FPU/fixed-point Sinkhorn reduction (`mhc_proj_sinkhorn`), and FPU/BRISC
 stream collapse and residual injection (`mhc_collapse`, `mhc_inject`, `mhc_inject_reduce4`,
 `glm53_mhc_collapse_fused`, `glm53_mhc_inject_fused`), from the `strata` package of
-[tensix-kernels](https://github.com/XylolabsInc/tensix-kernels).
-
-These files are tensix-kernels 0.6.0 (commit c0f16939), for TT-NN 0.85.0.
+[tensix-kernels 0.6.0](https://github.com/XylolabsInc/tensix-kernels).
 
 ## Requirements
 

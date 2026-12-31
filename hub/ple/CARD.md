@@ -12,9 +12,7 @@ tags:
 Per-Layer Embedding (PLE) decode kernels for Tenstorrent Tensix devices: symmetric INT2-b32 packing and gather with
 n-gram hashing (`PleTable`, `ple_gather_int2`), fused PLE gate and dilated-conv ring decode (`ple_gate_fused`,
 `ple_conv_ring_add_fused`), and device-side token-ring advance (`history`, `advance`), from the `ple` package of
-[tensix-kernels](https://github.com/XylolabsInc/tensix-kernels).
-
-These files are tensix-kernels 0.6.0 (commit c0f16939), for TT-NN 0.85.0.
+[tensix-kernels 0.6.0](https://github.com/XylolabsInc/tensix-kernels).
 
 ## Requirements
 

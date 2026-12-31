@@ -10,9 +10,7 @@ tags:
 # dense-reader-Tenstorrent-Tensix
 
 A decode matmul for Tenstorrent Tensix devices, y = x @ W^T, optionally followed by SiLU or fused with SwiGLU or
-GeGLU, from the `dense_reader` package of [tensix-kernels](https://github.com/XylolabsInc/tensix-kernels).
-
-These files are tensix-kernels 0.6.0 (commit c0f16939), for TT-NN 0.85.0.
+GeGLU, from the `dense_reader` package of [tensix-kernels 0.6.0](https://github.com/XylolabsInc/tensix-kernels).
 
 ## Requirements
 
