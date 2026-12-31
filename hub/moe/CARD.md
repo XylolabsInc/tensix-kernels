@@ -14,6 +14,8 @@ weights from DRAM, from the `moe` package of [tensix-kernels](https://github.com
 `bfloat4_b` and `bfloat8_b` packed weights, TRID-ring decode (`moe_fast`), grouped prompt chunks (`moe_grouped`), and
 both gated (`silu`, `gelu_tanh`, `swiglu_oai`) and non-gated ReLU-squared (`relu2`) experts.
 
+These files are tensix-kernels 0.6.0 (commit c0f16939), for TT-NN 0.85.0.
+
 ## Requirements
 
 - Linux x86_64, Python 3.10 or 3.12, and torch.

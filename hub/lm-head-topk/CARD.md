@@ -14,6 +14,8 @@ An LM head for Tenstorrent Tensix devices that returns token ids instead of logi
 vocabulary-block search (`prepare_head`) and single-dispatch subblock-major TRID-ring search (`prepare_fast_head`) for
 `bfloat4_b`, `bfloat8_b` and `bfloat16` weights.
 
+These files are tensix-kernels 0.6.0 (commit c0f16939), for TT-NN 0.85.0.
+
 ## Requirements
 
 - Linux x86_64, Python 3.10 or 3.12, and torch.

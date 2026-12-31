@@ -14,6 +14,8 @@ mixing (`mhc_pre`, `mhc_inject_pre`), fused `down_proj` and stream residual merg
 `mhc_up_combine`), and single-dispatch `mhc_mega_op` with compact gamma packing and optional fused MoE routing, from
 the `mhc` package of [tensix-kernels](https://github.com/XylolabsInc/tensix-kernels).
 
+These files are tensix-kernels 0.6.0 (commit c0f16939), for TT-NN 0.85.0.
+
 ## Requirements
 
 - Linux x86_64, Python 3.10 or 3.12, and torch.

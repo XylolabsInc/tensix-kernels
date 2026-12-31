@@ -14,6 +14,8 @@ SwiGLU, GeGLU, or ReLU-squared activation, decode and K-chunked M-blocked prefil
 and multi-chip mesh packing), from `dense_reader/fast_linear.py` in
 [tensix-kernels](https://github.com/XylolabsInc/tensix-kernels).
 
+These files are tensix-kernels 0.6.0 (commit c0f16939), for TT-NN 0.85.0.
+
 ## Requirements
 
 - Linux x86_64, Python 3.10 or 3.12, and torch.

@@ -16,6 +16,8 @@ stream collapse and residual injection (`mhc_collapse`, `mhc_inject`, `mhc_injec
 `glm53_mhc_collapse_fused`, `glm53_mhc_inject_fused`), from the `strata` package of
 [tensix-kernels](https://github.com/XylolabsInc/tensix-kernels).
 
+These files are tensix-kernels 0.6.0 (commit c0f16939), for TT-NN 0.85.0.
+
 ## Requirements
 
 - Linux x86_64, Python 3.10 or 3.12, and torch.

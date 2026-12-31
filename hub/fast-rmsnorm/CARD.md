@@ -13,6 +13,8 @@ Single-dispatch multi-core decode RMSNorm for Tenstorrent Tensix devices (`K % 3
 BF16 gamma weight, optional fused BF16 or FP32 residual addition, post-norm scalar, and BF16 or FP32 output, from
 `dense_reader/fast_rmsnorm.py` in [tensix-kernels](https://github.com/XylolabsInc/tensix-kernels).
 
+These files are tensix-kernels 0.6.0 (commit c0f16939), for TT-NN 0.85.0.
+
 ## Requirements
 
 - Linux x86_64, Python 3.10 or 3.12, and torch.

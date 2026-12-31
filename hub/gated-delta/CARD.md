@@ -14,6 +14,8 @@ recurrent verify (`gated_delta_verify`), single-row decode (`gated_delta_decode`
 (`gated_conv_step`, `prefill_conv`, `prefill_gates`), speculative state slot commit (`commit`), `mamba2_scan`, and `Mamba2Mixer`,
 from the `gated_delta` package of [tensix-kernels](https://github.com/XylolabsInc/tensix-kernels).
 
+These files are tensix-kernels 0.6.0 (commit c0f16939), for TT-NN 0.85.0.
+
 ## Requirements
 
 - Linux x86_64, Python 3.10 or 3.12, and torch.
