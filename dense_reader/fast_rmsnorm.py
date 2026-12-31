@@ -1739,3 +1739,218 @@ def reduce4_post_pre_rmsnorm(
 
     launch([y_all, residual, post_weight_dense, pre_weight, out_x, out_h], prog)
     return out_x, out_h
+
+
+def _reduce4_post_pre_fp32_cb_bytes(np_cnt, wscr_pages):
+    return (6 * np_cnt + 3 + wscr_pages) * BF_TILE + (2 * np_cnt + 4) * FP32_TILE
+
+
+def reduce4_post_pre_fp32_l1_bytes(hidden, workers, cores=None, *, dense_x_out: bool = True):
+    """Per-worker L1 CB span for reduce4_post_pre_rmsnorm_fp32 (without allocator margin)."""
+    if hidden <= 0 or hidden % TILE:
+        raise ValueError("reduce4_post_pre_fp32_l1_bytes requires a positive tile-aligned width")
+    kt = hidden // TILE
+    slices = _partition_tp4(kt, workers, cores)
+    max_own = max(cnt for _, cnt in slices)
+    w_pages = max(1, (max_own * 64 + BF_TILE - 1) // BF_TILE)
+    wscr_pages = (max_own if dense_x_out else (3 * max_own)) + w_pages
+    return _reduce4_post_pre_fp32_cb_bytes((kt + 31) // 32, wscr_pages)
+
+
+@_serialized_tp4
+def reduce4_post_pre_rmsnorm_fp32(
+    y_all,
+    residual,
+    post_weight_dense,
+    post_eps: float,
+    pre_weight,
+    pre_eps: float,
+    *,
+    scalar: float = 1.0,
+    cores: int | None = None,
+    memory_config=None,
+    dense_x_out: bool = True,
+    _prepare=None,
+):
+    """Fused 4-rank dense reduction + post-RMSNorm + FP32 residual + optional FP32 scalar + pre-RMSNorm.
+
+    Computes in one 0-semaphore dual-NoC dispatch, matching stock bh_fast_aux.reduce4 + fast_rmsnorm(OUT_FP32=1):
+      s = bf16((y0 + y1) + (y2 + y3))
+      x_new = fp32((rms_norm_fp32(s, post_weight_dense, post_eps) + residual_fp32) * scalar)
+      h_next = bf16(rms_norm_fp32(x_new, pre_weight, pre_eps))
+    """
+    device = y_all.device()
+    if y_all.dtype != ttnn.bfloat16 or y_all.layout != ttnn.TILE_LAYOUT:
+        raise ValueError("reduce4_post_pre_rmsnorm_fp32: y_all must be BF16 TILE")
+    if y_all.memory_config().buffer_type != ttnn.BufferType.L1 or y_all.memory_config().is_sharded():
+        raise ValueError("reduce4_post_pre_rmsnorm_fp32: y_all must be L1 interleaved")
+
+    kt = _tp4_weight_width(pre_weight, device)
+    K = kt * TILE
+    np_cnt = (kt + 31) // 32
+    packed_shape = (1, 1, TILE, np_cnt * TILE)
+    if (
+        post_weight_dense.device() is not device
+        or post_weight_dense.dtype != ttnn.bfloat16
+        or post_weight_dense.layout != ttnn.TILE_LAYOUT
+        or post_weight_dense.memory_config().is_sharded()
+        or tuple(post_weight_dense.shape) != packed_shape
+    ):
+        raise ValueError(
+            f"reduce4_post_pre_rmsnorm_fp32: post weight must be BF16 TILE {packed_shape} on the input device"
+        )
+    want = (1, 1, TILE, 4 * np_cnt * TILE)
+    if tuple(y_all.shape) != want:
+        raise ValueError(f"reduce4_post_pre_rmsnorm_fp32: y_all shape {tuple(y_all.shape)} != {want}")
+    if residual is None or residual.device() is not device:
+        raise ValueError("reduce4_post_pre_rmsnorm_fp32: residual must be on the input device")
+    if residual.dtype != ttnn.float32 or residual.layout != ttnn.TILE_LAYOUT:
+        raise ValueError("reduce4_post_pre_rmsnorm_fp32: residual must be FP32 TILE")
+    if residual.memory_config().buffer_type != ttnn.BufferType.L1 or residual.memory_config().is_sharded():
+        raise ValueError("reduce4_post_pre_rmsnorm_fp32: residual must be L1 interleaved")
+    res_shape = tuple(residual.shape)
+    if res_shape not in (packed_shape, (1, 1, 1, K)):
+        raise ValueError(
+            f"reduce4_post_pre_rmsnorm_fp32: residual shape {res_shape} incompatible with K={K}"
+        )
+    dense_res_in = res_shape == packed_shape
+    dense_x_out = bool(dense_x_out)
+    sc_f = float(scalar)
+    has_scalar = sc_f != 1.0
+    mc = memory_config or ttnn.L1_MEMORY_CONFIG
+    if mc.buffer_type != ttnn.BufferType.L1 or mc.is_sharded():
+        raise ValueError("reduce4_post_pre_rmsnorm_fp32: output memory_config must be L1 interleaved")
+
+    grid = dev_mod.worker_grid(device)
+    slices = _partition_tp4(kt, grid.x * grid.y, cores)
+    max_own = max(cnt for _, cnt in slices)
+    w_pages = max(1, (max_own * 64 + BF_TILE - 1) // BF_TILE)
+    wscr_pages = (max_own if dense_x_out else (3 * max_own)) + w_pages
+    l1_need = _reduce4_post_pre_fp32_cb_bytes(np_cnt, wscr_pages)
+    free = dev_mod.l1_free(device)
+    if free is not None and l1_need + 65536 > free:
+        raise ValueError(f"reduce4_post_pre_rmsnorm_fp32: L1 need {l1_need} exceeds free L1 {free}")
+
+    coords = [ttnn.CoreCoord(i % grid.x, i // grid.x) for i in range(len(slices))]
+    x_shape = ttnn.Shape(packed_shape if dense_x_out else (1, 1, 1, K))
+    allocate, launch = _prepare or (ttnn.allocate_tensor_on_device, ttnn.generic_op)
+    out_x = allocate(x_shape, ttnn.float32, ttnn.TILE_LAYOUT, device, mc)
+    out_h = allocate(ttnn.Shape([1, 1, 1, K]), ttnn.bfloat16, ttnn.TILE_LAYOUT, device, mc)
+
+    post_eps_b, pre_eps_b = _bits(post_eps), _bits(pre_eps)
+    inv_k_b = _bits(1.0 / float(K))
+    sc_b = _bits(sc_f)
+    ya = y_all.buffer_address()
+    ra = residual.buffer_address()
+    wposta = post_weight_dense.buffer_address()
+    wprea = pre_weight.buffer_address()
+    oxa = out_x.buffer_address()
+    oha = out_h.buffer_address()
+    wpost_acc_args = tuple(ttnn.TensorAccessorArgs(post_weight_dense).get_compile_time_args())
+    wpre_acc_args = tuple(ttnn.TensorAccessorArgs(pre_weight).get_compile_time_args())
+    key = (
+        "reduce4_post_pre_rmsnorm_fp32_v1",
+        id(device) if _prepare else dev_mod.cache_device_id(device),
+        grid.x,
+        grid.y,
+        K,
+        dense_res_in,
+        dense_x_out,
+        has_scalar,
+        wpost_acc_args,
+        wpre_acc_args,
+        tuple(slices),
+    )
+    prog = None if _prepare else _PROGRAMS.get(key)
+    if prog is None:
+        crs = ttnn.CoreRangeSet([ttnn.CoreRange(c, c) for c in coords])
+        cbs = [
+            _cb(crs, 0, ttnn.bfloat16, BF_TILE, np_cnt),
+            _cb(crs, 1, ttnn.bfloat16, BF_TILE, np_cnt),
+            _cb(crs, 2, ttnn.float32, FP32_TILE, np_cnt),
+            _cb(crs, 3, ttnn.bfloat16, BF_TILE, np_cnt),
+            _cb(crs, 4, ttnn.bfloat16, BF_TILE, np_cnt),
+            _cb(crs, 5, ttnn.bfloat16, BF_TILE, np_cnt),
+            _cb(crs, 6, ttnn.bfloat16, BF_TILE, 1),
+            _cb(crs, 7, ttnn.float32, FP32_TILE, np_cnt),
+            _cb(crs, 8, ttnn.float32, FP32_TILE, 1),
+            _cb(crs, 9, ttnn.float32, FP32_TILE, 1),
+            _cb(crs, 10, ttnn.bfloat16, BF_TILE, np_cnt),
+            _cb(crs, 11, ttnn.bfloat16, BF_TILE, 1),
+            _cb(crs, 12, ttnn.float32, FP32_TILE, 1),
+            _cb(crs, 16, ttnn.float32, FP32_TILE, 1),
+            _cb(crs, 17, ttnn.bfloat16, BF_TILE, 1),
+            _cb(crs, 18, ttnn.bfloat16, BF_TILE, wscr_pages),
+        ]
+        ct_r = [kt, np_cnt, int(dense_res_in)]
+        ct_w = [kt, np_cnt, int(dense_x_out), *wpost_acc_args, *wpre_acc_args]
+        ct_c = [np_cnt, int(has_scalar)]
+        rd, wr, cp = ttnn.RuntimeArgs(), ttnn.RuntimeArgs(), ttnn.RuntimeArgs()
+        for c, (t0, cnt) in zip(coords, slices):
+            rd[c.x][c.y] = [ya, ra, t0]
+            wr[c.x][c.y] = [ya, wposta, oxa, oha, wprea, t0, cnt]
+            cp[c.x][c.y] = [t0 >> 5, post_eps_b, inv_k_b, pre_eps_b, sc_b]
+
+        ccfg = ttnn.ComputeConfigDescriptor(
+            math_fidelity=ttnn.MathFidelity.HiFi4,
+            math_approx_mode=False,
+            fp32_dest_acc_en=True,
+            dst_full_sync_en=False,
+        )
+        unpack = [ttnn.UnpackToDestMode.Default] * 64
+        unpack[2] = ttnn.UnpackToDestMode.UnpackToDestFp32
+        unpack[9] = ttnn.UnpackToDestMode.UnpackToDestFp32
+        unpack[12] = ttnn.UnpackToDestMode.UnpackToDestFp32
+        ccfg.unpack_to_dest_mode = unpack
+
+        prog = ttnn.ProgramDescriptor(
+            kernels=[
+                ttnn.KernelDescriptor(
+                    kernel_source=_tp4_source("reduce4_post_pre_fp32_reader.cpp", _prepare),
+                    source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+                    core_ranges=crs,
+                    compile_time_args=ct_r,
+                    runtime_args=rd,
+                    config=ttnn.ReaderConfigDescriptor(),
+                ),
+                ttnn.KernelDescriptor(
+                    kernel_source=_tp4_source("reduce4_post_pre_fp32_writer.cpp", _prepare),
+                    source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+                    core_ranges=crs,
+                    compile_time_args=ct_w,
+                    runtime_args=wr,
+                    config=ttnn.WriterConfigDescriptor(),
+                ),
+                ttnn.KernelDescriptor(
+                    kernel_source=_tp4_source("reduce4_post_pre_fp32_compute.cpp", _prepare),
+                    source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
+                    core_ranges=crs,
+                    compile_time_args=ct_c,
+                    runtime_args=cp,
+                    config=ccfg,
+                ),
+            ],
+            semaphores=[],
+            cbs=cbs,
+        )
+        if not _prepare:
+            _PROGRAMS[key] = prog
+    else:
+        rd = prog.kernels[0].runtime_args
+        wr = prog.kernels[1].runtime_args
+        cp = prog.kernels[2].runtime_args
+        for c in coords:
+            rd[c.x][c.y][0] = ya
+            rd[c.x][c.y][1] = ra
+            wr[c.x][c.y][0] = ya
+            wr[c.x][c.y][1] = wposta
+            wr[c.x][c.y][2] = oxa
+            wr[c.x][c.y][3] = oha
+            wr[c.x][c.y][4] = wprea
+            cp[c.x][c.y][1] = post_eps_b
+            cp[c.x][c.y][2] = inv_k_b
+            cp[c.x][c.y][3] = pre_eps_b
+            cp[c.x][c.y][4] = sc_b
+
+    launch([y_all, residual, post_weight_dense, pre_weight, out_x, out_h], prog)
+    return out_x, out_h

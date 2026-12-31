@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.1 (2027-01-01)
+
+### Added
+
+- `fast_rmsnorm.reduce4_post_pre_rmsnorm_fp32` adds up four ranks' partial rows, applies the post-norm, the float32
+  residual and an optional layer scalar, and returns the next pre-norm, in one program. `pack_dense_norm_weight` packs its
+  post-norm weight.
+
 ## 0.6.0 (2026-12-31)
 
 ### Changed
