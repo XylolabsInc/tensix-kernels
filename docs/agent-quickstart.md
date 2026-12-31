@@ -33,10 +33,10 @@ The host tests need no card. Everything that imports `ttnn` opens a chip or the 
 
 ## Steps
 
-The kernels need TT-NN `ttnn==0.83.0` (tt-metal v0.83.0), SFPI 7.96.0 and, without a card, ttsim v1.16.0. Prerequisites:
+The kernels need TT-NN `ttnn==0.85.0` (tt-metal v0.85.0), SFPI 8.6.0 and, without a card, ttsim v1.16.0. Prerequisites:
 
 ```sh
-uname -sm                     # Linux x86_64 (ttnn 0.83.0 ships no other wheels)
+uname -sm                     # Linux x86_64 (ttnn 0.85.0 ships no other wheels)
 ldd --version | head -1       # glibc 2.34 or newer
 uv --version                  # uv 0.9.8 (tested); the host-only steps need it
 python3.12 --version          # Python 3.12.x
@@ -45,10 +45,10 @@ cat /sys/module/tenstorrent/version                           # needs the device
 cat '/sys/class/tenstorrent/tenstorrent!0/tt_fw_bundle_ver'   # needs the device: firmware bundle, e.g. 19.15.0.0
 ```
 
-Install a host-only environment from the v0.5.3 tag. It has no ttnn and opens no device:
+Install a host-only environment from the v0.6.0 tag. It has no ttnn and opens no device:
 
 ```sh
-git clone --branch v0.5.3 --depth 1 https://github.com/XylolabsInc/tensix-kernels.git && cd tensix-kernels
+git clone --branch v0.6.0 --depth 1 https://github.com/XylolabsInc/tensix-kernels.git && cd tensix-kernels
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
 uv pip install --python .venv/bin/python pytest==9.2.0 numpy==2.5.5
@@ -64,16 +64,16 @@ Smoke test without a device: the host guard tests import every package against a
 Needs the device (or ttsim). These steps install and import ttnn:
 
 ```sh
-./scripts/install.sh            # .venv: Python 3.12, torch 2.15.0 (CPU), ttnn 0.83.0, pytest, SFPI 7.96.0
+./scripts/install.sh            # .venv: Python 3.12, torch 2.15.0 (CPU), ttnn 0.85.0, pytest, SFPI 8.6.0
 source .venv/bin/activate
-python -c "import importlib.metadata as m; print(m.version('ttnn'))"   # 0.83.0
+python -c "import importlib.metadata as m; print(m.version('ttnn'))"   # 0.85.0
 python -s dense_reader/tests/test_dense_reader.py
 ```
 
 Without a card, use Blackhole ttsim:
 
 ```sh
-PIP_EXTRA_INDEX_URL=https://download.pytorch.org/whl/cpu ./scripts/install.sh --ttsim    # .ttsim/: venv, ttnn 0.83.0, torch 2.15.0 (CPU), ttsim v1.16.0, SFPI 7.96.0, env.sh
+PIP_EXTRA_INDEX_URL=https://download.pytorch.org/whl/cpu ./scripts/install.sh --ttsim    # .ttsim/: venv, ttnn 0.85.0, torch 2.15.0 (CPU), ttsim v1.16.0, SFPI 8.6.0, env.sh
 source .ttsim/env.sh
 python -s dense_reader/tests/test_dense_reader.py
 ```
@@ -85,7 +85,7 @@ Common failures:
 - `ImportError: libatomic.so.1` from `import ttnn`, or `libmpc.so.3: cannot open shared object file` when a kernel compiles → `sudo apt install libatomic1 libmpc3` (Debian and Ubuntu).
 - `AttributeError: module 'torch._C' has no attribute '_dlpack_exchange_api'` → another torch is on `LD_LIBRARY_PATH` or `PYTHONPATH`; `unset LD_LIBRARY_PATH PYTHONPATH`.
 - `OSError: [Errno 39] Directory not empty: '.../bfp8_cache.old'` → `TMPDIR` is on NFS; point it at a local disk.
-- `install.sh: ttnn 0.83.0 ships wheels for Linux x86_64 only.` → install on a Linux x86_64 host.
+- `install.sh: ttnn 0.85.0 ships wheels for Linux x86_64 only.` → install on a Linux x86_64 host.
 - `Missing python3.12 (or install uv).` → install uv or Python 3.12.
 - `run_checks.sh: failed: ...` → rerun each named check alone (`python -s <package>/tests/test_<name>.py`) for its full output.
 

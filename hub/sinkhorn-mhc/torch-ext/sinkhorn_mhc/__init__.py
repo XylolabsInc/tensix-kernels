@@ -3,7 +3,7 @@
 """sinkhorn_mhc: Zero-semaphore 4-stream Sinkhorn-Knopp mHC kernels for Tenstorrent Tensix devices.
 
 Wraps `strata.bh_sinkhorn_mhc` and mHC helpers in `strata.bh_fast_aux` from tensix-kernels.
-ttnn (0.83.0) is imported lazily on the first device call.
+ttnn (0.85.0) is imported lazily on the first device call.
 """
 
 __all__ = [

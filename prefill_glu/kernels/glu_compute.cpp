@@ -12,9 +12,8 @@
 // reloading them into dest (UnpackToDestFp32 on c_24) before its own K tiles, as the stock factory configures it.
 // - MODE 0 (exact) and 2 (raw): the last block packs g and u to bf16 (c_16) as the stock matmul packs its output.
 //   Exact then copies each (g, u) tile pair back into dest and computes h with the SFPU functions the stock ops run on
-//   bf16 tensors, at their 16-bit-dest parameters (each step rounds to bf16 where the stock op rounds): silu then the
-//   binary multiply (ttnn.mul with a SILU pre-activation), gelu (accurate) then the multiply, or the tanh gelu then
-//   the multiply; h into c_17. Raw leaves g and u to the writer.
+//   bf16 tensors, at their 16-bit-dest parameters: SiLU GLU on Blackhole, SiLU then multiply on Wormhole,
+//   or either GELU form followed by multiply. The result goes into c_17. Raw leaves g and u to the writer.
 // - MODE 1 (fp32): no reload; every K block's partials accumulate in c_24, the sums are unpacked to dest in float32,
 //   act and the multiply run at float32, and h is rounded to bf16 once, at the pack into c_17.
 
@@ -28,6 +27,9 @@
 #include "api/compute/reconfig_data_format.h"
 #include "api/compute/eltwise_binary_sfpu.h"
 #include "api/compute/eltwise_unary/gelu.h"
+#ifdef ARCH_BLACKHOLE
+#include "api/compute/silu_glu.h"
+#endif
 
 constexpr uint32_t cb_x = 0, cb_w = 1, cb_gu = 16, cb_h = 17, cb_part = 24;
 
@@ -35,8 +37,16 @@ constexpr uint32_t cb_x = 0, cb_w = 1, cb_gu = 16, cb_h = 17, cb_part = 24;
 template <uint32_t ACT, bool FP>
 inline void glu_pair() {
     if constexpr (ACT == 0) {
+#if defined(ARCH_BLACKHOLE)
+        // Stock ttnn.mul fuses this SiLU pre-activation on Blackhole in TT-NN 0.85.
+        silu_glu_tile_init();
+        MATH((SFPU_BINARY_CALL(
+            DST_SYNC_MODE, DST_ACCUM_MODE, calculate_silu_glu, (FP, 8 /* ITERATIONS */), 0, 1, 0, VectorMode::RC)));
+        return;
+#else
         silu_tile_init();
         silu_tile<FP>(0);
+#endif
     } else if constexpr (ACT == 1) {
         gelu_tile_init<false, FP>();
         gelu_tile<false, FP>(0);

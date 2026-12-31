@@ -7,7 +7,7 @@ Wraps the `gated_delta` package of tensix-kernels: chunked prefill (`gated_delta
 `prefill_gates`), speculative slot commit (`commit`), chunked Mamba-2 scan (`mamba2_scan`), and
 `Mamba2Mixer`.
 
-ttnn (0.83.0) is imported at the first call. The device kernels (`_tensix_kernels/gated_delta/kernels/`) are compiled
+ttnn (0.85.0) is imported at the first call. The device kernels (`_tensix_kernels/gated_delta/kernels/`) are compiled
 by tt-metal's JIT at their first call.
 """
 

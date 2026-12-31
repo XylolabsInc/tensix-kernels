@@ -4,13 +4,27 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tensix-kernels"
-version = "0.5.3"
+version = "0.6.0"
 description = "TT-NN kernel launchers and sources for model inference on Tenstorrent devices"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{name = "Jiyong Youn (hletrd), Xylolabs Inc."}]
+
+[project.optional-dependencies]
+ttnn = [
+  "ttnn==0.85.0; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "torch==2.15.0; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
 
 [tool.hatch.build.targets.wheel]
 packages = [

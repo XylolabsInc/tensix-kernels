@@ -7,11 +7,11 @@ The setup and checks below run on ttsim, Tenstorrent's simulator, on Linux x86_6
 | Step | Version |
 |---|---|
 | Python venv | Python 3.12.3 (`python3 -m venv`) |
-| `ttnn` | 0.83.0, the PyPI wheel |
+| `ttnn` | 0.85.0, the PyPI wheel |
 | `torch` | 2.15.0, the PyPI wheel |
 | Simulator | ttsim v1.16.0 (`libttsim_bh.so` from tenstorrent/ttsim's GitHub release) |
-| Soc descriptor | tt-metal v0.83.0's `tt_metal/soc_descriptors/blackhole_140_arch.yaml`, beside the simulator library |
-| SFPI | 7.96.0 (`sfpi_7.96.0_x86_64_debian.txz` from tenstorrent/sfpi's GitHub release) |
+| Soc descriptor | tt-metal v0.85.0's `tt_metal/soc_descriptors/blackhole_140_arch.yaml`, beside the simulator library |
+| SFPI | 8.6.0 (`sfpi_8.6.0_x86_64_debian.txz` from tenstorrent/sfpi's GitHub release) |
 
 ## 1. Install
 
@@ -22,21 +22,21 @@ scripts/setup_ttsim.sh DIR        # PYTHON=python3.12 and TTSIM_VERSION=v1.16.0 
 `PYTHON` must be a Python 3.12 whose `venv` module works (on Debian and Ubuntu, the `python3.12-venv` package). A
 uv-managed CPython 3.12 first on `PATH` fails in `ensurepip`; then give `PYTHON=/usr/bin/python3.12`.
 
-`DIR` gets a venv with `ttnn==0.83.0` and `torch==2.15.0` from PyPI, ttsim and the soc descriptor in `DIR/sim`, SFPI
-7.96.0 unpacked into the venv's `ttnn/runtime`, and `DIR/env.sh`. By hand:
+`DIR` gets a venv with `ttnn==0.85.0` and `torch==2.15.0` from PyPI, ttsim and the soc descriptor in `DIR/sim`, SFPI
+8.6.0 unpacked into the venv's `ttnn/runtime`, and `DIR/env.sh`. By hand:
 
 ```
 python3.12 -m venv DIR/venv
-DIR/venv/bin/python -m pip install ttnn==0.83.0 torch==2.15.0
+DIR/venv/bin/python -m pip install ttnn==0.85.0 torch==2.15.0
 mkdir -p DIR/sim
 curl -L -o DIR/sim/libttsim_bh.so https://github.com/tenstorrent/ttsim/releases/download/v1.16.0/libttsim_bh.so
-curl -L -o DIR/sim/soc_descriptor.yaml https://raw.githubusercontent.com/tenstorrent/tt-metal/v0.83.0/tt_metal/soc_descriptors/blackhole_140_arch.yaml
-curl -L -o DIR/sim/sfpi_7.96.0_x86_64_debian.txz https://github.com/tenstorrent/sfpi/releases/download/7.96.0/sfpi_7.96.0_x86_64_debian.txz
-echo 'e66f4452a3cb50ed1477e690e5af1e2dbdc06894c2472e11dc91c8038a9d1d9e  DIR/sim/sfpi_7.96.0_x86_64_debian.txz' | sha256sum -c -
-tar -xJf DIR/sim/sfpi_7.96.0_x86_64_debian.txz -C DIR/venv/lib/python3.12/site-packages/ttnn/runtime
+curl -L -o DIR/sim/soc_descriptor.yaml https://raw.githubusercontent.com/tenstorrent/tt-metal/v0.85.0/tt_metal/soc_descriptors/blackhole_140_arch.yaml
+curl -L -o DIR/sim/sfpi_8.6.0_x86_64_debian.txz https://github.com/tenstorrent/sfpi/releases/download/8.6.0/sfpi_8.6.0_x86_64_debian.txz
+echo 'f5aa33087bab1d27005f15f41b3e3e135ad7d56a17b1f2d2459eff6338d63ec1  DIR/sim/sfpi_8.6.0_x86_64_debian.txz' | sha256sum -c -
+tar -xJf DIR/sim/sfpi_8.6.0_x86_64_debian.txz -C DIR/venv/lib/python3.12/site-packages/ttnn/runtime
 ```
 
-For tt-metal older than v0.83, `soc_descriptor.yaml` must sit beside the simulator library.
+For ttsim, `soc_descriptor.yaml` must sit beside the simulator library.
 
 ## 2. Environment
 

@@ -7,7 +7,7 @@ Wraps the `ple` package of tensix-kernels: symmetric INT2-b32 packing and gather
 `ple_gather_int2`), fused PLE gate and dilated-conv ring decode (`ple_gate_fused`, `ple_conv_ring_add_fused`), and
 device-side token-ring advance (`history`, `advance`).
 
-ttnn (0.83.0) is imported at the first call. The device kernels (`_tensix_kernels/ple/kernels/`) are compiled by
+ttnn (0.85.0) is imported at the first call. The device kernels (`_tensix_kernels/ple/kernels/`) are compiled by
 tt-metal's JIT at their first call.
 """
 

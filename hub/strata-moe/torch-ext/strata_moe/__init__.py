@@ -3,7 +3,7 @@
 """strata_moe: Zero-semaphore mixed-precision Strata MoE decode, prefill, and group router for Tensix.
 
 Wraps `strata.strata_format`, `strata.strata_moe`, `strata.strata_moe_prefill`, and `strata.bh_group_router`
-from tensix-kernels. ttnn (0.83.0) is imported lazily on the first device call; CPU format helpers run without ttnn.
+from tensix-kernels. ttnn (0.85.0) is imported lazily on the first device call; CPU format helpers run without ttnn.
 """
 
 __all__ = [

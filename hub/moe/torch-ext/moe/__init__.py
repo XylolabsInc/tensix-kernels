@@ -10,7 +10,7 @@ or for a longer chunk (`moe_grouped`, each chosen expert read once for all the r
 never read back to the host.
 
 The functions take and return torch tensors and convert to and from ttnn tensors on the device inside; ttnn tensors
-given as x and logits are used as they are, and a ttnn tensor is returned. ttnn (0.83.0) is imported at the first call.
+given as x and logits are used as they are, and a ttnn tensor is returned. ttnn (0.85.0) is imported at the first call.
 The device kernels (`_tensix_kernels/moe/kernels/`) are compiled by tt-metal's JIT at their first call.
 """
 

@@ -18,14 +18,14 @@ optional attention sinks for Tenstorrent Tensix devices, from the `attention` pa
 - Linux x86_64, Python 3.10 or 3.12, and torch.
 - A Tenstorrent Blackhole card, or the Blackhole library (`libttsim_bh.so`) of
   [ttsim](https://github.com/tenstorrent/ttsim) v1.16.0.
-- SFPI 7.96.0 in ttnn's `runtime` directory, installed as
+- SFPI 8.6.0 in ttnn's `runtime` directory, installed as
   [RUNNING.md](https://github.com/XylolabsInc/tensix-kernels/blob/main/RUNNING.md) describes.
 - `head_dim` a multiple of 32.
 
 ## Usage
 
 ```
-pip install kernels ttnn==0.83.0
+pip install kernels ttnn==0.85.0
 ```
 
 ```python

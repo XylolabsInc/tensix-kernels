@@ -7,7 +7,7 @@ top-k (`prepare_fast_head` / `FastLMHead`) for `bfloat4_b`, `bfloat8_b` and `bfl
 an exact bf16 or float32 rescore and deterministic tie-breaking pick (lowest token id on ties, NaN largest).
 
 The functions take and return torch tensors and convert to and from ttnn tensors on the device inside; a ttnn tensor
-given as x is used as it is. ttnn (0.83.0) is imported at the first call. The device kernels
+given as x is used as it is. ttnn (0.85.0) is imported at the first call. The device kernels
 (`_tensix_kernels/*/kernels/`) are compiled by tt-metal's JIT at their first call.
 """
 

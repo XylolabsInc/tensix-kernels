@@ -49,13 +49,10 @@ struct Ring {
         req = 0;
         return base + (issued % nslot) * slot_bytes;
     }
-    void read(uint64_t src, uint32_t dst, uint32_t bytes) {
-        if constexpr (NOCS == 2) {
-            const uint8_t noc = (req & 1) ? 1 - noc_index : noc_index;
-            noc_async_read(src, dst, bytes, noc);
-        } else {
-            noc_async_read(src, dst, bytes);
-        }
+    // The address is made for the NoC that carries the request: each NoC has its own port of a DRAM channel.
+    void read(uint32_t bank, uint32_t src, uint32_t dst, uint32_t bytes) {
+        const uint8_t noc = NOCS == 2 && (req & 1) ? 1 - noc_index : noc_index;
+        noc_async_read(get_noc_addr_from_bank_id<true>(bank, src, noc), dst, bytes, noc);
         ++req;
     }
     void end() {
@@ -240,10 +237,7 @@ void kernel_main() {
                 for (uint32_t kc = 0; kc < KT; kc += KW) {
                     const uint32_t dst = ring.begin();
                     for (uint32_t k = 0; k < KW; ++k) {
-                        ring.read(
-                            get_noc_addr_from_bank_id<true>(b, gu_addr + goff + ((kc + k) * gcnt + gc) * TB),
-                            dst + k * w * TB,
-                            w * TB);
+                        ring.read(b, gu_addr + goff + ((kc + k) * gcnt + gc) * TB, dst + k * w * TB, w * TB);
                     }
                     ring.end();
                 }
@@ -265,8 +259,7 @@ void kernel_main() {
                     const uint32_t dst = ring.begin();
                     for (uint32_t t = 0; t < n; ++t) {
                         const uint32_t row = part.p0 + kk + t;
-                        ring.read(
-                            get_noc_addr_from_bank_id<true>(b, sbase + (row * jc + c) * TB), dst + t * w * TB, w * TB);
+                        ring.read(b, sbase + (row * jc + c) * TB, dst + t * w * TB, w * TB);
                     }
                     ring.end();
                 }

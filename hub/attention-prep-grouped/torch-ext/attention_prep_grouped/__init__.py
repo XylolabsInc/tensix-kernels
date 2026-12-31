@@ -11,7 +11,7 @@ Wraps the `attention` package of tensix-kernels:
 - `pack_sinks` and `paged_sdpa_sink_decode`: single-dispatch paged GQA decode SDPA with optional per-head sinks and
   sliding-window masking.
 
-ttnn (0.83.0) is imported at the first call. The device kernels (`_tensix_kernels/attention/kernels/`) are compiled
+ttnn (0.85.0) is imported at the first call. The device kernels (`_tensix_kernels/attention/kernels/`) are compiled
 by tt-metal's JIT at their first call.
 """
 

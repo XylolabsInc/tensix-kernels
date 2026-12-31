@@ -25,7 +25,7 @@ Full module details, per-test options, and shape/L1 limits live in [docs/gated-d
 
 ## Requirements
 
-Requires `ttnn==0.83.0`, PyTorch, SFPI 7.96.0, and either Tenstorrent hardware or `ttsim` v1.16.0; see [RUNNING.md](../RUNNING.md) for setup (`scripts/setup_ttsim.sh`). `check_pconv.py`, `check_pgates.py`, and `check.py --native` additionally need a `tt-metal` checkout via `TT_METAL_MODELS` or `PYTHONPATH`.
+Requires `ttnn==0.85.0`, PyTorch, SFPI 8.6.0, and either Tenstorrent hardware or `ttsim` v1.16.0; see [RUNNING.md](../RUNNING.md) for setup (`scripts/setup_ttsim.sh`). `check_pconv.py`, `check_pgates.py`, and `check.py --native` additionally need a `tt-metal` checkout via `TT_METAL_MODELS` or `PYTHONPATH`.
 
 ## Tests and examples
 

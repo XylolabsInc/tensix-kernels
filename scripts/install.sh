@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
-# Set up a Python 3.12 environment with torch, ttnn 0.83.0, pytest, SFPI 7.96.0, and optional Blackhole ttsim.
+# Set up a Python 3.12 environment with torch, ttnn 0.85.0, pytest, SFPI 8.6.0, and optional Blackhole ttsim.
 set -euo pipefail
 
 HERE=$(cd -- "$(dirname -- "$0")/.." && pwd)
 VENV="${VENV:-$HERE/.venv}"
 TTSIM=0
 TTSIM_DIR="${TTSIM_DIR:-$HERE/.ttsim}"
-SFPI_VERSION=7.96.0
-SFPI_SHA256=e66f4452a3cb50ed1477e690e5af1e2dbdc06894c2472e11dc91c8038a9d1d9e
+SFPI_VERSION=8.6.0
+SFPI_SHA256=f5aa33087bab1d27005f15f41b3e3e135ad7d56a17b1f2d2459eff6338d63ec1
 
 usage() {
     cat <<EOF
@@ -34,7 +34,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ "$(uname -s)-$(uname -m)" != "Linux-x86_64" ]]; then
-    echo "install.sh: ttnn 0.83.0 ships wheels for Linux x86_64 only." >&2
+    echo "install.sh: ttnn 0.85.0 ships wheels for Linux x86_64 only." >&2
     exit 1
 fi
 
@@ -48,12 +48,12 @@ fi
 if command -v uv >/dev/null 2>&1; then
     [[ -x "$VENV/bin/python" ]] || uv venv --python 3.12 "$VENV"
     uv pip install --python "$VENV/bin/python" torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
-    uv pip install --python "$VENV/bin/python" ttnn==0.83.0 pytest
+    uv pip install --python "$VENV/bin/python" ttnn==0.85.0 pytest
 else
     command -v python3.12 >/dev/null 2>&1 || { echo "Missing python3.12 (or install uv)." >&2; exit 1; }
     [[ -x "$VENV/bin/python" ]] || python3.12 -m venv "$VENV"
     "$VENV/bin/python" -m pip install --quiet torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
-    "$VENV/bin/python" -m pip install --quiet ttnn==0.83.0 pytest
+    "$VENV/bin/python" -m pip install --quiet ttnn==0.85.0 pytest
 fi
 
 TTNN=$("$VENV/bin/python" -c 'import importlib.util, os; print(os.path.dirname(importlib.util.find_spec("ttnn").origin))')
@@ -69,6 +69,7 @@ if ! grep -Fxq "Version: $SFPI_VERSION" "$RT/sfpi/README.md" 2>/dev/null; then
     TXZ="sfpi_${SFPI_VERSION}_x86_64_debian.txz"
     curl -fsSL -o "$TMP_DL/$TXZ" "https://github.com/tenstorrent/sfpi/releases/download/$SFPI_VERSION/$TXZ"
     echo "$SFPI_SHA256  $TMP_DL/$TXZ" | sha256sum -c --quiet
+    mkdir -p "$RT"
     tar -xJf "$TMP_DL/$TXZ" -C "$RT"
 fi
 

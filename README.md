@@ -29,12 +29,11 @@ Set up https://github.com/XylolabsInc/tensix-kernels by following its docs/agent
 
 ## Slowstart for humans
 
-These steps are for Ubuntu 24.04 on x86-64 and need no card. They install TT-NN with Tenstorrent's Blackhole simulator and run one kernel test on it. tt-metal, Tenstorrent's low-level library, compiles the kernels when they are first called. `PIP_EXTRA_INDEX_URL` picks the small CPU build of PyTorch:
+These steps are for Ubuntu 24.04 on x86-64 and need no card. They install TT-NN 0.85.0 with Tenstorrent's Blackhole simulator and run one kernel test on it. tt-metal, Tenstorrent's low-level library, compiles the kernels when they are first called. `PIP_EXTRA_INDEX_URL` picks the small CPU build of PyTorch:
 
 ```sh
 sudo apt update && sudo apt install -y curl git python3.12 python3.12-venv libatomic1 libmpc3 xz-utils
-git clone --branch v0.5.3 --depth 1 https://github.com/XylolabsInc/tensix-kernels.git
-cd tensix-kernels
+cd port/kernels
 PIP_EXTRA_INDEX_URL=https://download.pytorch.org/whl/cpu ./scripts/install.sh --ttsim
 source .ttsim/env.sh
 python -s dense_reader/tests/test_dense_reader.py

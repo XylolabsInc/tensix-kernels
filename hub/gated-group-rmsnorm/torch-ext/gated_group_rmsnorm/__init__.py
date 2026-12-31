@@ -7,7 +7,7 @@ Computes `rms_norm_g(y * silu(z), eps) * weight` on one row (`[1, 1, 1, K]`, spl
 FP32 rsqrt, and single BF16 rounding.
 
 The functions take and return torch tensors and convert to and from ttnn tensors on the device inside; ttnn tensors
-given as y, z, weight are used as they are and a ttnn tensor is returned. ttnn (0.83.0) is imported at the first call.
+given as y, z, weight are used as they are and a ttnn tensor is returned. ttnn (0.85.0) is imported at the first call.
 The device kernels (`_tensix_kernels/dense_reader/kernels/`) are compiled by tt-metal's JIT at their first call.
 """
 

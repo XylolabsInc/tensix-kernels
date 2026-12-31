@@ -22,6 +22,6 @@ outputs use interleaved L1. An ordinary BF16 ROW_MAJOR weight has shape `[1, 1, 
 Use `tp4_dense_decode_l1_bytes` for the fused norm's per-worker footprint and allocator margin
 when planning a launch. Every dense tile group needs a worker.
 
-With TT-NN 0.83.0 and the Blackhole simulator environment from [RUNNING.md](../RUNNING.md),
+With TT-NN 0.85.0 and the Blackhole simulator environment from [RUNNING.md](../RUNNING.md),
 run `pytest -s dense_reader/tests/test_tp4_dense_norm.py`. The test compares complete BF16
 words to constant-vector references and checks the padded rows against +0.

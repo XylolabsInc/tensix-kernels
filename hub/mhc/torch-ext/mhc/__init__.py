@@ -6,7 +6,7 @@ Wraps the `mhc` package of tensix-kernels: Sinkhorn-projected stream mixing (`mh
 down/up stream residual merge (`pack_w_down_splitk`, `pack_w_up_grouped`, `mhc_down_mid`, `mhc_up_combine`,
 `mhc_down_up`), and single-dispatch `mhc_mega_op` with compact gamma packing and optional fused MoE routing.
 
-ttnn (0.83.0) is imported at the first call. The device kernels (`_tensix_kernels/mhc/kernels/`) are compiled by
+ttnn (0.85.0) is imported at the first call. The device kernels (`_tensix_kernels/mhc/kernels/`) are compiled by
 tt-metal's JIT at their first call.
 """
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0 (2026-12-31)
+
+### Changed
+
+- TT-NN 0.85.0 and SFPI 8.6.0.
+- On Blackhole, the prompt GLU computes SiLU times the gate in one SFPU call, as `ttnn.mul` does in TT-NN 0.85.0.
+
+### Fixed
+
+- The grouped MoE reader makes each read address for the NoC that carries the request.
+
 ## 0.5.3 (2026-12-30)
 
 ### Added

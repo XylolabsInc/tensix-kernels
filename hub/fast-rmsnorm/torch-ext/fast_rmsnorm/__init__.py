@@ -7,7 +7,7 @@ FP32 sum-of-squares reduction, optional BF16 gamma weight, optional BF16 or FP32
 and BF16 or FP32 output.
 
 The functions take and return torch tensors and convert to and from ttnn tensors on the device inside; a ttnn tensor
-given as x is used as it is and a ttnn tensor is returned. ttnn (0.83.0) is imported at the first call. The device
+given as x is used as it is and a ttnn tensor is returned. ttnn (0.85.0) is imported at the first call. The device
 kernels (`_tensix_kernels/dense_reader/kernels/`) are compiled by tt-metal's JIT at their first call.
 """
 

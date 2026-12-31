@@ -3,7 +3,7 @@
 """gdn_gates_sfpu: Zero-semaphore GDN/KDA recurrence, MLA pack, router, RAR-v2, and PLE-160 kernels for Tensix.
 
 Wraps `strata.bh_fast_aux`, `strata.bh_kda_fast`, and `strata.ple_gather_160` from tensix-kernels.
-ttnn (0.83.0) is imported lazily on the first device call; host packing helpers run without ttnn.
+ttnn (0.85.0) is imported lazily on the first device call; host packing helpers run without ttnn.
 """
 
 __all__ = [
