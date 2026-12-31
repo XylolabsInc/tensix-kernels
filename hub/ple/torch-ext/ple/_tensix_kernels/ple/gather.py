@@ -6,6 +6,10 @@ Each 128-element embedding row splits into four 32-element blocks quantized to s
 ``{-1.5, -0.5, +0.5, +1.5} * scale`` (16 little-endian 2-bit codes per ``uint32`` word = 32 B, plus 4 BF16 scales =
 8 B, 40 B/row). Sixteen rows pack into one 640 B page (``[ceil(total_rows / 16), 160]`` ``uint32`` ``ROW_MAJOR``).
 
+``PleTable(bits=4)`` holds the table in BFP4 instead: 128 codes of 4 bits (sign and 3-bit mantissa, little-endian) and 8
+shared exponents, one per 16 values, 72 B a row and 8 rows a 576 B page. It gives back the exact values of a table that is
+already on that grid, such as the one in a BFP4 export.
+
 Storage uses standard TT-NN tensors only (zero raw device addresses):
   - Single-tensor mode (``sharded_rows == 0``): all pages in interleaved DRAM ``dram_pages``.
   - Two-tensor mode (``sharded_rows > 0``): rows ``[0, sharded_rows)`` in a single-bank ``HEIGHT_SHARDED`` DRAM
@@ -32,14 +36,18 @@ WORDS_PER_ROW = 8
 ROWS_PER_PAGE = 16
 PAGE_WORDS = ROWS_PER_PAGE * (WORDS_PER_ROW + 2)  # 160 int32 = 640 B
 PAGE_BYTES = PAGE_WORDS * 4
+ROWS_PER_PAGE_BFP4 = 8
+PAGE_WORDS_BFP4 = ROWS_PER_PAGE_BFP4 * (16 + 2)  # 144 int32 = 576 B
+# bits -> rows, words of a page
+GEOMETRY = {2: (ROWS_PER_PAGE, PAGE_WORDS), 4: (ROWS_PER_PAGE_BFP4, PAGE_WORDS_BFP4)}
 OUT_DIM = HEADS * ROW_DIM  # 2048
 OUT_ROW_BYTES = OUT_DIM * 2  # 4096 B
 
 _PROGRAMS = {}
 
 
-def _source(name):
-    return src.load(KERNELS, name)
+def _source(name, defines=()):
+    return src.load(KERNELS, name, defines=defines)
 
 
 def _signed64(u):
@@ -119,6 +127,49 @@ def pack_ple_int2_pages(packed_i32, scales_bf16):
         pad = torch.zeros((padded - n, 10), dtype=torch.int32, device=rows.device)
         rows = torch.cat([rows, pad], dim=0)
     return rows.reshape(num_pages, PAGE_WORDS).contiguous()
+
+
+def pack_ple_bfp4_pages(w_bf16):
+    """Round a ``[N, 128]`` table to BFP4 (blocks of 16 values along a row, as TT-NN's packer does) and pack it into 576 B
+    pages ``[ceil(N / 8), 144]`` ``int32``. A table already on that grid is stored exactly."""
+    if w_bf16.ndim != 2 or w_bf16.shape[1] != ROW_DIM:
+        raise ValueError(f"w_bf16 must have shape [N, {ROW_DIM}], got {tuple(w_bf16.shape)}")
+    n = w_bf16.shape[0]
+    pages = -(-n // ROWS_PER_PAGE_BFP4)
+    bits = (
+        w_bf16.to(torch.bfloat16).contiguous().view(torch.int16).to(torch.int32).reshape(n, 8, 16)
+        & 0xFFFF
+    )
+    exp = (bits >> 7) & 0xFF
+    shared = exp.amax(dim=-1, keepdim=True)
+    # An 8-bit significand to 3 bits after alignment: round to nearest, ties to even, clamp at 7
+    shift = (5 + shared - exp).clamp(max=20)
+    mant = torch.where(exp > 0, (bits & 0x7F) | 0x80, 0)
+    m = mant >> shift
+    rest, tie = mant - (m << shift), torch.ones_like(shift) << (shift - 1)
+    m = (m + ((rest > tie) | ((rest == tie) & (m % 2 == 1))).to(torch.int32)).clamp(max=7)
+    code = torch.where(m > 0, m | ((bits >> 12) & 8), 0).to(torch.uint8).reshape(n, 64, 2)
+    row = torch.cat(
+        (code[..., 0] | (code[..., 1] << 4), shared.to(torch.uint8).reshape(n, 8)),
+        dim=1,
+    )
+    out = torch.zeros(pages * ROWS_PER_PAGE_BFP4, 72, dtype=torch.uint8)
+    out[:n] = row
+    return out.view(torch.int32).reshape(pages, PAGE_WORDS_BFP4)
+
+
+def unpack_ple_bfp4_pages(pages_i32, total_rows):
+    """Inverse of ``pack_ple_bfp4_pages``: the first ``total_rows`` rows as ``[total_rows, 128]`` ``bfloat16``."""
+    row = pages_i32.contiguous().view(torch.uint8).reshape(-1, 72)[:total_rows]
+    code = (
+        torch.stack((row[:, :64] & 15, row[:, :64] >> 4), dim=-1)
+        .reshape(-1, 8, 16)
+        .to(torch.float32)
+    )
+    sign, m = 1 - 2 * (code >= 8).to(torch.float32), code % 8
+    exp = row[:, 64:].to(torch.int32).unsqueeze(-1)
+    v = torch.ldexp(m, exp - 129)
+    return torch.where(v.abs() < 2.0**-126, 0.0, sign * v).reshape(-1, ROW_DIM).to(torch.bfloat16)
 
 
 def ngram_row_ids(
@@ -245,7 +296,8 @@ def _is_single_bank_height_sharded_dram(t):
 
 
 class PleTable:
-    """Generic TT-NN holder for an INT2-b32 PLE embedding table (single-tensor or two-tensor bank-separated)."""
+    """Generic TT-NN holder for a PLE embedding table (single-tensor or two-tensor bank-separated): INT2-b32 pages, or
+    with ``bits=4`` the pages of ``pack_ple_bfp4_pages``."""
 
     def __init__(
         self,
@@ -258,12 +310,16 @@ class PleTable:
         sharded_bank_id=0,
         meta=None,
         eos_token_id=0,
+        bits=2,
     ):
+        if bits not in GEOMETRY:
+            raise ValueError(f"bits must be 2 or 4, got {bits}")
+        rows_per_page, page_words = GEOMETRY[bits]
         if total_rows <= 0:
             raise ValueError(f"total_rows must be > 0, got {total_rows}")
-        if sharded_rows < 0 or sharded_rows % ROWS_PER_PAGE != 0 or sharded_rows > total_rows:
+        if sharded_rows < 0 or sharded_rows % rows_per_page != 0 or sharded_rows > total_rows:
             raise ValueError(
-                f"sharded_rows must be in [0, {total_rows}] and divisible by {ROWS_PER_PAGE}, got {sharded_rows}"
+                f"sharded_rows must be in [0, {total_rows}] and divisible by {rows_per_page}, got {sharded_rows}"
             )
 
         nbanks = dev.dram_banks(device)
@@ -276,10 +332,10 @@ class PleTable:
                 raise ValueError("sharded_pages must be uint32 ROW_MAJOR_LAYOUT")
             if not _is_single_bank_height_sharded_dram(sharded_pages):
                 raise ValueError("sharded_pages must be a single-bank HEIGHT_SHARDED DRAM tensor")
-            expected_sp = sharded_rows // ROWS_PER_PAGE
-            if tuple(sharded_pages.shape)[-2:] != (expected_sp, PAGE_WORDS):
+            expected_sp = sharded_rows // rows_per_page
+            if tuple(sharded_pages.shape)[-2:] != (expected_sp, page_words):
                 raise ValueError(
-                    f"sharded_pages shape must end in {(expected_sp, PAGE_WORDS)}, got {tuple(sharded_pages.shape)}"
+                    f"sharded_pages shape must end in {(expected_sp, page_words)}, got {tuple(sharded_pages.shape)}"
                 )
         elif sharded_pages is not None:
             raise ValueError("sharded_pages requires sharded_rows > 0")
@@ -292,13 +348,14 @@ class PleTable:
                 raise ValueError("dram_pages must be uint32 ROW_MAJOR_LAYOUT")
             if not _is_interleaved_dram(dram_pages):
                 raise ValueError("dram_pages must be interleaved DRAM")
-            min_dp = (dram_rows + ROWS_PER_PAGE - 1) // ROWS_PER_PAGE
-            if tuple(dram_pages.shape)[-1] != PAGE_WORDS or tuple(dram_pages.shape)[-2] < min_dp:
+            min_dp = (dram_rows + rows_per_page - 1) // rows_per_page
+            if tuple(dram_pages.shape)[-1] != page_words or tuple(dram_pages.shape)[-2] < min_dp:
                 raise ValueError(
-                    f"dram_pages must have shape [>={min_dp}, {PAGE_WORDS}], got {tuple(dram_pages.shape)}"
+                    f"dram_pages must have shape [>={min_dp}, {page_words}], got {tuple(dram_pages.shape)}"
                 )
 
         self.device = device
+        self.bits = bits
         self.dram_pages = dram_pages
         self.total_rows = int(total_rows)
         self.sharded_pages = sharded_pages
@@ -361,7 +418,8 @@ class PleTable:
 
 
 def ple_gather_int2(table, ids_or_tok, *, seq_len=1, hash_mode=False, to_tile=True, out_buf=None):
-    """Gather and dequantize 16 INT2-b32 rows per token into ``[1, 1, S, 2048]`` BF16 (TILE if ``to_tile=True``)."""
+    """Gather and dequantize 16 rows of the table (INT2-b32, or BFP4 with ``PleTable(bits=4)``) per token into
+    ``[1, 1, S, 2048]`` BF16 (TILE if ``to_tile=True``)."""
     if not isinstance(table, PleTable):
         raise TypeError("table must be a PleTable instance")
     if seq_len < 1:
@@ -420,6 +478,7 @@ def ple_gather_int2(table, ids_or_tok, *, seq_len=1, hash_mode=False, to_tile=Tr
     key = (
         dev.cache_device_id(device),
         bool(hash_mode),
+        table.bits,
         seq_len,
         table.total_rows,
         table.sharded_rows,
@@ -444,7 +503,7 @@ def ple_gather_int2(table, ids_or_tok, *, seq_len=1, hash_mode=False, to_tile=Tr
             )
 
         cbs = [
-            cb(0, ttnn.uint32, PAGE_BYTES, HEADS),
+            cb(0, ttnn.uint32, GEOMETRY[table.bits][1] * 4, HEADS),
             cb(1, ttnn.bfloat16, OUT_ROW_BYTES, 2),
             cb(2, ttnn.uint32, 64, 1),
         ]
@@ -471,7 +530,10 @@ def ple_gather_int2(table, ids_or_tok, *, seq_len=1, hash_mode=False, to_tile=Tr
         prog = ttnn.ProgramDescriptor(
             kernels=[
                 ttnn.KernelDescriptor(
-                    kernel_source=_source("ple_gather_int2.cpp"),
+                    kernel_source=_source(
+                        "ple_gather_int2.cpp",
+                        defines=("PLE_BFP4",) if table.bits == 4 else (),
+                    ),
                     source_type=ttnn.KernelDescriptor.SourceType.SOURCE_CODE,
                     core_ranges=crs,
                     compile_time_args=ct,
