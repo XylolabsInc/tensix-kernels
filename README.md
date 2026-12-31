@@ -72,6 +72,8 @@ With a Tenstorrent card and its driver ([tt-installer](https://github.com/tensto
 
 [Dense TP4 decode](docs/dense-tp4.md) covers the packed projection output and the four-partial residual and RMSNorm APIs.
 
+These kernels expect Blackhole's L1 data cache off, which is TT-NN's default, so leave the `TT_METAL_ENABLE_L1_DATA_CACHE_*` environment variables unset.
+
 ```python
 import sys; sys.path.insert(0, "path/to/tensix-kernels")
 import torch, ttnn
