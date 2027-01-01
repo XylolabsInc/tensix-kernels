@@ -3,8 +3,8 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/XylolabsInc/dx-open-runtime/main/assets/xylolabs-lockup-dark.svg">
-    <img src="https://raw.githubusercontent.com/XylolabsInc/dx-open-runtime/main/assets/xylolabs-lockup.svg" alt="Xylolabs" width="360">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/XylolabsInc/xylo-npu-runtime/main/assets/xylolabs-lockup-dark.svg">
+    <img src="https://raw.githubusercontent.com/XylolabsInc/xylo-npu-runtime/main/assets/xylolabs-lockup.svg" alt="Xylolabs" width="360">
   </picture>
 </p>
 
@@ -17,7 +17,7 @@
   <a href="RUNNING.md"><img src="https://img.shields.io/badge/docs-read-007ec6" alt="Documentation"></a>
 </p>
 
-Faster kernels for running LLMs on Tenstorrent chips with TT-NN, Tenstorrent's library. [tensix-runner](https://github.com/XylolabsInc/tensix-runner) and [tt-strata](https://github.com/XylolabsInc/tt-strata) use them, and your own TT-NN code can call them through `ttnn.generic_op`. With them, Qwen3-4B in packed BFP4 (4-bit weights) decodes at [116.60 tokens/s](https://github.com/XylolabsInc/npu-benchmarks/blob/main/docs/tenstorrent-blackhole.md) on one Blackhole chip in traced batch-1 decode at an empty context, with a 180 W limit and MTP off (2026-12-21).
+Faster kernels for running LLMs on Tenstorrent chips with TT-NN, Tenstorrent's library. [tensix-runner](https://github.com/XylolabsInc/tensix-runner) and [tt-strata](https://github.com/XylolabsInc/tt-strata) use them, and your own TT-NN code can call them through `ttnn.generic_op`. With them, Qwen3-4B with its MLP weights packed in BFP4 (4-bit) decodes at [105.0 tokens/s](https://github.com/XylolabsInc/npu-benchmarks/blob/main/docs/tenstorrent-blackhole.md) on one Blackhole chip in traced batch-1 decode at an empty context, with a 180 W limit and MTP off (2026-12-21).
 
 ## Quickstart with agents
 
